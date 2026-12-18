@@ -2,7 +2,7 @@
 
 [计划总览](README.md) · 设计：[架构](../design/architecture.md)、[画面](../design/video.md)、[传输](../design/transport.md)
 
-**状态**：2026-12-19 立项，未开始。
+**状态**：2026-12-19 立项，当天基本做完。步 1–6 做完：构建、base、协议和 fuzz、会话层和主机 / 查看引擎（第 2 批的步 1–3 一起做了）、实验台、E1 / E2 / E4 / E6、输入往返；结果在 [`docs/lab.md`](../lab.md)，结论回填了 `video.md`、`transport.md`、`architecture.md`。步 7（跨两个真实网络）要用户准备网络和平台的型号，记在 [`docs/blockers.md`](../blockers.md)；E3、E5 挪到第 2 批，E8、E9 见 `lab.md`。
 
 ## 目标
 

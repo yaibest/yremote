@@ -16,7 +16,7 @@
 
 | 批 | 主题 | 一句话 | 状态 | 明细 |
 |---|---|---|---|---|
-| 1 | 骨架和实验 | 仓库能构建（引用 ycode 的 CUI、libnpf）、协议和帧头、编码实验 E1–E9 和输入往返，数字回填设计 | 未开始 | [01](01-foundation.md) |
+| 1 | 骨架和实验 | 仓库能构建（引用 ycode 的 CUI、libnpf）、协议和帧头、编码实验 E1–E9 和输入往返，数字回填设计 | 基本做完（12-19）：步 7 和 E3 / E5 / E8 / E9 见 `blockers.md`、`lab.md` | [01](01-foundation.md) |
 | 2 | 能看：Mac → Mac | macOS 被控端（临时模式）、控制端、主窗口（侧栏 + 内容页）、`yr_remote_view`、CUI 的低延迟 present 和零拷贝、档位、LTR 恢复 | 未开始 | [02](02-view-mac.md) |
 | 3 | 能控：Mac ↔ Mac | 输入、本地光标、快捷键直通、剪贴板文字；临时码 + 确认、同账号、访问密码；设备列表、同时连多台；平台的 `yremote` 型号 | 未开始 | [03](03-control.md) |
 | 4 | Windows | Windows 被控端（临时模式：WGC、NVENC / AMF / oneVPL / MF、SendInput）和控制端（D3D11 解码、D3D12 外部纹理）；Mac ↔ Windows 互控 | 未开始 | [04](04-windows.md) |
