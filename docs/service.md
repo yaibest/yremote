@@ -1,0 +1,52 @@
+# 系统服务和会话进程（第 5 批）
+
+[设计：被控端](design/host.md) · [安全](design/security.md)
+
+## 进程
+
+```
+yremote --service（Windows：SYSTEM 服务，session 0；macOS：LaunchDaemon，root）
+  ├─ 一个 libnpf 实例（session/node_relay.c）：身份、在线、打洞、中转
+  ├─ 管道（os/ipc：Windows 命名管道 \\.\pipe\yremote-agent，只许 SYSTEM；POSIX 是 <目录>/agent.sock，0600）
+  └─ Windows：起会话进程、看着它（service/service.c）
+
+yremote --agent（会话进程：Windows 是控制台会话里的 SYSTEM；macOS 是每个 Aqua 会话里的 LaunchAgent）
+  └─ 被控端引擎 host.c，原样不改；它的 node 换成走管道的那个（yr_node_cfg.pipe → session/node_pipe.c）
+```
+
+- **引擎不分家**：截屏、编码、权限、密码、记录都还在 `host.c`，跑在会话进程里；服务只持有 libnpf 并转发。这样服务进程里只有 libnpf 和一个固定格式的管道解析器（`proto/npipe.c`，有 fuzz target），攻击面小；会话进程解析网络来的主通道和输入通道（和临时模式一样的代码、一样的上限和 fuzz）。
+- **node.h 的接口不变**：`yr_node_open` 看到 `cfg.pipe` 就不开 libnpf，每个调用经管道发给服务、由服务在真的 node 上做；hooks 从服务发回来，在会话进程的一个“hook 线程”上一个一个跑（和 libnpf 的线程同样的规矩）。有返回值的调用等回复（最多 10 s），发送和关闭不等。
+- **背压和上限**：服务往会话进程的队列最多 4096 条 / 64 MB，满了就断开这个会话进程（libnpf 的线程绝不等它）；会话进程收 hook 的队列最多 1024 条 / 32 MB，满了同样断开。一条消息的数据最多 8 MB（`YR_NP_MAX`）。
+- 会话进程断开时，服务把交给它的服务（viewer 的会话）全部结束，控制端看到断开；没有会话进程时，新的请求回 `{"why":"unavailable"}`。
+
+## 管道协议（`proto/npipe.h`）
+
+一条消息：`u32 长度 | u8 op | u8 f1 f2 f3 | u32 id | u32 a b c d | i32 rc | 数据`，每种 op 用同一个固定形状（各字段的意思在头文件里）。调用（会话进程 → 服务）：ANSWER、END、OPEN_MEDIA、OPEN_CHANNEL、SEND_FRAME、SEND、CLOSE_*、MEDIA_STATS、SESSION、SESSION_PEER、NUMBER；回复 REPLY 按 id 配对；hook（服务 → 会话进程）：EV_SESSION、EV_REQUEST、EV_CHANNEL_*、EV_MEDIA_*、EV_SERVICE_END。不认识的 op 忽略（有 id 的回 `NPF_EUNAVAIL`），新旧版本能共存。
+
+## Windows
+
+- 服务主函数：`yr_svc_dispatch`（`os/svc_win.c`）把主线程交给服务管理器；从控制台跑 `--service` 时它立即返回 false，照常跑（测试用）。
+- 起会话进程（`os/proc_win.c`）：复制服务自己的 SYSTEM 令牌，`SetTokenInformation(TokenSessionId)` 换到 `WTSGetActiveConsoleSessionId()` 的会话，`CreateProcessAsUser`，桌面 `winsta0\default`。
+- 截屏和注入的线程跟着输入桌面（`yr_win_follow_input_desktop`：`OpenInputDesktop` + `SetThreadDesktop`）：Desktop Duplication 丢了（切到登录界面、UAC）重开时、每次注入前。
+- 重起：会话进程退出后马上重起；60 s 内起了 3 次就停 60 s。控制台会话变了（切换用户、注销、RDP）就杀掉重起。服务自己崩溃由服务管理器的恢复动作重起（1 s / 5 s / 30 s）。
+- 安装：`YRemote.exe --install-service`（要管理员）：把当前用户的 `~\.yremote`（身份、密钥、访问密码、平台配置）复制到 `%ProgramData%\yremote`（已有的文件不覆盖，编号不变），建服务（自动、延迟启动）并启动。卸载：`--uninstall-service`（停、删服务，目录留着）。
+- 装了服务时，窗口不再自己当被控端（侧栏写明由服务接受连接）。
+
+## macOS
+
+- `--install-service`（要 root）写 `/Library/LaunchDaemons/best.yai.yremote.service.plist`（`--service`）和 `/Library/LaunchAgents/best.yai.yremote.agent.plist`（`--agent`，`LimitLoadToSessionType = Aqua`），`launchctl bootstrap`。服务不起会话进程，等 launchd 起的 LaunchAgent 来连套接字。
+- 没在这台机器上装过（要 root 和屏幕录制权限，见 `blockers.md`）；同一套代码用 `yremote-lab service` 在本机测过。
+
+## 日志
+
+服务和会话进程没有控制台：stderr 写到数据目录的 `service.log`、`agent.log`（超过 1 MB 时重开）。截屏和编码器的前几个错误总写进去（DXGI、Media Foundation），其余要 `YR_MF_DEBUG=1`。
+
+## 静止的屏幕
+
+截屏只在变化时出帧；一个刚连上的控制端（或丢了帧要补的）在静止的屏幕上会一直等不到画面。所以截屏在 500 ms 没有新画面时把上一张再交一次（DXGI 和 ScreenCaptureKit 都是），引擎照常编（多半是很小的 P 帧，或者正好用来出关键帧 / 补帧）。
+
+## 测试和实测
+
+- `tools/lab/service-check.sh`（`tests/run.sh` 里跑）：`yremote-lab service --spawn`（会话进程是实验台的 agent，合成画面）、一个控制端经服务看、杀掉会话进程、服务重起它、再看一次。
+- 延迟（Mac，回环，Release，1080p60 合成画面，各两次）：截屏到解码完 p50 经服务 11.03 / 11.09 ms，直接 10.83 / 11.10 ms，差在误差里（目标“多不到 1 ms”）。
+- 102windev（2026-12-19）：控制台模式（计划任务里起）合成画面 360 / 361 帧，对的密码进、错的拒；装成真的服务：服务在 session 0、会话进程在控制台 session 1，都是 SYSTEM；控制端凭访问密码连上，看到真实桌面（静止时每 500 ms 一帧）。测完卸载、删掉 `%ProgramData%\yremote`。

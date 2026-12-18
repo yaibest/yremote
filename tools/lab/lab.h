@@ -21,6 +21,8 @@ typedef struct {
     const char *src;                 /* host: synth | screen */
     int w, h, fps, motion, seconds, fec;
     bool relays_only, same_clock, input, log_input;
+    const char *pipe;                /* agent: the service's pipe */
+    bool spawn;                      /* service: start the agent itself */
     /* bench */
     const char *codec;
     int kbps, max_qp, frame_cap, frames;

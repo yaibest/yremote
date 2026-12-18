@@ -16,6 +16,8 @@
 #include "os/net.h"
 #include "os/fs.h"
 #include "viewer/viewer.h"
+#include "service/service.h"
+#include "service/conf.h"
 #include "os/inject.h"
 #include "os/clipboard.h"
 #include "os/cursor.h"
@@ -334,6 +336,7 @@ int main(int argc, char **argv) {
         }
         else if (ARG("--key")) o.key = v;
         else if (ARG("--dir")) o.dir = v;
+        else if (ARG("--pipe")) o.pipe = v;
         else if (ARG("--platform")) o.platform = v;
         else if (ARG("--number")) o.number = strtoull(v, NULL, 10);
         else if (ARG("--code")) o.code = v;
@@ -358,6 +361,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--relays-only")) o.relays_only = true;
         else if (!strcmp(a, "--same-clock")) o.same_clock = true;
         else if (!strcmp(a, "--input")) o.input = true;
+        else if (!strcmp(a, "--spawn")) o.spawn = true;
         else if (!strcmp(a, "--log-input")) o.log_input = true;
         else usage();
 #undef ARG
@@ -367,6 +371,21 @@ int main(int argc, char **argv) {
     if (!strcmp(o.mode, "netem")) return lab_netem(&o);
     if (!strcmp(o.mode, "bench")) return lab_bench(&o);
     if (!strcmp(o.mode, "oscheck")) return lab_oscheck();
+    if (!strcmp(o.mode, "setpw")) {   /* the access password of the host whose folder is --dir */
+        if (!o.password || strlen(o.password) < 8) { fprintf(stderr, "lab setpw: --password of 8 characters or more\n"); return 2; }
+        yr_mkdir(o.dir);
+        return yr_conf_set_password(o.dir, o.password, strlen(o.password), NULL) ? 0 : 1;
+    }
+    if (!strcmp(o.mode, "service")) {   /* the service (service.h) on a direct port, its pipe in --dir */
+        yr_service_opts so = { o.dir, o.spawn, false, false, (uint16_t)o.port, true };
+        return yr_service_run(&so);
+    }
+    if (!strcmp(o.mode, "agent") || !strcmp(o.mode, "--agent")) {   /* (--agent: started by the service above) */
+        char pipe[1100];
+        if (!o.pipe) { yr_conf_agent_pipe(o.dir, pipe, sizeof pipe); o.pipe = pipe; }
+        yr_source *src = o.src && !strcmp(o.src, "screen") ? NULL : lab_synth_source(o.w, o.h, o.motion);
+        return yr_agent_run(o.dir, o.pipe, src);
+    }
     usage();
     return 2;
 }

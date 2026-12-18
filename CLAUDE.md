@@ -43,16 +43,21 @@
 | 协议 | `src/proto/`：被控端和控制端之间的全部约定（消息、码流头、能力） | base |
 | 平台 | `src/os/`：截屏、编解码、注入、服务、权限，文件按“能力_平台”命名 | base |
 | 会话 | `src/session/`：libnpf 之上的连接、服务、流、档位、LTR 状态 | base、proto、os、libnpf |
-| 被控端 | `src/host/`：服务（身份、连接）和会话进程（截屏、编码、注入） | base、proto、os、session |
+| 被控端 | `src/host/`：被控端引擎（连接、权限、编码、发送、输入） | base、proto、os、session |
+| 服务 | `src/service/`：系统服务和它的会话进程（`--service`、`--agent`）、数据目录的设置 | base、proto、os、session、host |
 | 控制端核心 | `src/viewer/`：解码队列、输入编码、剪贴板、文件；不碰 CUI | base、proto、os、session |
 | 界面 | `src/ui/`：CUI 部件 `yr_remote_view` 和界面的件 | base、proto、os、viewer、CUI |
-| 程序 | `src/app/`：程序的 main，把被控端、控制端和界面装在一起 | 上面全部、CUI |
+| 程序 | `src/app/`：程序的 main，把被控端、控制端、服务和界面装在一起 | 上面全部、CUI |
 
 每层只能 include 它下面的层；新文件放进它所属的层并更新 `CMakeLists.txt`。
 
 ## 构建与测试
 
-（第 1 批建好后补上命令。）测试不碰用户的东西：数据目录一律指向临时目录（`YREMOTE_DATA_DIR`）；真实网络测试用测试平台 ycc.yai.best，部署和改平台要用户先同意。
+- 开发构建：`cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON && cmake --build build -j8`；量延迟用 Release（`build-rel`），ASan 会拖慢。
+- 全部自动测试：`tests/run.sh`（分层检查、单元测试、fuzz 种子、服务的端到端 `tools/lab/service-check.sh`）。改到解析外部输入的代码后跑 `tools/fuzz.sh 60 <目标>`。
+- Windows：102windev 上构建和跑单元测试，交互会话里的事（截屏、注入、服务）用计划任务 `/it` 起（`docs/lab.md`）。
+
+测试不碰用户的东西：数据目录一律指向临时目录（`YREMOTE_DATA_DIR`）；真实网络测试用测试平台 ycc.yai.best，部署和改平台要用户先同意。
 
 ## docs 索引
 
@@ -60,3 +65,6 @@
 |---|---|
 | `docs/design/README.md` | 已定的决定、来源、各设计文件 |
 | `docs/plans/README.md` | 分批计划和先后 |
+| `docs/lab.md` | 实验台、各实验和实测数字、Windows 上怎么测 |
+| `docs/service.md` | 系统服务和会话进程：进程、管道协议、重起、日志、安装和卸载、测试 |
+| `docs/blockers.md` | 卡住的和要用户做的 |

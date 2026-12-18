@@ -10,6 +10,11 @@ int yr_mkdir(const char *path);
 FILE *yr_fopen(const char *path, const char *mode);
 /* rename over an existing file (the write-aside-then-rename of CLAUDE.md): 0, or -1 */
 int yr_rename(const char *from, const char *to);
-int yr_chmod_private(const char *path);   /* 0600 on POSIX; nothing on Windows (the profile folder is the user's) */
+int yr_chmod_private(const char *path);
+/* every file and folder under from copied into to (made when missing), sockets and links left out; existing files kept
+ * unless overwrite. 0, or -1 when something could not be copied */
+int yr_copy_tree(const char *from, const char *to, int overwrite);
+/* whether path exists (a file or a folder) */
+int yr_exists(const char *path);   /* 0600 on POSIX; nothing on Windows (the profile folder is the user's) */
 
 #endif

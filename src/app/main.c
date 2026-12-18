@@ -17,6 +17,10 @@
 #include "os/wake.h"
 #include "session/auth.h"
 #include "proto/policy.h"
+#include "service/conf.h"
+#include "service/service.h"
+#include "os/proc.h"
+#include "os/svc.h"
 #include "ui/remote_view.h"
 #include "ui/strings.h"
 #include "viewer/viewer.h"
@@ -25,12 +29,12 @@
 #include <cui/cui_app.h>
 #include <uv.h>
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define CONNS_MAX 8                 /* computers connected to at once (architecture.md "上限") */
-#define YR_DIRECT_PORT 7300              /* direct connections to this computer */
 #define PROMPT_S 30                 /* a viewer's prompt not answered in this time: refused */
 
 typedef struct {
@@ -68,6 +72,7 @@ static struct {
     size_t platform_len;
     /* this computer */
     bool hosting, hosting_was;
+    bool by_service;              /* the service is installed: it hosts (host.md), the window only connects */
     yr_host *host;
     yr_source *source;
     char key[24], ip[64], host_err[160];
@@ -362,8 +367,9 @@ static const char *state_text(const conn_ui *c) {
 static void sidebar(cui_ctx *ui) {
     cui_column(ui, .width = CUI_PX(280), .height = CUI_FILL, .pad = 16, .gap = 12) {
         cui_heading(ui, S(STR_THIS_COMPUTER), 3);
+        if (A.by_service) cui_text(ui, S(STR_BY_SERVICE));   /* (the service hosts: the window does not too) */
         bool on = A.hosting;
-        cui_switch(ui, S(STR_HOSTING), &on);
+        if (!A.by_service) cui_switch(ui, S(STR_HOSTING), &on);
         if (on != A.hosting) hosting_set(on);
         if (A.hosting) {
             char line[256];
@@ -392,17 +398,14 @@ static void sidebar(cui_ctx *ui) {
                 if (cui_button(ui, S(STR_SET))) {
                     A.pw_short = strlen(A.new_pw) < YR_PW_MIN;
                     if (!A.pw_short) {
-                        yr_random(A.pw_salt, YR_SALT);
-                        yr_pw_key(A.new_pw, strlen(A.new_pw), A.pw_salt, A.pw_key);
+                        yr_conf pc;
+                        memset(&pc, 0, sizeof pc);
+                        if (yr_conf_set_password(A.dir, A.new_pw, strlen(A.new_pw), &pc)) {
+                            memcpy(A.pw_salt, pc.pw_salt, sizeof A.pw_salt);
+                            memcpy(A.pw_key, pc.pw_key, sizeof A.pw_key);
+                            A.has_pw = true;
+                        }
                         memset(A.new_pw, 0, sizeof A.new_pw);
-                        char hex[2 * (YR_SALT + YR_PWKEY) + 1], p[1100], tmp[1100];
-                        yr_hex_put(A.pw_salt, YR_SALT, hex);
-                        yr_hex_put(A.pw_key, YR_PWKEY, hex + 2 * YR_SALT);
-                        yr_snprintf(p, sizeof p, "%s/access", A.dir);
-                        yr_snprintf(tmp, sizeof tmp, "%s.tmp", p);
-                        FILE *f = yr_fopen(tmp, "wb");
-                        if (f) { fputs(hex, f); fclose(f); yr_chmod_private(tmp); yr_rename(tmp, p); }
-                        A.has_pw = true;
                         if (A.hosting) { hosting_set(false); hosting_set(true); }
                     }
                 }
@@ -500,7 +503,94 @@ static void prompt(cui_ctx *ui) {
     }
 }
 
-int main(void) {
+/* ---- the service's commands (host.md): --service, --agent, --install-service, --uninstall-service ---- */
+
+#define SVC_NAME "yremote"
+
+static void on_signal(int sig) { (void)sig; yr_service_stop_signal(); }
+
+static void stderr_to(const char *dir, const char *name);
+
+static int svc_run(void) {
+    char dir[1100];
+    yr_conf_service_dir(dir, sizeof dir);
+    yr_service_opts o;
+    memset(&o, 0, sizeof o);
+    o.dir = dir;
+#ifdef _WIN32
+    o.spawn_agent = true;       /* (macOS: launchd starts the session processes, a LaunchAgent in each Aqua session) */
+    o.console_session = true;
+#endif
+    o.system_only = true;
+    o.verbose = true;
+    stderr_to(dir, "service");
+    return yr_service_run(&o);
+}
+
+/* a process with no console (run by the service manager, launchd, the service): stderr into <dir>/<name>.log, started
+ * afresh when it grew past 1 MB */
+static void stderr_to(const char *dir, const char *name) {
+    char p[1200];
+    yr_snprintf(p, sizeof p, "%s/%s.log", dir, name);
+    FILE *f = yr_fopen(p, "rb");
+    long size = 0;
+    if (f) { fseek(f, 0, SEEK_END); size = ftell(f); fclose(f); }
+    yr_mkdir(dir);
+    if (!freopen(p, size > (1 << 20) ? "w" : "a", stderr)) return;
+    setvbuf(stderr, NULL, _IONBF, 0);
+}
+
+static const char *arg_after(int argc, char **argv, const char *name) {
+    for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], name)) return argv[i + 1];
+    return NULL;
+}
+
+/* the command's exit code, or -1 when argv holds none (the window) */
+static int service_command(int argc, char **argv) {
+    if (argc < 2) return -1;
+    const char *cmd = argv[1];
+    char dir[1100], err[256] = "";
+    yr_conf_service_dir(dir, sizeof dir);
+    if (!strcmp(cmd, "--service")) {
+        signal(SIGINT, on_signal);
+        signal(SIGTERM, on_signal);
+        if (yr_svc_dispatch(SVC_NAME, svc_run, yr_service_stop)) return 0;   /* (Windows: run by the service manager) */
+        return svc_run();
+    }
+    if (!strcmp(cmd, "--agent")) {
+        const char *d = arg_after(argc, argv, "--dir");
+        const char *p = arg_after(argc, argv, "--pipe");
+        char pipe[1100];
+        if (!p) { yr_conf_agent_pipe(d ? d : dir, pipe, sizeof pipe); p = pipe; }
+        signal(SIGINT, on_signal);
+        signal(SIGTERM, on_signal);
+        stderr_to(d ? d : dir, "agent");
+        return yr_agent_run(d ? d : dir, p, NULL);
+    }
+    if (!strcmp(cmd, "--install-service")) {
+        /* this user's identity, key, password and platform go to the service's folder (the number stays the same) */
+        char user[1100], self[1024];
+        const char *home = getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE");
+        yr_snprintf(user, sizeof user, "%s/.yremote", home ? home : ".");
+        if (yr_exists(user) && yr_copy_tree(user, dir, 0) != 0) fprintf(stderr, "yremote: some of %s was not copied to %s\n", user, dir);
+        if (!yr_self_path(self, sizeof self) || !yr_svc_install(SVC_NAME, "YRemote", self, err, sizeof err)) {
+            fprintf(stderr, "yremote: cannot install the service: %s\n", err);
+            return 1;
+        }
+        printf("yremote: the service is installed (%s)\n", dir);
+        return 0;
+    }
+    if (!strcmp(cmd, "--uninstall-service")) {
+        if (!yr_svc_uninstall(SVC_NAME, err, sizeof err)) { fprintf(stderr, "yremote: %s\n", err); return 1; }
+        printf("yremote: the service is removed (its folder %s is kept)\n", dir);
+        return 0;
+    }
+    return -1;
+}
+
+int main(int argc, char **argv) {
+    int sc = service_command(argc, argv);
+    if (sc >= 0) return sc;
     strings_init();
     data_dir();
     uv_mutex_init(&A.prompt_lock);
@@ -529,7 +619,8 @@ int main(void) {
         }
     }
     cui_app_set_key_hook(app, on_key, NULL);
-    if (getenv("YREMOTE_HOST")) hosting_set(true);   /* (tests and demos: take connections from the start) */
+    A.by_service = yr_svc_installed(SVC_NAME);
+    if (getenv("YREMOTE_HOST") && !A.by_service) hosting_set(true);   /* (tests and demos: take connections from the start) */
     if (getenv("YREMOTE_CONNECT")) {                 /* (tests: "address:port key") */
         yr_snprintf(A.target, sizeof A.target, "%s", getenv("YREMOTE_CONNECT"));
         char *sp = strchr(A.target, ' ');

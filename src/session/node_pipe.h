@@ -1,0 +1,28 @@
+/* node.h's host calls over the service's pipe (node_pipe.c): node.c's entry points call these when the node was
+ * opened with yr_node_cfg.pipe. Not for viewers (connect, ask: not over the pipe). */
+#ifndef YR_NODE_PIPE_H
+#define YR_NODE_PIPE_H
+
+#include "session/node.h"
+
+typedef struct yr_npipe yr_npipe;
+
+yr_npipe *yr_npipe_open(const char *name, const yr_node_hooks *hooks, void *u, char *err, size_t errcap);
+void yr_npipe_close(yr_npipe *n);
+bool yr_npipe_lost(yr_npipe *n);   /* the service went away: the session process ends */
+
+int yr_npipe_answer(yr_npipe *n, uint32_t service, bool accept, const char *body, int slot_tag, int nslots, uint32_t *channel);
+void yr_npipe_end(yr_npipe *n, uint32_t service);
+int yr_npipe_open_media(yr_npipe *n, uint32_t session, uint32_t service, int tag, int prio, int max_age_ms, int fec,
+                        int fec_ratio, uint32_t *media);
+int yr_npipe_open_channel(yr_npipe *n, uint32_t session, uint32_t service, int tag, int prio, uint32_t *channel);
+int yr_npipe_send_frame(yr_npipe *n, uint32_t media, bool key, const void *buf, size_t len);
+int yr_npipe_send(yr_npipe *n, uint32_t channel, const void *buf, size_t len);
+void yr_npipe_close_media(yr_npipe *n, uint32_t media);
+void yr_npipe_close_channel(yr_npipe *n, uint32_t channel);
+bool yr_npipe_media_stats(yr_npipe *n, uint32_t media, yr_media_stats *s);
+bool yr_npipe_session(yr_npipe *n, uint32_t session, yr_session_info *s);
+void yr_npipe_session_peer(yr_npipe *n, uint32_t session, char *out, size_t cap);
+uint64_t yr_npipe_number(yr_npipe *n, bool *online);
+
+#endif

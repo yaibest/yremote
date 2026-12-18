@@ -1,5 +1,6 @@
 #include "os/inject.h"
 #include "base/keys.h"
+#include "os/win_util.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -63,7 +64,9 @@ static int scan_from_hid(uint16_t u) {
 
 static int send1(INPUT *in) { return SendInput(1, in, sizeof *in) == 1 ? 0 : -1; }
 
+
 int yr_inject(const yr_inj *e) {
+    yr_win_follow_input_desktop();   /* (the logon screen, UAC: the input goes where the person would type) */
     INPUT in;
     memset(&in, 0, sizeof in);
     switch (e->kind) {

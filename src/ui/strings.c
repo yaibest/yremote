@@ -48,6 +48,7 @@ static const char *const en[STR_COUNT] = {
     [STR_PW_SHORT] = "At least 8 characters",
     [STR_PW_ON] = "Connections need the access password; no prompt",
     [STR_PW_FIELD] = "Access password (if it has one)",
+    [STR_BY_SERVICE] = "The YRemote service takes connections to this computer (installed: it runs with nobody logged in)",
 };
 
 static const char *const zh[STR_COUNT] = {
@@ -95,6 +96,7 @@ static const char *const zh[STR_COUNT] = {
     [STR_PW_SHORT] = "至少 8 个字符",
     [STR_PW_ON] = "连接要输入访问密码，不再弹确认",
     [STR_PW_FIELD] = "访问密码（对方设了才填）",
+    [STR_BY_SERVICE] = "这台电脑由 YRemote 服务接受连接（已安装：没人登录时也能连）",
 };
 
 static const char *const *table = en;

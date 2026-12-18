@@ -50,6 +50,8 @@ typedef struct {
     size_t platform_len;
     bool relays_only;              /* tests: never P2P */
     const char *app_name, *app_ver;
+    /* a session process (host.md): no libnpf here, every call over the service's pipe of this name (os/ipc.h) */
+    const char *pipe;
     const yr_node_hooks *hooks;
     void *u;
 } yr_node_cfg;
@@ -100,6 +102,9 @@ void yr_node_session_peer(yr_node *n, uint32_t session, char *out, size_t cap);
 
 /* platform: this node's number (0 none yet) and whether it is online */
 uint64_t yr_node_number(yr_node *n, bool *online);
+
+/* a node over the pipe whose service went away (the session process ends) */
+bool yr_node_lost(yr_node *n);
 
 /* a key from a passphrase, for the lab and tests (direct mode): BLAKE2b of it */
 void yr_node_psk_from(const char *pass, uint8_t psk[32]);

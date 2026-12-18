@@ -8,4 +8,5 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON >/dev/null
 cmake --build build -j8 >/dev/null
 build/yremote_unit
 tools/fuzz.sh replay
+tools/lab/service-check.sh build
 echo "all ok"

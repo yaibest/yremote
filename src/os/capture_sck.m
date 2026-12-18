@@ -9,10 +9,18 @@
 
 #define WAIT_S 5   /* the system's answers: longer than this, it failed */
 
+/* a still screen sends nothing: the last picture is handed out again after this long (a viewer that joined or lost a
+ * frame gets its key frame or refresh) */
+#define REPEAT_NS 500000000ull
+
 @interface YRCapture : NSObject <SCStreamOutput, SCStreamDelegate>
 @property(nonatomic) yr_capture_fn fn;
 @property(nonatomic) void *u;
 @property(nonatomic, strong) SCStream *stream;
+@property(nonatomic) CVPixelBufferRef last;          /* retained; the capture queue's */
+@property(nonatomic) uint64_t last_t;
+@property(nonatomic, strong) dispatch_source_t repeat;
+@property(nonatomic, strong) dispatch_queue_t q;      /* the capture's queue: frames and the repeat run there */
 @end
 
 @implementation YRCapture
@@ -32,7 +40,17 @@
         double held = CMTimeGetSeconds(CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), pts));
         if (held > 0 && held < 1) t -= (uint64_t)(held * 1e6);
     }
+    if (self.last) CVPixelBufferRelease(self.last);
+    self.last = CVPixelBufferRetain(pb);
+    self.last_t = yr_now_us();
     self.fn(self.u, pb, t);
+}
+- (void)repeatTick {
+    uint64_t now = yr_now_us();
+    if (self.last && now - self.last_t >= REPEAT_NS / 1000) {
+        self.last_t = now;
+        self.fn(self.u, self.last, now);
+    }
 }
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
     fprintf(stderr, "yremote capture: stopped: %s\n", error.localizedDescription.UTF8String);
@@ -114,6 +132,7 @@ yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture
         obj.u = u;
         obj.stream = [[SCStream alloc] initWithFilter:filter configuration:cfg delegate:obj];
         dispatch_queue_t q = dispatch_queue_create("yremote.capture", DISPATCH_QUEUE_SERIAL);
+        obj.q = q;
         if (![obj.stream addStreamOutput:obj type:SCStreamOutputTypeScreen sampleHandlerQueue:q error:&e]) {
             yr_snprintf(err, errcap, "%s", e.localizedDescription.UTF8String);
             return NULL;
@@ -128,6 +147,11 @@ yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture
             yr_snprintf(err, errcap, "%s", se ? se.localizedDescription.UTF8String : "the capture did not start");
             return NULL;
         }
+        obj.repeat = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);   /* (on the capture's queue) */
+        dispatch_source_set_timer(obj.repeat, dispatch_time(DISPATCH_TIME_NOW, (int64_t)REPEAT_NS), REPEAT_NS / 2, REPEAT_NS / 10);
+        __weak YRCapture *wobj = obj;
+        dispatch_source_set_event_handler(obj.repeat, ^{ [wobj repeatTick]; });
+        dispatch_resume(obj.repeat);
         yr_capture *cap = yr_calloc(1, sizeof *cap);
         cap->obj = obj;
         *w = (uint16_t)pw;
@@ -142,6 +166,12 @@ void yr_capture_stop(yr_capture *c) {
         dispatch_semaphore_t sem = dispatch_semaphore_create(0);
         [c->obj.stream stopCaptureWithCompletionHandler:^(NSError *x) { dispatch_semaphore_signal(sem); }];
         dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)WAIT_S * NSEC_PER_SEC));
+        YRCapture *obj = c->obj;
+        if (obj.repeat) dispatch_source_cancel(obj.repeat);
+        if (obj.q) dispatch_sync(obj.q, ^{   /* (after a tick or a frame still running there: none come after) */
+            if (obj.last) CVPixelBufferRelease(obj.last);
+            obj.last = NULL;
+        });
         c->obj = nil;
     }
     free(c);

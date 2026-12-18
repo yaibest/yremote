@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include "base/util.h"
 #include <stdlib.h>
 #include <wchar.h>
 
@@ -40,3 +41,40 @@ int yr_rename(const char *from, const char *to) {
 }
 
 int yr_chmod_private(const char *path) { (void)path; return 0; }
+
+int yr_exists(const char *path) {
+    wchar_t *w = wide(path);
+    DWORD a = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+    free(w);
+    return a != INVALID_FILE_ATTRIBUTES;
+}
+
+int yr_copy_tree(const char *from, const char *to, int overwrite) {
+    if (yr_mkdir(to) != 0) return -1;
+    char pat[1200];
+    yr_snprintf(pat, sizeof pat, "%s\\*", from);
+    wchar_t *wp = wide(pat);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = wp ? FindFirstFileW(wp, &fd) : INVALID_HANDLE_VALUE;
+    free(wp);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    int rc = 0;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        char name[600];
+        if (!WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, name, sizeof name, NULL, NULL)) { rc = -1; continue; }
+        char a[1200], b[1200];
+        yr_snprintf(a, sizeof a, "%s\\%s", from, name);
+        yr_snprintf(b, sizeof b, "%s\\%s", to, name);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (yr_copy_tree(a, b, overwrite) != 0) rc = -1; continue; }
+        wchar_t *wa = wide(a), *wb = wide(b);
+        if (!wa || !wb || !CopyFileW(wa, wb, overwrite ? FALSE : TRUE)) {
+            if (GetLastError() != ERROR_FILE_EXISTS) rc = -1;
+        }
+        free(wa);
+        free(wb);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return rc;
+}

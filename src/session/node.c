@@ -1,4 +1,5 @@
 #include "session/node.h"
+#include "session/node_pipe.h"
 #include "base/util.h"
 #include "proto/platform.h"
 #include "proto/policy.h"
@@ -11,6 +12,7 @@
 #include <string.h>
 
 struct yr_node {
+    yr_npipe *pipe;                /* a session process: every call over the service's pipe (n is NULL) */
     npf_t *n;
     yr_node_hooks hooks;
     void *u;
@@ -87,6 +89,12 @@ static void cb_media_closed(void *user, uint32_t media) {
 
 yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
     yr_node *n = yr_calloc(1, sizeof *n);
+    if (c->pipe) {
+        n->pipe = yr_npipe_open(c->pipe, c->hooks, c->u, err, errcap);
+        if (!n->pipe) { free(n); return NULL; }
+        n->host = true;
+        return n;
+    }
     n->hooks = *c->hooks;
     n->u = c->u;
     n->host = c->host;
@@ -181,6 +189,7 @@ yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
 
 void yr_node_close(yr_node *n) {
     if (!n) return;
+    if (n->pipe) { yr_npipe_close(n->pipe); free(n); return; }
     npf_stop(n->n);
     npf_destroy(n->n);
     free(n);
@@ -205,6 +214,7 @@ uint32_t yr_node_connect_direct(yr_node *n, const char *host, uint16_t port, con
     po.host = host;
     po.port = port;
     po.psk = psk;
+    if (n->pipe) { yr_snprintf(err, errcap, "not over the pipe"); return 0; }
     return connect(n, &po, err, errcap);
 }
 
@@ -214,24 +224,33 @@ uint32_t yr_node_connect_number(yr_node *n, uint64_t number, const char *passwor
     po.target = NPF_TARGET_NUMBER;
     po.number = number;
     po.password = password && *password ? password : NULL;
+    if (n->pipe) { yr_snprintf(err, errcap, "not over the pipe"); return 0; }
     return connect(n, &po, err, errcap);
 }
 
-void yr_node_disconnect(yr_node *n, uint32_t peer) { npf_peer_remove(n->n, peer); }
+void yr_node_disconnect(yr_node *n, uint32_t peer) { if (!n->pipe) npf_peer_remove(n->n, peer); }
 
 int yr_node_ask(yr_node *n, uint32_t session, const char *body_json, uint32_t *service) {
+    if (n->pipe) return NPF_EUNAVAIL;
     return npf_service_open(n->n, session, YR_RESOURCE, YR_PROTO_NAME, body_json, cb_answered, n, service);
 }
 
 int yr_node_answer(yr_node *n, uint32_t service, bool accept, const char *body_json, int slot_tag, int nslots, uint32_t *channel) {
+    if (n->pipe) return yr_npipe_answer(n->pipe, service, accept, body_json, slot_tag, nslots, channel);
     npf_slot s = { slot_tag, nslots };
     return npf_service_answer(n->n, service, accept ? 1 : 0, body_json, accept && nslots ? &s : NULL, accept && nslots ? 1 : 0,
                               channel);
 }
 
-void yr_node_end(yr_node *n, uint32_t service) { npf_service_cancel(n->n, service); }
+void yr_node_end(yr_node *n, uint32_t service) {
+    if (n->pipe) yr_npipe_end(n->pipe, service);
+    else npf_service_cancel(n->n, service);
+}
 
 int yr_node_open_media(yr_node *n, uint32_t session, uint32_t service, int tag, const yr_stream_opt *o, uint32_t *media) {
+    if (n->pipe)
+        return yr_npipe_open_media(n->pipe, session, service, tag, o ? o->prio : 0, o && o->max_age_ms ? o->max_age_ms : 500,
+                                   o ? o->fec : -1, o ? o->fec_ratio : 0, media);
     npf_media_opt mo;
     npf_media_opt_init(&mo);
     mo.service = service;
@@ -246,6 +265,7 @@ int yr_node_open_media(yr_node *n, uint32_t session, uint32_t service, int tag, 
 }
 
 int yr_node_open_channel(yr_node *n, uint32_t session, uint32_t service, int tag, int prio, uint32_t *channel) {
+    if (n->pipe) return yr_npipe_open_channel(n->pipe, session, service, tag, prio, channel);
     npf_channel_opt co;
     npf_channel_opt_init(&co);
     co.service = service;
@@ -255,16 +275,26 @@ int yr_node_open_channel(yr_node *n, uint32_t session, uint32_t service, int tag
 }
 
 int yr_node_send_frame(yr_node *n, uint32_t media, bool key, const void *buf, size_t len) {
+    if (n->pipe) return yr_npipe_send_frame(n->pipe, media, key, buf, len);
     return npf_media_send(n->n, media, key ? NPF_FRAME_KEY : 0, buf, len);
 }
 
-int yr_node_send(yr_node *n, uint32_t channel, const void *buf, size_t len) { return npf_channel_send(n->n, channel, buf, len); }
-void yr_node_close_media(yr_node *n, uint32_t media) { npf_media_close(n->n, media); }
-void yr_node_close_channel(yr_node *n, uint32_t channel) { npf_channel_close(n->n, channel); }
+int yr_node_send(yr_node *n, uint32_t channel, const void *buf, size_t len) {
+    return n->pipe ? yr_npipe_send(n->pipe, channel, buf, len) : npf_channel_send(n->n, channel, buf, len);
+}
+void yr_node_close_media(yr_node *n, uint32_t media) {
+    if (n->pipe) yr_npipe_close_media(n->pipe, media);
+    else npf_media_close(n->n, media);
+}
+void yr_node_close_channel(yr_node *n, uint32_t channel) {
+    if (n->pipe) yr_npipe_close_channel(n->pipe, channel);
+    else npf_channel_close(n->n, channel);
+}
 
 bool yr_node_media_stats(yr_node *n, uint32_t media, yr_media_stats *s) {
     npf_media_stats ms;
     memset(s, 0, sizeof *s);
+    if (n->pipe) return yr_npipe_media_stats(n->pipe, media, s);
     if (npf_media_stats_get(n->n, media, &ms) != NPF_OK) return false;
     s->target_bytes_s = ms.target_rate;
     s->srtt_ms = ms.srtt_ms;
@@ -280,6 +310,7 @@ bool yr_node_session(yr_node *n, uint32_t session, yr_session_info *s) {
     npf_session_info si;
     memset(s, 0, sizeof *s);
     s->rtt_ms = -1;
+    if (n->pipe) return yr_npipe_session(n->pipe, session, s);
     if (npf_session_get(n->n, session, &si) != NPF_OK) return false;
     s->path = si.path == NPF_PATH_DIRECT ? YR_PATH_P2P : si.path == NPF_PATH_UDP_RELAY ? YR_PATH_UDP_RELAY
             : si.path == NPF_PATH_WS_RELAY ? YR_PATH_WS_RELAY : YR_PATH_NONE;
@@ -289,6 +320,7 @@ bool yr_node_session(yr_node *n, uint32_t session, yr_session_info *s) {
 
 void yr_node_session_peer(yr_node *n, uint32_t session, char *out, size_t cap) {
     out[0] = 0;
+    if (n->pipe) { yr_npipe_session_peer(n->pipe, session, out, cap); return; }
     char *json = npf_sessions_json(n->n);
     if (!json) return;
     char needle[48];
@@ -305,6 +337,7 @@ void yr_node_session_peer(yr_node *n, uint32_t session, char *out, size_t cap) {
 
 uint64_t yr_node_number(yr_node *n, bool *online) {
     npf_node_info ni;
+    if (n->pipe) return yr_npipe_number(n->pipe, online);
     if (npf_node_get(n->n, &ni) != NPF_OK) { if (online) *online = false; return 0; }
     if (online) *online = ni.online != 0;
     return ni.number;
@@ -313,3 +346,5 @@ uint64_t yr_node_number(yr_node *n, bool *online) {
 void yr_node_psk_from(const char *pass, uint8_t psk[32]) {
     crypto_blake2b(psk, 32, (const uint8_t *)pass, strlen(pass));
 }
+
+bool yr_node_lost(yr_node *n) { return n->pipe && yr_npipe_lost(n->pipe); }

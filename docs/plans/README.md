@@ -20,7 +20,7 @@
 | 2 | 能看：Mac → Mac | macOS 被控端（临时模式）、控制端、主窗口（侧栏 + 内容页）、`yr_remote_view`、CUI 的低延迟 present 和零拷贝、档位、LTR 恢复 | 大部分做完（12-19）：验收差权限和网络 | [02](02-view-mac.md) |
 | 3 | 能控：Mac ↔ Mac | 输入、本地光标、快捷键直通、剪贴板文字；临时码 + 确认、同账号、访问密码；设备列表、同时连多台；平台的 `yremote` 型号 | 进行中（12-19）：输入、剪贴板、权限检查做完 | [03](03-control.md) |
 | 4 | Windows | Windows 被控端（临时模式：WGC、NVENC / AMF / oneVPL / MF、SendInput）和控制端（D3D11 解码、D3D12 外部纹理）；Mac ↔ Windows 互控 | 进行中 | [04](04-windows.md) |
-| 5 | 无人值守 | Windows 服务和会话进程（登录界面、UAC、锁屏、Ctrl+Alt+Del、切换用户）；macOS 的 LaunchDaemon / LaunchAgent；libnpf 实例搬进服务、界面经本机管道去控别人；开机自启；安全审查 | 未开始 | [05](05-unattended.md) |
+| 5 | 无人值守 | Windows 服务和会话进程（登录界面、UAC、锁屏、Ctrl+Alt+Del、切换用户）；macOS 的 LaunchDaemon / LaunchAgent；libnpf 实例搬进服务、界面经本机管道去控别人；开机自启；安全审查 | 进行中 | [05](05-unattended.md) |
 | 6 | 补齐 | 文件传输、声音、多显示器同时看、剪贴板图片和文件、会话记录、断线重连的细节、安装包和更新、第一个公开版本 | 未开始 | [06](06-complete.md) |
 | 7 | 以后 | 手机控制端、Linux 被控端、隐私屏、接进 ycode、局域网高画质 | 只列方向 | [07](07-later.md) |
 

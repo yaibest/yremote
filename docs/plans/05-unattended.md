@@ -2,7 +2,7 @@
 
 [计划总览](README.md) · 设计：[被控端](../design/host.md)、[安全](../design/security.md)
 
-**状态**：未开始。前置：第 4 批。
+**状态**：进行中（2026-12-19）。步 1 完成（Windows 服务、会话进程、管道、重起，在 102windev 上装过、连过、卸载干净；`docs/service.md`）；步 3 做了“跟着输入桌面”，没在登录界面 / UAC 上验；步 5 写了 launchd 的 plist，没装过；步 2、4、6、7 见 `docs/blockers.md` 的 5 / *。
 
 ## 目标
 

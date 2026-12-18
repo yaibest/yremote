@@ -92,23 +92,27 @@ endfunction()
 
 set(YR_BASE src/base/util.c src/base/ring.c src/base/keys.c)
 set(YR_BASE ${YR_BASE} src/base/sha256.c)
-set(YR_PROTO src/proto/msg.c src/proto/frame.c src/proto/input.c src/proto/caps.c src/proto/policy.c src/proto/platform.c)
-set(YR_SESSION src/session/node.c src/session/auth.c)
+set(YR_PROTO src/proto/msg.c src/proto/frame.c src/proto/input.c src/proto/caps.c src/proto/policy.c src/proto/platform.c src/proto/npipe.c)
+set(YR_SESSION src/session/node.c src/session/auth.c src/session/node_pipe.c src/session/node_relay.c)
+set(YR_SERVICE src/service/conf.c src/service/service.c src/service/agent.c)
 set(YR_HOST src/host/host.c)
 set(YR_VIEWER src/viewer/viewer.c)
 list(APPEND YR_HOST src/host/source_screen.c)
 
 if(APPLE)
     set(YR_OS src/os/time_posix.c src/os/fs_posix.c src/os/video_vt.m src/os/capture_sck.m src/os/wake_mac.m src/os/net_posix.c
-        src/os/font_mac.m src/os/inject_mac.c src/os/clipboard_mac.m src/os/cursor_mac.m)
+        src/os/font_mac.m src/os/inject_mac.c src/os/clipboard_mac.m src/os/cursor_mac.m src/os/ipc_posix.c src/os/proc_posix.c
+        src/os/svc_posix.c)
     set(YR_OS_LIBS "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo" "-framework Accelerate"
         "-framework Foundation" "-framework ScreenCaptureKit" "-framework CoreGraphics" "-framework CoreText" "-framework Cocoa" "-framework ApplicationServices")
 elseif(WIN32)
     set(YR_OS src/os/time_win.c src/os/fs_win.c src/os/net_win.c src/os/wake_win.c src/os/inject_win.c src/os/clipboard_win.c
-        src/os/cursor_win.c src/os/font_win.c src/os/video_mf.c src/os/capture_dxgi.c)
-    set(YR_OS_LIBS ws2_32 iphlpapi bcrypt user32 gdi32 ole32 oleaut32 mfplat mfuuid mf strmiids d3d11 dxgi dxguid winmm)
+        src/os/cursor_win.c src/os/font_win.c src/os/video_mf.c src/os/capture_dxgi.c src/os/ipc_win.c src/os/proc_win.c
+        src/os/svc_win.c)
+    set(YR_OS_LIBS ws2_32 iphlpapi bcrypt user32 gdi32 ole32 oleaut32 mfplat mfuuid mf strmiids d3d11 dxgi dxguid winmm advapi32 wtsapi32 userenv)
 else()
-    set(YR_OS src/os/time_posix.c src/os/fs_posix.c src/os/net_posix.c src/os/video_none.c src/os/capture_none.c)
+    set(YR_OS src/os/time_posix.c src/os/fs_posix.c src/os/net_posix.c src/os/video_none.c src/os/capture_none.c src/os/ipc_posix.c
+        src/os/proc_posix.c src/os/svc_posix.c)
     set(YR_OS_LIBS)
 endif()
 
@@ -130,18 +134,21 @@ endif()
 
 add_library(yr_session STATIC ${YR_SESSION})
 yr_layer(yr_session)
-target_link_libraries(yr_session PUBLIC yr_proto yr_os npf_common monocypher)
+target_link_libraries(yr_session PUBLIC yr_proto yr_os npf_common monocypher uv_a)
 add_library(yr_host STATIC ${YR_HOST})
 yr_layer(yr_host)
 target_link_libraries(yr_host PUBLIC yr_session uv_a)
 add_library(yr_viewer STATIC ${YR_VIEWER})
 yr_layer(yr_viewer)
 target_link_libraries(yr_viewer PUBLIC yr_session uv_a)
+add_library(yr_service STATIC ${YR_SERVICE})
+yr_layer(yr_service)
+target_link_libraries(yr_service PUBLIC yr_host)
 
 if(YREMOTE_UI AND (APPLE OR WIN32))
     add_executable(yremote MACOSX_BUNDLE src/app/main.c src/ui/remote_view.c src/ui/strings.c)
     yr_layer(yremote)
-    target_link_libraries(yremote PRIVATE yr_host yr_viewer cui)
+    target_link_libraries(yremote PRIVATE yr_service yr_host yr_viewer cui)
     set_target_properties(yremote PROPERTIES OUTPUT_NAME YRemote MACOSX_BUNDLE_GUI_IDENTIFIER best.yai.yremote
         MACOSX_BUNDLE_BUNDLE_NAME YRemote MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in)
 endif()
@@ -154,7 +161,7 @@ endif()
 add_executable(yremote-lab tools/lab/lab.c tools/lab/synth.c ${YR_LAB_NETEM} tools/lab/bench.c)
 yr_layer(yremote-lab)
 target_include_directories(yremote-lab PRIVATE tools/lab)
-target_link_libraries(yremote-lab PRIVATE yr_host yr_viewer)
+target_link_libraries(yremote-lab PRIVATE yr_service yr_host yr_viewer)
 
 # ---- tests ----
 set(YR_UNIT tests/unit/main.c tests/unit/test_base.c tests/unit/test_proto.c tests/unit/test_policy.c tests/unit/test_auth.c)

@@ -1,9 +1,56 @@
 #include "os/fs.h"
 
+#include "base/util.h"
+
+#include <dirent.h>
 #include <errno.h>
+#include <string.h>
 #include <sys/stat.h>
 
 int yr_mkdir(const char *path) { return mkdir(path, 0700) == 0 || errno == EEXIST ? 0 : -1; }
 FILE *yr_fopen(const char *path, const char *mode) { return fopen(path, mode); }
 int yr_rename(const char *from, const char *to) { return rename(from, to); }
 int yr_chmod_private(const char *path) { return chmod(path, 0600); }
+
+int yr_exists(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+static int copy_file(const char *a, const char *b, mode_t mode) {
+    FILE *in = fopen(a, "rb");
+    if (!in) return -1;
+    char tmp[1200];
+    yr_snprintf(tmp, sizeof tmp, "%s.tmp", b);
+    FILE *out = fopen(tmp, "wb");
+    if (!out) { fclose(in); return -1; }
+    char buf[65536];
+    size_t n;
+    int bad = 0;
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0) if (fwrite(buf, 1, n, out) != n) bad = 1;
+    fclose(in);
+    if (fclose(out) != 0) bad = 1;
+    chmod(tmp, mode & 0777);
+    if (bad || rename(tmp, b) != 0) { remove(tmp); return -1; }
+    return 0;
+}
+
+int yr_copy_tree(const char *from, const char *to, int overwrite) {
+    DIR *d = opendir(from);
+    if (!d) return -1;
+    if (yr_mkdir(to) != 0) { closedir(d); return -1; }
+    int rc = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char a[1200], b[1200];
+        yr_snprintf(a, sizeof a, "%s/%s", from, e->d_name);
+        yr_snprintf(b, sizeof b, "%s/%s", to, e->d_name);
+        struct stat st;
+        if (lstat(a, &st) != 0) { rc = -1; continue; }
+        if (S_ISDIR(st.st_mode)) { if (yr_copy_tree(a, b, overwrite) != 0) rc = -1; }
+        else if (S_ISREG(st.st_mode) && (overwrite || !yr_exists(b))) { if (copy_file(a, b, st.st_mode) != 0) rc = -1; }
+    }
+    closedir(d);
+    return rc;
+}

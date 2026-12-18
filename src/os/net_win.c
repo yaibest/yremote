@@ -46,3 +46,17 @@ void yr_host_name(char *out, size_t cap) {
     if (GetComputerNameW(w, &n)) yr_from_wide(w, out, cap);
     else out[0] = 0;
 }
+
+bool yr_win_follow_input_desktop(void) {
+    HDESK in = OpenInputDesktop(0, FALSE, GENERIC_ALL);
+    if (!in) return false;
+    wchar_t a[64] = L"", b[64] = L"";
+    DWORD n;
+    HDESK cur = GetThreadDesktop(GetCurrentThreadId());
+    GetUserObjectInformationW(in, UOI_NAME, a, sizeof a, &n);
+    if (cur) GetUserObjectInformationW(cur, UOI_NAME, b, sizeof b, &n);
+    if (cur && !wcscmp(a, b)) { CloseDesktop(in); return true; }
+    bool ok = SetThreadDesktop(in) != 0;   /* (the old handle is the system's: not closed; the new one stays open) */
+    if (!ok) CloseDesktop(in);
+    return ok;
+}

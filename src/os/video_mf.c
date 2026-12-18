@@ -30,11 +30,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* YR_MF_DEBUG=1: what failed, on stderr */
+/* what failed, on stderr: the first few, all with YR_MF_DEBUG=1 */
 static void mf_log(const char *what) {
-    static int on = -1;
+    static int on = -1, n;
     if (on < 0) on = getenv("YR_MF_DEBUG") != NULL;
-    if (on) fprintf(stderr, "mf: %s\n", what);
+    if (on || n++ < 8) fprintf(stderr, "mf: %s\n", what);   /* (the first few always: a service has no other way) */
 }
 
 static void mf_hr(const char *what, HRESULT hr) {

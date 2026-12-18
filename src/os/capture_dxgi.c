@@ -16,6 +16,7 @@
 
 #include "os/capture.h"
 #include "os/video_win.h"
+#include "os/win_util.h"
 #include "os/time.h"
 #include "base/util.h"
 
@@ -23,11 +24,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* YR_MF_DEBUG=1: what failed, on stderr */
+/* what failed, on stderr: the first few (a lost duplication repeats every 50 ms), all with YR_MF_DEBUG=1 */
 static void cap_hr(const char *what, HRESULT hr) {
-    static int on = -1;
+    static int on = -1, n;
     if (on < 0) on = getenv("YR_MF_DEBUG") != NULL;
-    if (on) fprintf(stderr, "dxgi: %s: %#lx\n", what, (unsigned long)hr);
+    if (on || n++ < 8) fprintf(stderr, "dxgi: %s: %#lx\n", what, (unsigned long)hr);
 }
 
 /* the outputs of the device's adapter, in order; out[i] gets a reference */
@@ -75,6 +76,9 @@ int yr_capture_displays(yr_capture_display *out, int max) {
 }
 
 #define CAP_TEX 3
+/* a still screen sends nothing: the last picture is handed out again after this long, so a viewer that joined or lost
+ * a frame gets its key frame or refresh (the engine encodes it as it would a new one) */
+#define REPEAT_US 500000u
 
 struct yr_capture {
     int index;
@@ -88,6 +92,9 @@ struct yr_capture {
     int next;
     int w, h;
     bool fresh;                  /* the duplication was just opened */
+    int quiet;                   /* waits in a row with nothing */
+    int last;                    /* the texture handed out last (-1 none), and when */
+    uint64_t last_t;
 };
 
 static bool dup_open(yr_capture *c) {
@@ -103,6 +110,12 @@ static bool dup_open(yr_capture *c) {
             IDXGIOutput1_Release(o1);
         }
         if (ok) {
+            HDESK dk = GetThreadDesktop(GetCurrentThreadId());
+            char nm[64] = "?";
+            DWORD nn;
+            if (dk) GetUserObjectInformationA(dk, UOI_NAME, nm, sizeof nm, &nn);
+            static int told;
+            if (told++ < 8) fprintf(stderr, "dxgi: duplicating display %d on the desktop %s\n", c->index, nm);
             DXGI_OUTDUPL_DESC dd;
             IDXGIOutputDuplication_GetDesc(c->dup, &dd);
             c->fresh = true;
@@ -146,12 +159,25 @@ static DWORD WINAPI cap_thread(LPVOID p) {
     UINT wait = 1000 / (c->fps ? c->fps : 60);
     while (!c->stop) {
         if (!c->dup) {
+            /* (the desktop that takes input: after the logon screen or UAC took over, the duplication was lost) */
+            yr_win_follow_input_desktop();
             if (!dup_open(c) || !textures(c)) { Sleep(200); continue; }
+            c->last = -1;   /* (the textures may have been made anew) */
         }
         DXGI_OUTDUPL_FRAME_INFO fi;
         IDXGIResource *res = NULL;
         HRESULT hr = IDXGIOutputDuplication_AcquireNextFrame(c->dup, wait, &fi, &res);
-        if (hr == DXGI_ERROR_WAIT_TIMEOUT) continue;
+        if (hr == DXGI_ERROR_WAIT_TIMEOUT) {
+            /* (nothing changed; long quiet with no first picture yet: said, the display may be off) */
+            if (++c->quiet == 5000 / (int)wait && c->fresh) cap_hr("no picture in 5 s (the display off, or locked?)", hr);
+            uint64_t now = yr_now_us();
+            if (c->last >= 0 && now - c->last_t >= REPEAT_US) {   /* (a still screen: the last picture again) */
+                c->last_t = now;
+                c->fn(c->u, &c->img[c->last], now);
+            }
+            continue;
+        }
+        c->quiet = 0;
         if (FAILED(hr)) { cap_hr("AcquireNextFrame", hr); dup_close(c); Sleep(50); continue; }   /* (access lost: open again) */
         uint64_t t = yr_now_us();
         /* (the first acquire after opening holds the whole desktop even when it reports only the pointer: the viewer's
@@ -162,6 +188,8 @@ static DWORD WINAPI cap_thread(LPVOID p) {
             ID3D11Texture2D *src = NULL;
             if (SUCCEEDED(IDXGIResource_QueryInterface(res, &IID_ID3D11Texture2D, (void **)&src))) {
                 yr_win_image *im = &c->img[c->next];
+                c->last = c->next;
+                c->last_t = t;
                 c->next = (c->next + 1) % CAP_TEX;
                 yr_win_lock();
                 ID3D11DeviceContext_CopyResource(yr_win_context(), (ID3D11Resource *)im->tex, (ID3D11Resource *)src);
@@ -183,8 +211,10 @@ yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture
                              char *err, size_t errcap) {
     (void)max_h;
     if (!yr_win_device()) { yr_snprintf(err, errcap, "no D3D11 device"); return NULL; }
+    yr_win_follow_input_desktop();
     yr_capture *c = yr_calloc(1, sizeof *c);
     c->index = index;
+    c->last = -1;
     c->fps = fps;
     c->fn = fn;
     c->u = u;
