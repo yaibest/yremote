@@ -14,6 +14,7 @@
 #include <string.h>
 
 #define DECODE_SAMPLES 128
+#define INPUT_RING 256       /* inputs remembered by seq % INPUT_RING until a picture shows them */
 
 struct yr_viewer {
     yr_viewer_cfg cfg;
@@ -35,7 +36,13 @@ struct yr_viewer {
     uint64_t frames_in, bytes_in, decoded, decode_failed, losses_told, ltr_acks;
     float dec_ms[DECODE_SAMPLES];
     int ndec;
+    struct { uint32_t seq; uint64_t sent_us; } inputs[INPUT_RING];
+    uint32_t input_shown;            /* the newest input seq a decoded picture showed */
+    float in_ms[DECODE_SAMPLES];
+    int nin;
     int path, rtt_ms;
+    uint64_t sent_msgs, send_failed, queue_cleared;
+    int send_rc;
 };
 
 static void set_state(yr_viewer *v, int st, const char *why) {
@@ -59,7 +66,12 @@ static void tell_loss(yr_viewer *v, uint8_t reason) {
 typedef struct { uint8_t b[256]; size_t n; uint32_t chan; } outbox;
 static void out_add(outbox *o, size_t len) { o->n += len; }
 static void out_send(yr_viewer *v, outbox *o) {
-    if (o->n && o->chan) yr_node_send(v->node, o->chan, o->b, o->n);
+    if (o->n && o->chan) {
+        int rc = yr_node_send(v->node, o->chan, o->b, o->n);
+        uv_mutex_lock(&v->lock);
+        if (rc) { v->send_failed++; v->send_rc = rc; } else v->sent_msgs++;
+        uv_mutex_unlock(&v->lock);
+    }
     o->n = 0;
 }
 
@@ -179,12 +191,19 @@ static void hook_media_frame(void *u, uint32_t media, const void *buf, size_t le
                 d.decode ? "decode" : "skip", d.send_loss ? ", loss told" : "");
     if (d.send_loss) tell_loss(v, YR_LOSS_PACKETS);
     if (d.decode) {
-        yr_blob b = { yr_malloc(len), len, now };
-        memcpy(b.p, buf, len);
-        if (yr_ring_push(&v->queue, b)) {   /* (the decoder is behind: the oldest went, the chain is broken) */
+        if (v->queue.n == v->queue.max) {
+            /* the decoder is behind: every frame queued depends on the oldest, so dropping one breaks them all (they
+             * failed one after another, 2026-12-19): all go, and the next standalone frame starts again */
+            v->queue_cleared += v->queue.n;
+            yr_ring_clear(&v->queue);
             v->vs.waiting = true;
             tell_loss(v, YR_LOSS_QUEUE);
+            if (!(f.flags & YR_FF_STANDALONE)) { uv_mutex_unlock(&v->lock); return; }
+            v->vs.waiting = false;
         }
+        yr_blob b = { yr_malloc(len), len, now };
+        memcpy(b.p, buf, len);
+        yr_ring_push(&v->queue, b);
         uv_cond_signal(&v->cv);
     }
     uv_mutex_unlock(&v->lock);
@@ -216,9 +235,13 @@ static void dec_run(void *arg) {
         if (v->stop) { uv_mutex_unlock(&v->lock); break; }
         yr_blob b;
         yr_ring_pop(&v->queue, &b);
-        uv_mutex_unlock(&v->lock);
         yr_frame f;
-        if (!yr_frame_parse(b.p, b.len, &f)) { free(b.p); continue; }
+        bool ok = yr_frame_parse(b.p, b.len, &f);
+        /* a decode failed since this was queued: the frames behind it lack their reference, skip to a standalone one
+         * (no failing decode after failing decode) */
+        if (ok && v->vs.waiting && !(f.flags & YR_FF_STANDALONE)) { v->vs.skipped++; ok = false; }
+        uv_mutex_unlock(&v->lock);
+        if (!ok) { free(b.p); continue; }
         yr_vpic pic;
         int r = yr_vdec_decode(dec, f.codec, f.chroma, f.params, f.params_len, f.data, f.data_len, &pic);
         uint64_t now = yr_now_us();
@@ -252,8 +275,19 @@ static void dec_run(void *arg) {
         }
         uv_mutex_unlock(&v->lock);
         out_send(v, &ob);
+        double input_ms = 0;
+        if (r >= 0 && (f.flags & YR_FF_INPUT)) {
+            uv_mutex_lock(&v->lock);
+            uint32_t s = f.input_seq;
+            if (s > v->input_shown && v->inputs[s % INPUT_RING].seq == s) {
+                input_ms = (double)(now - v->inputs[s % INPUT_RING].sent_us) / 1000.0;
+                v->in_ms[v->nin++ % DECODE_SAMPLES] = (float)input_ms;
+                v->input_shown = s;
+            }
+            uv_mutex_unlock(&v->lock);
+        }
         if (r == 0) {
-            yr_pic_meta m = { f.frame, f.t_capture, f.t_encoded, b.tag, now, f.input_seq };
+            yr_pic_meta m = { f.frame, f.t_capture, f.t_encoded, b.tag, now, f.input_seq, input_ms };
             if (v->cfg.hooks.picture) v->cfg.hooks.picture(v->cfg.hooks.u, &pic, &m);
             else yr_vdec_release(&pic);
         }
@@ -317,7 +351,10 @@ void yr_viewer_input(yr_viewer *v, yr_input *e) {
     uint8_t buf[YR_TEXT_MAX + 64];
     uv_mutex_lock(&v->lock);
     e->seq = ++v->seq;
-    e->ms = (uint32_t)(yr_now_us() / 1000);
+    uint64_t now = yr_now_us();
+    e->ms = (uint32_t)(now / 1000);
+    v->inputs[e->seq % INPUT_RING].seq = e->seq;
+    v->inputs[e->seq % INPUT_RING].sent_us = now;
     uint32_t ch = v->input;
     uv_mutex_unlock(&v->lock);
     size_t n = yr_input_put(buf, sizeof buf, e);
@@ -352,13 +389,20 @@ void yr_viewer_stats_get(yr_viewer *v, yr_viewer_stats *s) {
     s->decode_failed = v->decode_failed;
     s->skipped = v->vs.skipped;
     s->losses_told = v->losses_told;
-    s->queue_dropped = v->queue.dropped;
+    s->queue_dropped = v->queue.dropped + v->queue_cleared;
     s->ltr_acks = v->ltr_acks;
+    s->sent = v->sent_msgs;
+    s->send_failed = v->send_failed;
+    s->send_rc = v->send_rc;
     int k = v->ndec < DECODE_SAMPLES ? v->ndec : DECODE_SAMPLES;
-    float t[DECODE_SAMPLES];
+    float t[DECODE_SAMPLES], ti[DECODE_SAMPLES];
     memcpy(t, v->dec_ms, sizeof(float) * (size_t)k);
+    int ki = v->nin < DECODE_SAMPLES ? v->nin : DECODE_SAMPLES;
+    memcpy(ti, v->in_ms, sizeof(float) * (size_t)ki);
+    s->inputs_seen = (uint64_t)v->nin;
     uv_mutex_unlock(&v->lock);
     if (k) { qsort(t, (size_t)k, sizeof t[0], cmpf); s->decode_p50 = t[k / 2]; }
+    if (ki) { qsort(ti, (size_t)ki, sizeof ti[0], cmpf); s->input_p50 = ti[ki / 2]; s->input_max = ti[ki - 1]; }
     yr_session_info si;
     s->rtt_ms = -1;
     if (session && yr_node_session(v->node, session, &si)) { s->path = si.path; s->rtt_ms = si.rtt_ms; }

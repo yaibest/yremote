@@ -183,10 +183,19 @@ int lab_view(const lab_opts *o) {
     if (!v) { fprintf(stderr, "lab view: %s\n", err); return 2; }
     uint64_t t0 = yr_now_us(), last = t0, t_live = 0;
     int warm = 0;
-    uint64_t lb = 0, ld = 0;
+    uint64_t lb = 0, ld = 0, last_in = 0;
     for (;;) {
-        yr_sleep_us(250000);
+        yr_sleep_us(o->input ? 20000 : 250000);
         uint64_t now = yr_now_us();
+        if (o->input && t_live && now - last_in >= 100000u) {   /* (a key every 100 ms: input to photon) */
+            yr_input e;
+            memset(&e, 0, sizeof e);
+            e.type = YR_IN_KEY;
+            e.usage = 0x04;
+            e.down = (now / 100000u) & 1;
+            yr_viewer_input(v, &e);
+            last_in = now;
+        }
         if (!t_live && yr_viewer_state(v) == YR_VS_LIVE) t_live = now;
         if (t_live && !warm && now - t_live > 2000000u) {   /* (the first 2 s: set-up, ramp) */
             uv_mutex_lock(&VS.lock);
@@ -198,11 +207,12 @@ int lab_view(const lab_opts *o) {
             yr_viewer_stats_get(v, &s);
             double dt = (double)(now - last) / 1e6;
             printf("view %5.1fs %-9s rtt %3d  %5.1f fps %6.2f Mbit/s  decoded %llu failed %llu skipped %llu losses %llu "
-                   "qdrop %llu acks %llu  decode p50 %.1f\n",
+                   "qdrop %llu acks %llu  decode p50 %.1f  sent %llu failed %llu (%d)\n",
                    (double)(now - t0) / 1e6, path_name(s.path), s.rtt_ms, (double)(s.decoded - ld) / dt,
                    (double)(s.bytes_in - lb) * 8 / dt / 1e6, (unsigned long long)s.decoded, (unsigned long long)s.decode_failed,
                    (unsigned long long)s.skipped, (unsigned long long)s.losses_told, (unsigned long long)s.queue_dropped,
-                   (unsigned long long)s.ltr_acks, s.decode_p50);
+                   (unsigned long long)s.ltr_acks, s.decode_p50, (unsigned long long)s.sent,
+                   (unsigned long long)s.send_failed, s.send_rc);
             fflush(stdout);
             last = now;
             lb = s.bytes_in;
@@ -218,6 +228,9 @@ int lab_view(const lab_opts *o) {
     printf("\n=== view summary: %s, %llu frames in, %llu decoded, %llu failed, %llu skipped, %llu losses told ===\n",
            path_name(s.path), (unsigned long long)s.frames_in, (unsigned long long)s.decoded,
            (unsigned long long)s.decode_failed, (unsigned long long)s.skipped, (unsigned long long)s.losses_told);
+    if (o->input)
+        printf("  %-20s n=%-6llu p50 %7.2f  max %7.2f ms (the last 128)\n", "input->decoded", (unsigned long long)s.inputs_seen,
+               s.input_p50, s.input_max);
     print_pct("received->decoded", VS.decode, warm, VS.n);
     if (VS.same_clock) print_pct("captured->decoded", VS.total, warm, VS.n);
     uv_mutex_unlock(&VS.lock);
@@ -266,6 +279,7 @@ int main(int argc, char **argv) {
         else if (ARG("--rate")) o.rate_mbit = atof(v);
         else if (!strcmp(a, "--relays-only")) o.relays_only = true;
         else if (!strcmp(a, "--same-clock")) o.same_clock = true;
+        else if (!strcmp(a, "--input")) o.input = true;
         else usage();
 #undef ARG
     }

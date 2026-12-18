@@ -18,7 +18,7 @@ if [ -n "$3" ]; then
     PORT=7201
 fi
 sleep 0.5
-"$B" view --connect 127.0.0.1:$PORT --seconds "$T" --dir "$S/v" --same-clock > "$S/view.log" 2>&1
+"$B" view --connect 127.0.0.1:$PORT --seconds "$T" --dir "$S/v" --same-clock ${LAB_VIEW_ARGS:-} > "$S/view.log" 2>&1
 kill $HP ${NP:+$NP} 2>/dev/null; wait 2>/dev/null
 echo "=== $1: netem [$3] host [$4] ${YREMOTE_NO_LTR:+(no LTR)}"
 grep -E "summary|->decoded" "$S/view.log"

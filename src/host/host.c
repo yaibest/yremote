@@ -22,6 +22,7 @@ typedef struct conn {
     bool used;                      /* the slot is taken (asked, being decided, live or dying) */
     bool live;                      /* answered and streams open */
     bool dead;                      /* to be torn down by the tick */
+    const char *why;                /* why it died (the log) */
     uint32_t session, service, chan, input, media, cursor;
     unsigned grant;
     yr_hello hello;
@@ -67,6 +68,7 @@ struct yr_host {
     uv_cond_t stop_cv;
     yr_codec_cap enc_caps[8];
     int nenc;
+    uint32_t input_seq;             /* the newest input injected (into the next frames' headers: input to photon) */
 };
 
 /* ---- helpers ---- */
@@ -196,8 +198,11 @@ static void on_picture(void *u, void *image, uint64_t t_capture) {
         }
         uv_mutex_unlock(&h->lock);
         if (!go) continue;
+        uv_mutex_lock(&h->lock);
+        uint32_t seq = h->input_seq;
+        uv_mutex_unlock(&h->lock);
         uv_mutex_lock(&c->enc_lock);
-        if (c->enc) yr_venc_encode(c->enc, image, t_capture, 0, mode);
+        if (c->enc) yr_venc_encode(c->enc, image, t_capture, seq, mode);
         uv_mutex_unlock(&c->enc_lock);
     }
 }
@@ -322,7 +327,7 @@ static int on_main(void *u, const yr_msg *m) {
         if (yr_ping_get(m, &t)) send_msg(h, c, buf, yr_ping_put(buf, sizeof buf, YR_MSG_PONG, t));
         break;
     }
-    case YR_MSG_BYE: c->dead = true; break;
+    case YR_MSG_BYE: c->dead = true; c->why = "the viewer said bye"; break;
     default: break;   /* (unknown types are ignored: transport.md "版本") */
     }
     return 0;
@@ -332,7 +337,10 @@ static int on_input(void *u, const yr_msg *m) {
     msg_ctx *x = u;
     yr_input e;
     if (!(x->c->grant & YR_PERM_CONTROL)) return 0;   /* (no control granted: dropped here, security.md) */
-    if (yr_input_get(m, &e) && x->h->cfg.hooks.inject) x->h->cfg.hooks.inject(x->h->cfg.hooks.u, &e);
+    if (yr_input_get(m, &e)) {
+        if (x->h->cfg.hooks.inject) x->h->cfg.hooks.inject(x->h->cfg.hooks.u, &e);
+        x->h->input_seq = e.seq;   /* (under the engine's lock: the hook holds it) */
+    }
     return 0;
 }
 
@@ -452,7 +460,8 @@ static void hook_session(void *u, uint32_t session, bool up) {
     yr_host *h = u;
     if (up) return;
     uv_mutex_lock(&h->lock);
-    for (int i = 0; i < YR_HOST_CONNS; i++) if (h->conns[i].used && h->conns[i].session == session) h->conns[i].dead = true;
+    for (int i = 0; i < YR_HOST_CONNS; i++)
+        if (h->conns[i].used && h->conns[i].session == session) { h->conns[i].dead = true; h->conns[i].why = "the session went down"; }
     uv_mutex_unlock(&h->lock);
 }
 
@@ -464,7 +473,10 @@ static void hook_channel_data(void *u, uint32_t channel, const void *buf, size_t
         c->last_rx_us = yr_now_us();
         msg_ctx x = { h, c };
         bool input = channel == c->input;
-        if (yr_msg_feed(input ? &c->input_rd : &c->main_rd, buf, len, input ? on_input : on_main, &x) < 0) c->dead = true;
+        if (yr_msg_feed(input ? &c->input_rd : &c->main_rd, buf, len, input ? on_input : on_main, &x) < 0) {
+            c->dead = true;
+            c->why = input ? "bad input messages" : "bad messages";
+        }
     }
     uv_mutex_unlock(&h->lock);
 }
@@ -473,13 +485,14 @@ static void hook_channel_closed(void *u, uint32_t channel) {
     yr_host *h = u;
     uv_mutex_lock(&h->lock);
     conn *c = by_chan(h, channel);
-    if (c && channel == c->chan) c->dead = true;
+    if (c && channel == c->chan) { c->dead = true; c->why = "the main channel closed"; }
     uv_mutex_unlock(&h->lock);
 }
 
 /* ---- the tick: tiers, rates, idle connections, teardown ---- */
 
 static void conn_free(yr_host *h, conn *c) {
+    if (c->live) fprintf(stderr, "yremote host: %s gone: %s\n", c->peer[0] ? c->peer : "a viewer", c->why ? c->why : "closed");
     /* (called with the engine's lock released: the encoder's close waits for its callbacks, which take the lock) */
     uv_mutex_lock(&c->enc_lock);
     yr_venc *e = c->enc;
@@ -525,9 +538,9 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
      * fell to 5 fps and the target never grew past 3 Mbit/s on a 30 Mbit/s path) */
     yr_tier_params t = yr_tier_pick(c->path, c->rtt_ms, 0);
     uint32_t k = yr_rate_kbps(ms.target_bytes_s, &t);
-    /* fewer frames only when the path is really short: libnpf says so, or the target stays very low */
-    uint16_t fps = ms.capacity_short || (ms.target_bytes_s && k < 1500) ? yr_fps_for(k, (uint32_t)c->w * c->h, &t, true)
-                                                                         : t.max_fps;
+    /* fewer frames only when libnpf says the path is slower than the media: a low target alone is the start of the
+     * ramp (on a 125 ms path it stayed under 1.5 Mbit/s for seconds and the frame rate with it) */
+    uint16_t fps = ms.capacity_short ? yr_fps_for(k, (uint32_t)c->w * c->h, &t, true) : t.max_fps;
     uint32_t cap = yr_frame_cap(k, fps, c->rtt_ms);
     bool change = t.tier != c->tier.tier || fps != c->fps || (k > c->kbps ? k - c->kbps : c->kbps - k) * 10 > c->kbps ||
                   cap != c->frame_cap;
@@ -537,7 +550,9 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
         c->fps = fps;
         c->frame_cap = cap;
     }
-    if (now - c->last_rx_us > IDLE_US) c->dead = true;
+    /* (last_rx_us may be later than now: a message came while this tick asked libnpf for the stats; unsigned, the
+     * difference wrapped and a live viewer was dropped as idle, 2026-12-19) */
+    if (c->last_rx_us < now && now - c->last_rx_us > IDLE_US) { c->dead = true; c->why = "nothing from the viewer for 5 s"; }
     return change;
 }
 

@@ -137,7 +137,7 @@ void yr_ltr_frame_acked(yr_ltr *l, uint32_t frame) {
 
 void yr_ltr_lost(yr_ltr *l, uint64_t now_us) {
     if (l->need_key || l->need_recover) return;   /* (one is coming) */
-    if (l->last_recover_us && now_us - l->last_recover_us < YR_RECOVER_GAP_US) return;
+    if (l->last_recover_us && (now_us < l->last_recover_us || now_us - l->last_recover_us < YR_RECOVER_GAP_US)) return;
     l->last_recover_us = now_us;
     if (++l->fails >= YR_RECOVER_FAILS || !l->supported) { l->need_key = true; l->fails = 0; }
     else l->need_recover = true;

@@ -19,7 +19,7 @@ typedef struct {
     const char *code;                /* view: a share code (pairing), once */
     const char *src;                 /* host: synth | screen */
     int w, h, fps, motion, seconds, fec;
-    bool relays_only, same_clock;
+    bool relays_only, same_clock, input;
     /* netem */
     int listen, to_port;
     double loss, delay_ms, jitter_ms, rate_mbit;

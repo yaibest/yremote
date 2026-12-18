@@ -16,7 +16,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define YR_DECODE_QUEUE 16
+/* frames waiting for the decoder. A lost packet holds back every frame behind it (the stream is in order) and they
+ * come at once when it is sent again: at 125 ms round trip a burst passed 16 and the drop cost another refresh
+ * (2026-12-19). 64 frames at most (32 MB): decoding a burst takes tens of ms */
+#define YR_DECODE_QUEUE 64
 
 enum { YR_VS_CONNECTING = 0, YR_VS_ASKING, YR_VS_LIVE, YR_VS_REFUSED, YR_VS_CLOSED };
 
@@ -25,6 +28,7 @@ typedef struct {
     uint64_t t_capture_host, t_encoded_host;   /* the host's clock */
     uint64_t t_recv, t_decoded;                /* this side's clock */
     uint32_t input_seq;
+    double input_ms;                           /* the newest input this picture shows: sent -> decoded, ms (0: none new) */
 } yr_pic_meta;
 
 typedef struct {
@@ -63,6 +67,10 @@ typedef struct {
     int state, path, rtt_ms;
     uint64_t frames_in, bytes_in, decoded, decode_failed, skipped, losses_told, queue_dropped, ltr_acks;
     double decode_p50;               /* received -> decoded, ms */
+    double input_p50, input_max;     /* input sent -> the first picture showing it decoded, ms */
+    uint64_t inputs_seen;
+    uint64_t sent, send_failed;      /* the decoder thread's sends on the main channel */
+    int send_rc;                     /* the last failure's NPF_E* */
 } yr_viewer_stats;
 void yr_viewer_stats_get(yr_viewer *v, yr_viewer_stats *s);
 
