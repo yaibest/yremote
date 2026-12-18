@@ -73,6 +73,13 @@ void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float hei
     /* the pointer over the picture: 0..65535 over the other display; moves once a frame */
     cui_vec2 m = cui_mouse_pos(ui);
     bool inside = m.x >= r.x && m.y >= r.y && m.x < r.x + r.w && m.y < r.y + r.h;
+    if (inside) {   /* (the host's pointer kind, drawn as this system's: no delay, input.md "光标") */
+        static const cui_cursor map[YR_CK_COUNT] = { CUI_CURSOR_ARROW, CUI_CURSOR_ARROW, CUI_CURSOR_HAND, CUI_CURSOR_TEXT,
+                                                     CUI_CURSOR_RESIZE_EW, CUI_CURSOR_RESIZE_NS, CUI_CURSOR_MOVE,
+                                                     CUI_CURSOR_NOT_ALLOWED };
+        int k = v->cursor_kind;
+        cui_set_cursor(ui, map[k > 0 && k < YR_CK_COUNT ? k : YR_CK_ARROW]);
+    }
     static const cui_mouse_button btn[3] = { CUI_MOUSE_LEFT, CUI_MOUSE_RIGHT, CUI_MOUSE_MIDDLE };
     bool any_down = false;
     for (int i = 0; i < 3; i++) any_down |= cui_mouse_down(ui, btn[i]);

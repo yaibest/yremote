@@ -28,6 +28,7 @@ typedef struct {
     uint8_t display;
     uint16_t last_x, last_y;
     bool buttons[4];          /* (left, right, middle) as sent */
+    int cursor_kind;          /* the host's pointer (YR_CK_*; written on libnpf's thread: an int, a frame late at worst) */
 } yr_remote_view;
 
 /* a key from CUI's key hook (cui_app_set_key_hook): true when it went to the other computer */

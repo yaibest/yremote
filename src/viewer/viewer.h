@@ -38,6 +38,8 @@ typedef struct {
     void (*picture)(void *u, yr_vpic *pic, const yr_pic_meta *m);
     /* the host's clipboard text (len bytes, UTF-8 checked); on libnpf's thread */
     void (*clip)(void *u, const char *text, size_t len);
+    /* the host's pointer kind (YR_CK_*); on libnpf's thread */
+    void (*cursor)(void *u, int kind);
     void *u;
 } yr_viewer_hooks;
 

@@ -80,6 +80,7 @@ struct yr_host {
     yr_codec_cap enc_caps[8];
     int nenc;
     uint32_t input_seq;             /* the newest input injected (into the next frames' headers: input to photon) */
+    int cursor_kind;
     struct { char peer[96]; uint8_t nonce[16]; uint64_t issued_us, fail_start_us; int fails; } pw[PW_PEERS];
     uv_mutex_t log_lock;
 };
@@ -123,6 +124,8 @@ static void json_esc(const char *s, char *out, size_t cap) {
 }
 
 /* ---- helpers ---- */
+
+static void cursor_send(yr_host *h, uint32_t media, int kind);
 
 static conn *by_chan(yr_host *h, uint32_t ch) {
     for (int i = 0; i < YR_HOST_CONNS; i++)
@@ -519,10 +522,11 @@ static void decide_run(void *arg) {
         c->live = false;
         c->dead = true;
     }
-    int n = live_count(h);
+    int n = live_count(h), ck = h->cursor_kind;
     uv_mutex_unlock(&h->lock);
     source_apply(h);
     if (rc == NPF_OK && h->cfg.hooks.viewers) h->cfg.hooks.viewers(h->cfg.hooks.u, n);
+    if (rc == NPF_OK && cursor && ck) cursor_send(h, cursor, ck);   /* (the new viewer's first pointer) */
     if (rc == NPF_OK) {
         char nm[200], pe[200];
         json_esc(hello.name, nm, sizeof nm);
@@ -760,6 +764,28 @@ void yr_host_close(yr_host *h) {
     yr_node_close(h->node);
     for (int i = 0; i < YR_HOST_CONNS; i++) uv_mutex_destroy(&h->conns[i].enc_lock);
     free(h);
+}
+
+static void cursor_send(yr_host *h, uint32_t media, int kind) {
+    uint8_t buf[16];
+    yr_cursor cu;
+    memset(&cu, 0, sizeof cu);
+    cu.kind = YR_CUR_USE;
+    cu.id = (uint32_t)kind;
+    size_t n = yr_cursor_put(buf, sizeof buf, &cu);
+    if (n && media) yr_node_send_frame(h->node, media, true, buf, n);
+}
+
+void yr_host_cursor(yr_host *h, int kind) {
+    uint32_t medias[YR_HOST_CONNS];
+    int k = 0;
+    uv_mutex_lock(&h->lock);
+    bool changed = kind != h->cursor_kind;
+    h->cursor_kind = kind;
+    for (int i = 0; i < YR_HOST_CONNS && changed; i++)
+        if (h->conns[i].live && !h->conns[i].dead && h->conns[i].cursor) medias[k++] = h->conns[i].cursor;
+    uv_mutex_unlock(&h->lock);
+    for (int i = 0; i < k; i++) cursor_send(h, medias[i], kind);
 }
 
 void yr_host_clip(yr_host *h, const char *text, size_t len) {

@@ -74,5 +74,7 @@ typedef struct {
 void yr_host_stats_get(yr_host *h, yr_host_stats *s);
 /* this computer's clipboard changed: its text to every viewer with the clipboard granted */
 void yr_host_clip(yr_host *h, const char *text, size_t len);
+/* the pointer's kind now (base/codec.h's YR_CK_*): sent to the viewers when it changes, and to each new one */
+void yr_host_cursor(yr_host *h, int kind);
 
 #endif

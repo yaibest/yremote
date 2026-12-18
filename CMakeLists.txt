@@ -98,7 +98,7 @@ if(APPLE)
 endif()
 
 if(APPLE)
-    set(YR_OS src/os/time_posix.c src/os/video_vt.m src/os/capture_sck.m src/os/wake_mac.m src/os/net_posix.c src/os/font_mac.m src/os/inject_mac.c src/os/clipboard_mac.m)
+    set(YR_OS src/os/time_posix.c src/os/video_vt.m src/os/capture_sck.m src/os/wake_mac.m src/os/net_posix.c src/os/font_mac.m src/os/inject_mac.c src/os/clipboard_mac.m src/os/cursor_mac.m)
     set(YR_OS_LIBS "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo" "-framework Accelerate"
         "-framework Foundation" "-framework ScreenCaptureKit" "-framework CoreGraphics" "-framework CoreText" "-framework Cocoa" "-framework ApplicationServices")
 elseif(WIN32)
@@ -122,7 +122,7 @@ add_library(yr_os STATIC ${YR_OS})
 yr_layer(yr_os)
 target_link_libraries(yr_os PUBLIC yr_base ${YR_OS_LIBS})
 if(APPLE)
-    set_source_files_properties(src/os/video_vt.m src/os/capture_sck.m src/os/wake_mac.m src/os/font_mac.m src/os/clipboard_mac.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    set_source_files_properties(src/os/video_vt.m src/os/capture_sck.m src/os/wake_mac.m src/os/font_mac.m src/os/clipboard_mac.m src/os/cursor_mac.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
 
 add_library(yr_session STATIC ${YR_SESSION})

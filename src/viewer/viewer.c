@@ -240,7 +240,15 @@ static void hook_media_frame(void *u, uint32_t media, const void *buf, size_t le
     (void)frame_no; (void)key;
     uint64_t now = yr_now_us();
     uv_mutex_lock(&v->lock);
-    if (media != v->video) { uv_mutex_unlock(&v->lock); return; }   /* (the cursor stream: the app's, later) */
+    if (media == v->cursor && media) {
+        uv_mutex_unlock(&v->lock);
+        yr_cursor cu;
+        if (yr_cursor_parse(buf, len, &cu) && cu.kind == YR_CUR_USE && cu.id >= YR_CK_ARROW && cu.id < YR_CK_COUNT &&
+            v->cfg.hooks.cursor)
+            v->cfg.hooks.cursor(v->cfg.hooks.u, (int)cu.id);
+        return;
+    }
+    if (media != v->video) { uv_mutex_unlock(&v->lock); return; }
     v->frames_in++;
     v->bytes_in += len;
     yr_frame f;

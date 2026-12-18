@@ -8,6 +8,7 @@
 #include "host/host.h"
 #include "host/source.h"
 #include "os/clipboard.h"
+#include "os/cursor.h"
 #include "os/font.h"
 #include "os/inject.h"
 #include "os/net.h"
@@ -237,6 +238,12 @@ static void conn_welcome(void *u, const yr_welcome *w) {
     yr_wake_ui();
 }
 
+static void conn_cursor(void *u, int kind) {
+    conn_ui *c = u;
+    c->view.cursor_kind = kind;
+    yr_wake_ui();
+}
+
 static void conn_state(void *u, int st, const char *why) {
     conn_ui *c = u;
     c->state = st;   /* (an int: read by the UI, written here: a torn read shows an old state for a frame) */
@@ -313,6 +320,7 @@ static void connect_to(void) {
     vc.hooks.state = conn_state;
     vc.hooks.welcome = conn_welcome;
     vc.hooks.clip = clip_came;
+    vc.hooks.cursor = conn_cursor;
     vc.hooks.u = c;
     char err[256] = "";
     c->v = yr_viewer_open(&vc, err, sizeof err);
@@ -562,7 +570,12 @@ int main(void) {
                 }
             }
         }
-        cui_request_wakeup(ui, 0.5f);   /* (the clipboard's poll needs a frame now and then) */
+        static uint64_t last_cursor;
+        if (A.host && now - last_cursor > 100000u) {   /* (the pointer's kind, ten times a second, while hosting) */
+            last_cursor = now;
+            yr_host_cursor(A.host, yr_cursor_kind());
+        }
+        cui_request_wakeup(ui, A.host ? 0.1f : 0.5f);   /* (the polls need a frame now and then) */
         if (cui_shortcut(ui, CUI_MOD_PRIMARY | CUI_MOD_SHIFT, CUI_KEY_S)) A.sidebar = !A.sidebar;
     }
     for (int i = 0; i < CONNS_MAX; i++) conn_close(i);
