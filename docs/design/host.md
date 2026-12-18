@@ -10,6 +10,7 @@
 yremote --service（SYSTEM，服务，开机自启，session 0）
   ├─ libnpf 实例：身份、在线、配对、打洞、中转
   ├─ 会话管理：一次远控 = 一次服务；权限判断、确认弹窗的请求、记录
+  ├─ 替本机的界面去控别人：本机管道，按用户隔离（architecture.md）
   ├─ 起会话进程：WTSGetActiveConsoleSessionId → 用服务自己的令牌换到那个会话
   │   （DuplicateTokenEx + SetTokenInformation(TokenSessionId) + CreateProcessAsUser）
   ├─ 会话切换（WTS_CONSOLE_CONNECT / 登出 / 切换用户）时重起会话进程
@@ -33,7 +34,8 @@ yremote --agent（SYSTEM 身份，但在用户的会话里）
 ```
 LaunchDaemon（root，开机自启）：yremote --service
   ├─ libnpf 实例：身份、在线、配对、打洞、中转
-  └─ 会话管理
+  ├─ 会话管理
+  └─ 替本机的界面去控别人：本机管道，按 uid 隔离（architecture.md）
 
 LaunchAgent（每个登录用户，LimitLoadToSessionType = Aqua）：yremote --agent
   ├─ 截屏：ScreenCaptureKit；编码：VideoToolbox
@@ -57,9 +59,9 @@ LaunchAgent（登录窗口，LimitLoadToSessionType = LoginWindow）：yremote -
 ## 开机自启和更新
 
 - Windows：服务 `yremote`，自动启动（延迟启动）；安装包装服务、卸载删服务。
-- macOS：`/Library/LaunchDaemons/best.yai.yremote.service.plist`、`/Library/LaunchAgents/best.yai.yremote.agent.plist`。（bundle id 用 `best.yai.yremote`，和 ycode 手机应用的写法一致，待定。）
+- macOS：`/Library/LaunchDaemons/best.yai.yremote.service.plist`、`/Library/LaunchAgents/best.yai.yremote.agent.plist`。bundle id 是 `best.yai.yremote`（12-19 定，和 ycode 手机应用的写法一致）。
 - 更新：照 ycode 的应用内更新（minisign 签的清单）；更新服务时先断开会话、告诉控制端“对方在更新，稍后重连”。
 
 ## 数据目录
 
-`~/.yremote`（服务的在系统位置：Windows `%ProgramData%\yremote`，macOS `/Library/Application Support/yremote`，只有 root / SYSTEM 可写）：libnpf 的身份、配对、平台配置、访问密码的哈希、会话记录。控制端自己的（设备列表的缓存、窗口布局、设置）在当前用户的 `~/.yremote`。
+装了服务时，服务的在系统位置（Windows `%ProgramData%\yremote`，macOS `/Library/Application Support/yremote`，只有 root / SYSTEM 可写）：libnpf 的身份、配对、平台配置、访问密码的哈希、会话记录。临时模式下这些在当前用户的 `~/.yremote`；装服务时搬进系统位置（身份不变，编号不变）。界面自己的（设备列表的缓存、窗口布局、设置、本机管道的令牌）总在当前用户的 `~/.yremote`。
