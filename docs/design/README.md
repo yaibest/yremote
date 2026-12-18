@@ -1,0 +1,55 @@
+# YRemote 设计
+
+2026-12-19 · 计划见 [`../plans/README.md`](../plans/README.md)
+
+这一组文档只回答“做成什么样、为什么”；“先做哪个、做到什么算完”在 plans 里。条目做完后，实现说明写进 `docs/` 下对应的文件，这里的设计跟着改成现状。
+
+## 一句话
+
+一个程序，装上就既能被控也能控别人。画面：硬件 HEVC 低延迟编码（双方都能解就 4:4:4），丢包时从对方确认过的长期参考帧恢复、不发关键帧，FEC 按丢包率调，单帧有上限，静止不发、停下补清晰；输入走可靠通道、光标在控制端本地画。全部跑在 libnpf 的一次会话里（P2P 优先，打不通走中转），账号、设备、配对用 ycode 的平台。
+
+## 来源
+
+| 来源 | 日期 | 这里用到的 |
+|---|---|---|
+| ycode 的 P0 验证（分支 `ycode/desk-p0`，`spike/desk/README.md`） | 12-18 | libnpf media 流在各种网络下的实测、CUI 显示视频的实测、真实网络（P2P、UDP 中转、WS 中转）的单程延迟 |
+| `ycode/research/ycode-远程桌面编解码调研.html` | 12-18 | 各远控产品的做法（只看文档）、编码手段的排序、各平台硬件编解码的能力、可用的软件编解码和许可证、实验 E1–E11 |
+| `ycode/research/ycode-远程桌面方案.html`（第二版） | 12-18 | 本设计的前身：定位、功能范围、延迟预算、分阶段 |
+| ycode 第 16 批（打洞）的实测（`ycode/docs/plans/16-punch.md`） | 12-18 | 24 小时 134 条真实呼叫：打洞的 74% 直连、占全部接通的 54%；S1 单轮 P50 24 ms，S3 约 1.4 s |
+
+报告是当时的记录，不再更新；两边不一致时以这里为准。
+
+## 已定的决定
+
+| 决定 | 日期 | 影响 |
+|---|---|---|
+| 做完整的远程控制产品（对标 UU 远程、TeamViewer），不是“预览窗口” | 12-18 | 全部 |
+| 公网优先；局域网极致档不做 | 12-18 | [`video.md`](video.md) |
+| 名字 YRemote / yremote；单独的仓库 | 12-19 | [`../../CLAUDE.md`](../../CLAUDE.md) |
+| 先做独立的 YRemote，做好再考虑接进 ycode | 12-19 | [`architecture.md`](architecture.md) |
+| CUI、libnpf 先复用 ycode 仓库里的，以后由用户独立出来 | 12-19 | [`architecture.md`](architecture.md) |
+| 在平台上用新的型号 `yremote`；账号、设备表、配对、打洞、中转和 ycode 共用 | 12-19 | [`platform.md`](platform.md) |
+| 中转的带宽由平台按套餐限速，客户端只跟着拥塞控制走；远控的套餐给比 ycode 高的中转速率 | 12-19 | [`platform.md`](platform.md)、[`video.md`](video.md) |
+| 编码用硬件 HEVC 低延迟；丢包用长期参考帧恢复；软件编码只兜底 | 12-18 | [`video.md`](video.md) |
+| 被控端先 Windows 和 macOS；Windows 有 SYSTEM 服务（无人值守、登录界面、UAC） | 12-18 | [`host.md`](host.md) |
+
+## 文件
+
+| 文件 | 内容 |
+|---|---|
+| [`architecture.md`](architecture.md) | 模块和分层、进程、线程、依赖、上限、延迟预算 |
+| [`video.md`](video.md) | 截屏、编码器的选择和协商、码率和档位、抗丢包、静止画面、多显示器 |
+| [`transport.md`](transport.md) | libnpf 之上的服务和流、控制消息、帧头、确认和测量、背压、路径切换 |
+| [`input.md`](input.md) | 光标、鼠标、键盘（扫描码和文字）、快捷键直通、剪贴板 |
+| [`host.md`](host.md) | 被控端：Windows 的服务和会话进程、macOS 的守护进程和代理、权限、开机自启 |
+| [`security.md`](security.md) | 有人值守和无人值守、确认、权限分项、被控标志、记录、威胁模型 |
+| [`platform.md`](platform.md) | 平台要加的：型号 `yremote`、套餐和中转速率、设备的远控属性 |
+| [`app.md`](app.md) | 程序壳：设备列表、连接、控制窗口、托盘、设置；CUI 要加的东西 |
+
+## 不做
+
+- 局域网的极致档（JPEG XS、无损变化区域）。
+- AV1 硬件编码（M4 没有；以后在 Windows 新显卡上再看）。
+- VideoToolbox 没有公开的属性（分片、帧内刷新）：Apple 公开前不进代码。
+- 隐私屏、手机控制端、Linux 被控端：在计划的最后一批，先不设计细节。
+- 接进 ycode：独立版做好以后另起设计。

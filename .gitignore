@@ -1,0 +1,12 @@
+# build output
+build*/
+# scratch
+tmp/
+# local research reports
+research/
+.DS_Store
+.claude/
+crash-*
+leak-*
+oom-*
+timeout-*

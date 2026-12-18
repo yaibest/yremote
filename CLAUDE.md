@@ -1,0 +1,61 @@
+# yremote
+
+用 CUI 做的原生远程控制应用（对标 UU 远程、TeamViewer）：同一个程序既是被控端也是控制端。画面用系统的硬件编码器，传输、打洞、中转用 libnpf，账号、设备、配对和中转用 ycode 的平台（ycode-platform）。
+
+## 这份文件
+
+这里只放规则、方向和基础信息：每次改动都要遵守、或者决定往哪走的东西。**功能怎么实现的、实测数字、踩过的坑写在 `docs/`**。设计在 `docs/design/`（“做成什么样、为什么”），分批的计划在 `docs/plans/`（“先做哪个、做到什么算完”）。只有规则、方向、选型或分层变了才改这份文件。
+
+## 方向与边界
+
+- **先做独立的 YRemote**，做好了再考虑接进 ycode（2026-12-19 用户定）。接进 ycode 时，ycode vendor 这里的控制端库和 CUI 部件，不反过来。
+- **公网优先**：默认参数、档位和验收按“跨城、可能走中转、有丢包”定。局域网的极致档（JPEG XS、无损区域，要 200 Mbit/s 以上）不做。
+- **编解码一律用系统和厂商的硬件接口**（VideoToolbox、Media Foundation、NVENC、AMF、oneVPL、VAAPI、MediaCodec）；软件编解码只当兜底，只用宽松许可证的 C 库。
+- **只看文档，不看源码**：Sunshine、Moonlight（GPL-3.0）、RustDesk（AGPL-3.0）以及其他 GPL / AGPL / 闭源的远控产品，只读它们公开的文档、wiki、issue 和协议说明，不读、不抄、不翻译源码。
+- **平台不碰内容**：画面、输入、剪贴板、文件都在 libnpf 的端到端加密会话里；中转只转发密文。平台只管账号、设备、配对、打洞、中转和套餐。
+- **被控端的权限如实声明**：看、操作、剪贴板、文件、声音分开授予；被控时屏幕上一直有标志，被控端随时一键断开。
+- **名字的写法**：给人看的是 **YRemote**（窗口标题、菜单栏、`YRemote.app`、安装包、界面文字）；标识一律小写 **yremote**（可执行文件、数据目录 `~/.yremote`、服务名、分支前缀 `yremote/`、平台上的型号 `yremote`、协议里的 `name`）。
+- 参考过的产品只在 `README.md` 的致谢里列一次；`docs/` 里直接写我们的设计和理由。
+
+## 语言与依赖
+
+- **Apache-2.0**（根目录 `LICENSE`）。引进的代码和依赖必须能并进 Apache-2.0：宽松许可证可以，GPL/LGPL/AGPL/MPL 和来源不明的代码不行。
+- **我们自己写的代码全部用纯 C（C99）**。平台层只在系统要求时用 Objective-C（`.m`）；Windows 的 COM 接口用 C（`COBJMACROS`）。不使用 Rust、Go、C++、Swift（手机端以后另定）。如果某部分看起来非用别的语言不可，先停下来问用户。
+- **CUI 和 libnpf 先复用 ycode 的**（2026-12-19 用户定）：构建时引用 `../ycode/third_party/cui` 和 `../ycode/third_party/libnpf`（CMake 变量 `YREMOTE_YCODE_DIR`，默认 `../ycode`），不在这里复制一份。要改它们就在 ycode 里改，并照 ycode 的规矩记录（`third_party/cui/README.ycode.md`、libnpf 的补丁）。以后用户会把两者独立出来，那时再改成 vendor。
+- 其他第三方依赖只用宽松许可证的 C 库，以源码形式 vendored 在 `third_party/`，用 CMake 构建；厂商 SDK 只 vendor 头文件（接入前打开它的 LICENSE 核实），运行库在用户机器上检测到才用，不捆绑。加或换依赖后更新 `THIRD-PARTY-LICENSES.txt`。
+- 纯 C 的内存安全靠这几样兜住：按生命周期分配的 arena；“指针 + 长度”的切片；开 ASan/UBSan 的调试构建；**所有解析外部输入的代码（网络消息、码流头、剪贴板、文件名）都有 fuzz target**。
+
+## 约束
+
+照 ycode 的性能、资源与健壮性约束（`../ycode/CLAUDE.md` 的同名一节）执行，下面是这里特别要紧的：
+
+- **一切都有上限**：每个队列、缓存、缓冲都有条数或字节上限，定义成常量，旁边写明到上限时怎么办（丢最旧的、背压、报错）。视频帧宁可丢，不排队。
+- **热路径不 malloc、不拷贝**：每帧的截屏、编码、解码、上屏走复用的缓冲或 GPU 纹理；能零拷贝的地方不经 CPU。
+- **不阻塞**：网络线程、编码线程、UI 线程互不等待；跨线程只传消息或转交所有权的数据块；共享的可变状态只允许少数几处（队列、取消标志），用互斥锁保护并注明。
+- **性能结论要有测量数字**：延迟按段计（截屏、编码、排队、网络、解码、上屏），每个改动在 netem 和真实网络下各量一次，超出预算就是回归。
+- **被控端是最高风险的部分**：Windows 上是 SYSTEM 服务、听网络。服务进程只做身份、连接和转发，不解析画面以外的复杂输入；解析一律有长度上限和 fuzz。
+
+## 目录与分层
+
+| 层 | 目录 | 可以依赖 |
+|---|---|---|
+| 基础 | `src/base/` | 只有 libc |
+| 协议 | `src/proto/`：被控端和控制端之间的全部约定（消息、码流头、能力） | base |
+| 平台 | `src/os/`：截屏、编解码、注入、服务、权限，文件按“能力_平台”命名 | base |
+| 会话 | `src/session/`：libnpf 之上的连接、服务、流、档位、LTR 状态 | base、proto、os、libnpf |
+| 被控端 | `src/host/`：服务（身份、连接）和会话进程（截屏、编码、注入） | base、proto、os、session |
+| 控制端核心 | `src/viewer/`：解码队列、输入编码、剪贴板、文件；不碰 CUI | base、proto、os、session |
+| 界面 | `src/ui/`：CUI 部件 `yr_remote_view` 和程序壳 | base、proto、os、viewer、CUI |
+
+每层只能 include 它下面的层；新文件放进它所属的层并更新 `CMakeLists.txt`。
+
+## 构建与测试
+
+（第 1 批建好后补上命令。）测试不碰用户的东西：数据目录一律指向临时目录（`YREMOTE_DATA_DIR`）；真实网络测试用测试平台 ycc.yai.best，部署和改平台要用户先同意。
+
+## docs 索引
+
+| 文件 | 什么时候读 |
+|---|---|
+| `docs/design/README.md` | 已定的决定、来源、各设计文件 |
+| `docs/plans/README.md` | 分批计划和先后 |
