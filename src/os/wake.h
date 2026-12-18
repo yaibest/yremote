@@ -4,6 +4,8 @@
 #define YR_OS_WAKE_H
 
 void yr_wake_ui(void);
+/* Windows: CUI's window (cui_app_native_window), once at the start; elsewhere nothing */
+void yr_wake_window(void *native);
 /* the system's language as a BCP 47 tag ("zh-CN", "en-US") into out */
 void yr_locale(char *out, int cap);
 

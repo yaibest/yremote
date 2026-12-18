@@ -10,6 +10,7 @@
 #include "os/clipboard.h"
 #include "os/cursor.h"
 #include "os/font.h"
+#include "os/fs.h"
 #include "os/inject.h"
 #include "os/net.h"
 #include "os/time.h"
@@ -27,7 +28,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #define CONNS_MAX 8                 /* computers connected to at once (architecture.md "上限") */
 #define YR_DIRECT_PORT 7300              /* direct connections to this computer */
@@ -98,10 +98,10 @@ static void data_dir(void) {
     const char *d = getenv("YREMOTE_DATA_DIR");
     if (d && *d) yr_snprintf(A.dir, sizeof A.dir, "%s", d);
     else yr_snprintf(A.dir, sizeof A.dir, "%s/.yremote", getenv("HOME") ? getenv("HOME") : ".");
-    mkdir(A.dir, 0700);
+    yr_mkdir(A.dir);
     char p[1100];
     yr_snprintf(p, sizeof p, "%s/platform.json", A.dir);
-    FILE *f = fopen(p, "rb");
+    FILE *f = yr_fopen(p, "rb");
     if (f) {
         A.platform = yr_malloc(65537);
         A.platform_len = fread(A.platform, 1, 65536, f);
@@ -110,7 +110,7 @@ static void data_dir(void) {
     }
     /* this computer's direct key: made once, kept (0600) */
     yr_snprintf(p, sizeof p, "%s/direct-key", A.dir);
-    f = fopen(p, "rb");
+    f = yr_fopen(p, "rb");
     if (f) {
         size_t n = fread(A.key, 1, sizeof A.key - 1, f);
         A.key[n] = 0;
@@ -118,7 +118,7 @@ static void data_dir(void) {
     }
     yr_snprintf(A.log_path, sizeof A.log_path, "%s/sessions.log", A.dir);
     yr_snprintf(p, sizeof p, "%s/access", A.dir);
-    f = fopen(p, "rb");
+    f = yr_fopen(p, "rb");
     if (f) {
         char hex[2 * (YR_SALT + YR_PWKEY) + 2] = "";
         size_t n = fread(hex, 1, sizeof hex - 1, f);
@@ -134,8 +134,8 @@ static void data_dir(void) {
         A.key[12] = 0;
         char tmp[1100];
         yr_snprintf(tmp, sizeof tmp, "%s.tmp", p);
-        f = fopen(tmp, "wb");
-        if (f) { fputs(A.key, f); fclose(f); chmod(tmp, 0600); rename(tmp, p); }   /* (written aside, then renamed) */
+        f = yr_fopen(tmp, "wb");
+        if (f) { fputs(A.key, f); fclose(f); yr_chmod_private(tmp); yr_rename(tmp, p); }   /* (written aside, then renamed) */
     }
 }
 
@@ -400,8 +400,8 @@ static void sidebar(cui_ctx *ui) {
                         yr_hex_put(A.pw_key, YR_PWKEY, hex + 2 * YR_SALT);
                         yr_snprintf(p, sizeof p, "%s/access", A.dir);
                         yr_snprintf(tmp, sizeof tmp, "%s.tmp", p);
-                        FILE *f = fopen(tmp, "wb");
-                        if (f) { fputs(hex, f); fclose(f); chmod(tmp, 0600); rename(tmp, p); }
+                        FILE *f = yr_fopen(tmp, "wb");
+                        if (f) { fputs(hex, f); fclose(f); yr_chmod_private(tmp); yr_rename(tmp, p); }
                         A.has_pw = true;
                         if (A.hosting) { hosting_set(false); hosting_set(true); }
                     }

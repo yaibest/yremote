@@ -93,19 +93,19 @@ set(YR_PROTO src/proto/msg.c src/proto/frame.c src/proto/input.c src/proto/caps.
 set(YR_SESSION src/session/node.c src/session/auth.c)
 set(YR_HOST src/host/host.c)
 set(YR_VIEWER src/viewer/viewer.c)
-if(APPLE)
-    list(APPEND YR_HOST src/host/source_screen.c)
-endif()
+list(APPEND YR_HOST src/host/source_screen.c)
 
 if(APPLE)
-    set(YR_OS src/os/time_posix.c src/os/video_vt.m src/os/capture_sck.m src/os/wake_mac.m src/os/net_posix.c src/os/font_mac.m src/os/inject_mac.c src/os/clipboard_mac.m src/os/cursor_mac.m)
+    set(YR_OS src/os/time_posix.c src/os/fs_posix.c src/os/video_vt.m src/os/capture_sck.m src/os/wake_mac.m src/os/net_posix.c
+        src/os/font_mac.m src/os/inject_mac.c src/os/clipboard_mac.m src/os/cursor_mac.m)
     set(YR_OS_LIBS "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo" "-framework Accelerate"
         "-framework Foundation" "-framework ScreenCaptureKit" "-framework CoreGraphics" "-framework CoreText" "-framework Cocoa" "-framework ApplicationServices")
 elseif(WIN32)
-    set(YR_OS src/os/time_win.c)
-    set(YR_OS_LIBS)
+    set(YR_OS src/os/time_win.c src/os/fs_win.c src/os/net_win.c src/os/wake_win.c src/os/inject_win.c src/os/clipboard_win.c
+        src/os/cursor_win.c src/os/font_win.c src/os/video_none.c src/os/capture_none.c)
+    set(YR_OS_LIBS ws2_32 iphlpapi bcrypt user32)
 else()
-    set(YR_OS src/os/time_posix.c)
+    set(YR_OS src/os/time_posix.c src/os/fs_posix.c src/os/net_posix.c src/os/video_none.c src/os/capture_none.c)
     set(YR_OS_LIBS)
 endif()
 
@@ -143,12 +143,15 @@ if(YREMOTE_UI AND APPLE)
         MACOSX_BUNDLE_BUNDLE_NAME YRemote MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in)
 endif()
 
-if(APPLE)
-    add_executable(yremote-lab tools/lab/lab.c tools/lab/synth.c tools/lab/netem.c tools/lab/bench.c)
-    yr_layer(yremote-lab)
-    target_include_directories(yremote-lab PRIVATE tools/lab)
-    target_link_libraries(yremote-lab PRIVATE yr_host yr_viewer)
+if(WIN32)
+    set(YR_LAB_NETEM tools/lab/netem_none.c)
+else()
+    set(YR_LAB_NETEM tools/lab/netem.c)
 endif()
+add_executable(yremote-lab tools/lab/lab.c tools/lab/synth.c ${YR_LAB_NETEM} tools/lab/bench.c)
+yr_layer(yremote-lab)
+target_include_directories(yremote-lab PRIVATE tools/lab)
+target_link_libraries(yremote-lab PRIVATE yr_host yr_viewer)
 
 # ---- tests ----
 set(YR_UNIT tests/unit/main.c tests/unit/test_base.c tests/unit/test_proto.c tests/unit/test_policy.c tests/unit/test_auth.c)

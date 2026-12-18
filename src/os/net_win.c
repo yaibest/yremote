@@ -1,0 +1,48 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include "os/net.h"
+#include "os/win_util.h"
+#include "base/util.h"
+
+#include <iphlpapi.h>
+#include <bcrypt.h>
+#include <stdlib.h>
+#include <string.h>
+
+size_t yr_from_wide(const wchar_t *w, char *out, size_t cap) {
+    if (!cap) return 0;
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)cap, NULL, NULL);
+    if (n <= 0) { out[0] = 0; return 0; }
+    size_t len = yr_utf8_trim(out, strlen(out));
+    out[len] = 0;
+    return len;
+}
+
+void yr_local_ipv4(char *out, size_t cap) {
+    out[0] = 0;
+    ULONG size = 16384;
+    IP_ADAPTER_ADDRESSES *a = (IP_ADAPTER_ADDRESSES *)yr_malloc(size);
+    if (GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, NULL, a, &size) == NO_ERROR) {
+        for (IP_ADAPTER_ADDRESSES *i = a; i && !out[0]; i = i->Next) {
+            if (i->OperStatus != IfOperStatusUp || i->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+            for (IP_ADAPTER_UNICAST_ADDRESS *u = i->FirstUnicastAddress; u && !out[0]; u = u->Next) {
+                struct sockaddr_in *s = (struct sockaddr_in *)u->Address.lpSockaddr;
+                uint32_t ip = ntohl(s->sin_addr.s_addr);
+                if ((ip >> 16) == 0xA9FE) continue;   /* (link-local) */
+                inet_ntop(AF_INET, &s->sin_addr, out, cap);
+            }
+        }
+    }
+    free(a);
+}
+
+void yr_random(void *out, size_t n) {
+    if (BCryptGenRandom(NULL, (PUCHAR)out, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) abort();
+}
+
+void yr_host_name(char *out, size_t cap) {
+    wchar_t w[MAX_COMPUTERNAME_LENGTH + 2];
+    DWORD n = MAX_COMPUTERNAME_LENGTH + 1;
+    if (GetComputerNameW(w, &n)) yr_from_wide(w, out, cap);
+    else out[0] = 0;
+}

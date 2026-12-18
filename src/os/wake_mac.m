@@ -2,6 +2,8 @@
 #include "os/wake.h"
 #include "base/util.h"
 
+void yr_wake_window(void *native) { (void)native; }
+
 void yr_wake_ui(void) {
     @autoreleasepool {
         NSEvent *e = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0

@@ -1,5 +1,6 @@
 #include "host/host.h"
 #include "base/util.h"
+#include "os/fs.h"
 #include "os/net.h"
 #include "os/time.h"
 #include "os/video.h"
@@ -15,7 +16,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <time.h>
 
 #define SENT_RING 512               /* frames remembered for their one-way time, by frame % SENT_RING */
@@ -96,13 +96,14 @@ static void log_line(yr_host *h, const char *fmt, ...) {
     va_end(ap);
     line[yr_utf8_trim(line, strlen(line))] = 0;
     uv_mutex_lock(&h->log_lock);
-    struct stat st;
-    if (stat(h->cfg.log_path, &st) == 0 && st.st_size > (off_t)LOG_MAX) {
+    FILE *f = yr_fopen(h->cfg.log_path, "a");
+    if (f && fseek(f, 0, SEEK_END) == 0 && ftell(f) > (long)LOG_MAX) {
+        fclose(f);
         char old[1100];
         yr_snprintf(old, sizeof old, "%s.old", h->cfg.log_path);
-        rename(h->cfg.log_path, old);
+        yr_rename(h->cfg.log_path, old);
+        f = yr_fopen(h->cfg.log_path, "a");
     }
-    FILE *f = fopen(h->cfg.log_path, "a");
     if (f) {
         time_t now = time(NULL);
         fprintf(f, "{\"t\":%lld,%s}\n", (long long)now, line);

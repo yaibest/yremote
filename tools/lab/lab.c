@@ -14,12 +14,12 @@
 #include "session/auth.h"
 #include "session/node.h"
 #include "os/net.h"
+#include "os/fs.h"
 #include "viewer/viewer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <uv.h>
 
 static const char *path_name(int p) {
@@ -41,7 +41,7 @@ static char *read_file(const char *path, size_t *n) {
 
 static void node_common(const lab_opts *o, yr_node_cfg *nc, uint8_t psk[32], char **platform, size_t *plen) {
     memset(nc, 0, sizeof *nc);
-    mkdir(o->dir, 0700);
+    yr_mkdir(o->dir);
     nc->data_dir = o->dir;
     nc->relays_only = o->relays_only;
     nc->app_name = "yremote-lab";
