@@ -10,3 +10,4 @@ crash-*
 leak-*
 oom-*
 timeout-*
+dist/
