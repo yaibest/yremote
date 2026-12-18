@@ -45,7 +45,8 @@
 | 会话 | `src/session/`：libnpf 之上的连接、服务、流、档位、LTR 状态 | base、proto、os、libnpf |
 | 被控端 | `src/host/`：服务（身份、连接）和会话进程（截屏、编码、注入） | base、proto、os、session |
 | 控制端核心 | `src/viewer/`：解码队列、输入编码、剪贴板、文件；不碰 CUI | base、proto、os、session |
-| 界面 | `src/ui/`：CUI 部件 `yr_remote_view` 和程序壳 | base、proto、os、viewer、CUI |
+| 界面 | `src/ui/`：CUI 部件 `yr_remote_view` 和界面的件 | base、proto、os、viewer、CUI |
+| 程序 | `src/app/`：程序的 main，把被控端、控制端和界面装在一起 | 上面全部、CUI |
 
 每层只能 include 它下面的层；新文件放进它所属的层并更新 `CMakeLists.txt`。
 

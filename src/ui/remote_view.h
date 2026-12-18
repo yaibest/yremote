@@ -1,0 +1,33 @@
+/* yr_remote_view (docs/design/app.md): one connected computer's picture in the content page. Owns nothing of the
+ * network: the viewer engine's pictures come through a mailbox (any thread puts the newest, the UI thread takes it),
+ * and each is shown as a wrapped system image (cui_image_wrap: no copy, no upload). Three textures in turn: one is
+ * destroyed only when two newer ones were shown (a frame on the GPU may still read it). */
+#ifndef YR_REMOTE_VIEW_H
+#define YR_REMOTE_VIEW_H
+
+#include "viewer/viewer.h"
+
+#include <cui/cui.h>
+#include <uv.h>
+
+typedef struct {
+    uv_mutex_t lock;          /* the mailbox */
+    yr_vpic pic;              /* the newest, not taken yet (image NULL: none) */
+    yr_pic_meta meta;
+    uint64_t replaced;        /* pictures replaced before the UI took them */
+    /* the UI thread's */
+    cui_texture tex[3];
+    int ti, w, h;
+    bool fit;                 /* fit the page (else 1:1, scrolled) */
+    uint64_t shown;
+    double last_total_ms;     /* the newest shown: host capture -> decoded (same clock only) */
+} yr_remote_view;
+
+void yr_remote_view_init(yr_remote_view *v);
+void yr_remote_view_free(yr_remote_view *v, cui_ctx *ui);   /* ui may be NULL at exit */
+/* any thread: the newest picture (owned by the view from now on) */
+void yr_remote_view_put(yr_remote_view *v, yr_vpic *pic, const yr_pic_meta *m);
+/* the UI thread: shows the newest picture in the space given */
+void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float height);
+
+#endif

@@ -2,7 +2,7 @@
 
 [计划总览](README.md) · 设计：[画面](../design/video.md)、[传输](../design/transport.md)、[被控端](../design/host.md)、[程序](../design/app.md)
 
-**状态**：未开始。前置：第 1 批。
+**状态**：2026-12-19 大部分做完：会话层、被控端（临时模式，ScreenCaptureKit + VideoToolbox HEVC、档位、LTR 恢复）、控制端核心、CUI 的 `cui_image_wrap` 和低延迟 present（在 ycode 的分支上）、主窗口（侧栏 + 内容页）和 `yr_remote_view`、被控端的确认框。还差：真实截屏和真实网络的验收（权限和网络，见 `docs/blockers.md`）、界面拿 ycode 的 kit（等用户看清单）、E3 / E5。
 
 ## 目标
 

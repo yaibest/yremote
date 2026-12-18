@@ -1,0 +1,416 @@
+/* YRemote: the app (docs/design/app.md). One main window: a sidebar (this computer, the connections, connecting) and
+ * a content page (the connected computer's picture, or the empty page). This computer takes connections in the
+ * temporary mode (the program itself is the host: docs/design/host.md) behind a prompt for each one.
+ *
+ * Connecting: "address:port" + key (direct), or a number + a code when a platform config is at
+ * ~/.yremote/platform.json (YREMOTE_DATA_DIR over ~/.yremote). */
+#include "base/util.h"
+#include "host/host.h"
+#include "host/source.h"
+#include "os/font.h"
+#include "os/net.h"
+#include "os/time.h"
+#include "os/wake.h"
+#include "proto/policy.h"
+#include "ui/remote_view.h"
+#include "ui/strings.h"
+#include "viewer/viewer.h"
+
+#include <cui/cui.h>
+#include <cui/cui_app.h>
+#include <uv.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#define CONNS_MAX 8                 /* computers connected to at once (architecture.md "上限") */
+#define YR_DIRECT_PORT 7300              /* direct connections to this computer */
+#define PROMPT_S 30                 /* a viewer's prompt not answered in this time: refused */
+
+typedef struct {
+    bool used;
+    yr_viewer *v;
+    char name[128];
+    yr_remote_view view;
+    int state;
+    char why[96];
+} conn_ui;
+
+static struct {
+    char dir[1024];
+    char *platform;
+    size_t platform_len;
+    /* this computer */
+    bool hosting, hosting_was;
+    yr_host *host;
+    yr_source *source;
+    char key[24], ip[64], host_err[160];
+    int viewers;                    /* (any thread writes it: under prompt_lock) */
+    /* the prompt for a viewer: the decider's thread waits for the person */
+    uv_mutex_t prompt_lock;
+    uv_cond_t prompt_cv;
+    bool prompt_open;
+    char prompt_who[160];
+    unsigned prompt_answer;         /* YR_PERM_*: 0 refuse */
+    bool prompt_done;
+    /* connections */
+    conn_ui conns[CONNS_MAX];
+    int front;                      /* index into conns, -1 none */
+    char target[128], secret[64];
+    bool sidebar;
+} A;
+
+/* ---- the data folder, the key ---- */
+
+static void data_dir(void) {
+    const char *d = getenv("YREMOTE_DATA_DIR");
+    if (d && *d) yr_snprintf(A.dir, sizeof A.dir, "%s", d);
+    else yr_snprintf(A.dir, sizeof A.dir, "%s/.yremote", getenv("HOME") ? getenv("HOME") : ".");
+    mkdir(A.dir, 0700);
+    char p[1100];
+    yr_snprintf(p, sizeof p, "%s/platform.json", A.dir);
+    FILE *f = fopen(p, "rb");
+    if (f) {
+        A.platform = yr_malloc(65537);
+        A.platform_len = fread(A.platform, 1, 65536, f);
+        A.platform[A.platform_len] = 0;
+        fclose(f);
+    }
+    /* this computer's direct key: made once, kept (0600) */
+    yr_snprintf(p, sizeof p, "%s/direct-key", A.dir);
+    f = fopen(p, "rb");
+    if (f) {
+        size_t n = fread(A.key, 1, sizeof A.key - 1, f);
+        A.key[n] = 0;
+        fclose(f);
+    }
+    if (strlen(A.key) < 12) {
+        static const char abc[] = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+        uint8_t r[12];
+        yr_random(r, sizeof r);
+        for (int i = 0; i < 12; i++) A.key[i] = abc[r[i] % (sizeof abc - 1)];
+        A.key[12] = 0;
+        char tmp[1100];
+        yr_snprintf(tmp, sizeof tmp, "%s.tmp", p);
+        f = fopen(tmp, "wb");
+        if (f) { fputs(A.key, f); fclose(f); chmod(tmp, 0600); rename(tmp, p); }   /* (written aside, then renamed) */
+    }
+}
+
+/* ---- this computer as the host ---- */
+
+static unsigned host_decide(void *u, const yr_hello *h, const char *peer) {
+    (void)u;
+    if (getenv("YREMOTE_AUTO_ALLOW")) return YR_PERM_VIEW | YR_PERM_CONTROL;   /* (tests only: no prompt) */
+    uv_mutex_lock(&A.prompt_lock);
+    while (A.prompt_open) uv_cond_wait(&A.prompt_cv, &A.prompt_lock);   /* (one prompt at a time) */
+    A.prompt_open = true;
+    A.prompt_done = false;
+    A.prompt_answer = 0;
+    yr_snprintf(A.prompt_who, sizeof A.prompt_who, "%s%s%s", h->name[0] ? h->name : peer, h->name[0] ? " · " : "",
+                h->name[0] ? peer : "");
+    yr_wake_ui();
+    uint64_t until = yr_now_us() + (uint64_t)PROMPT_S * 1000000u;
+    while (!A.prompt_done && yr_now_us() < until) uv_cond_timedwait(&A.prompt_cv, &A.prompt_lock, 250000000ull);
+    unsigned grant = A.prompt_done ? A.prompt_answer : 0;
+    A.prompt_open = false;
+    uv_cond_broadcast(&A.prompt_cv);
+    uv_mutex_unlock(&A.prompt_lock);
+    yr_wake_ui();
+    return grant;
+}
+
+static void host_viewers(void *u, int n) {
+    (void)u;
+    uv_mutex_lock(&A.prompt_lock);
+    A.viewers = n;
+    uv_mutex_unlock(&A.prompt_lock);
+    yr_wake_ui();
+}
+
+static void hosting_set(bool on) {
+    if (on && !A.host) {
+        yr_host_cfg c;
+        memset(&c, 0, sizeof c);
+        static char ndir[1100], name[128];
+        yr_snprintf(ndir, sizeof ndir, "%s/host-npf", A.dir);
+        static uint8_t psk[32];
+        yr_node_psk_from(A.key, psk);
+        c.node.data_dir = ndir;
+        c.node.direct_port = YR_DIRECT_PORT;
+        c.node.psk = psk;
+        c.node.app_name = "yremote";
+        yr_host_name(name, sizeof name);
+        c.name = name;
+        if (!A.source) A.source = yr_source_screen();
+        c.source = A.source;
+        c.hooks.decide = host_decide;
+        c.hooks.viewers = host_viewers;
+        c.fec = 1;
+        A.host = yr_host_open(&c, A.host_err, sizeof A.host_err);
+        if (A.host) A.host_err[0] = 0;
+        yr_local_ipv4(A.ip, sizeof A.ip);
+    } else if (!on && A.host) {
+        yr_host_close(A.host);
+        A.host = NULL;
+    }
+    A.hosting = A.host != NULL;
+}
+
+/* ---- connecting ---- */
+
+static void conn_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
+    conn_ui *c = u;
+    yr_remote_view_put(&c->view, pic, m);
+}
+
+static void conn_state(void *u, int st, const char *why) {
+    conn_ui *c = u;
+    c->state = st;   /* (an int: read by the UI, written here: a torn read shows an old state for a frame) */
+    yr_snprintf(c->why, sizeof c->why, "%s", why ? why : "");
+    yr_wake_ui();
+}
+
+static void front_set(int i) {
+    for (int k = 0; k < CONNS_MAX; k++) {
+        if (!A.conns[k].used || !A.conns[k].v) continue;
+        yr_view v = { 0, 0, 0, true, k != i };
+        yr_viewer_view(A.conns[k].v, &v);   /* (not in front: paused, app.md "同时连多台") */
+    }
+    A.front = i;
+}
+
+static void connect_to(void) {
+    int slot = -1;
+    for (int i = 0; i < CONNS_MAX && slot < 0; i++) if (!A.conns[i].used) slot = i;
+    if (slot < 0 || !A.target[0]) return;
+    conn_ui *c = &A.conns[slot];
+    memset(c, 0, sizeof *c);
+    yr_remote_view_init(&c->view);
+    c->used = true;
+    yr_snprintf(c->name, sizeof c->name, "%s", A.target);
+    yr_viewer_cfg vc;
+    memset(&vc, 0, sizeof vc);
+    static char vdir[CONNS_MAX][1100];
+    yr_snprintf(vdir[slot], sizeof vdir[slot], "%s/view-npf-%d", A.dir, slot);
+    vc.node.data_dir = vdir[slot];
+    vc.node.app_name = "yremote";
+    static char hostbuf[CONNS_MAX][128];
+    static uint8_t psk[CONNS_MAX][32];
+    char *colon = strrchr(A.target, ':');
+    if (colon) {   /* direct: address:port + key */
+        yr_snprintf(hostbuf[slot], sizeof hostbuf[slot], "%.*s", (int)(colon - A.target), A.target);
+        vc.direct_host = hostbuf[slot];
+        vc.direct_port = (uint16_t)atoi(colon + 1);
+        yr_node_psk_from(A.secret, psk[slot]);
+        vc.psk = psk[slot];
+    } else {       /* the platform: a number + a code */
+        vc.node.platform_json = A.platform;
+        vc.node.platform_len = A.platform_len;
+        vc.number = strtoull(A.target, NULL, 10);
+        vc.password = A.secret;
+    }
+    static char me[128];
+    yr_host_name(me, sizeof me);
+    vc.name = me;
+    vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP;
+    vc.hooks.picture = conn_picture;
+    vc.hooks.state = conn_state;
+    vc.hooks.u = c;
+    char err[256] = "";
+    c->v = yr_viewer_open(&vc, err, sizeof err);
+    if (!c->v) { c->state = YR_VS_CLOSED; yr_snprintf(c->why, sizeof c->why, "%s", err); }
+    front_set(slot);
+    A.secret[0] = 0;   /* (a code is used once) */
+}
+
+static void conn_close(int i) {
+    conn_ui *c = &A.conns[i];
+    if (!c->used) return;
+    if (c->v) yr_viewer_close(c->v);
+    yr_remote_view_free(&c->view, cui_app_ui(NULL));
+    c->used = false;
+    if (A.front == i) {
+        A.front = -1;
+        for (int k = 0; k < CONNS_MAX; k++) if (A.conns[k].used) { front_set(k); break; }
+    }
+}
+
+/* ---- the window ---- */
+
+static const char *path_text(int p) {
+    return p == YR_PATH_P2P ? S(STR_PATH_P2P) : p == YR_PATH_UDP_RELAY ? S(STR_PATH_RELAY) : p == YR_PATH_WS_RELAY ? S(STR_PATH_WS)
+         : S(STR_PATH_NONE);
+}
+
+static const char *state_text(const conn_ui *c) {
+    switch (c->state) {
+    case YR_VS_CONNECTING: return S(STR_CONNECTING);
+    case YR_VS_ASKING: return S(STR_ASKING);
+    case YR_VS_REFUSED: return S(STR_REFUSED);
+    case YR_VS_CLOSED: return S(STR_CLOSED);
+    default: return "";
+    }
+}
+
+static void sidebar(cui_ctx *ui) {
+    cui_column(ui, .width = CUI_PX(280), .height = CUI_FILL, .pad = 16, .gap = 12) {
+        cui_heading(ui, S(STR_THIS_COMPUTER), 3);
+        bool on = A.hosting;
+        cui_switch(ui, S(STR_HOSTING), &on);
+        if (on != A.hosting) hosting_set(on);
+        if (A.hosting) {
+            char line[256];
+            yr_snprintf(line, sizeof line, "%s  %s:%d", S(STR_ADDRESS), A.ip[0] ? A.ip : "127.0.0.1", YR_DIRECT_PORT);
+            cui_text(ui, line);
+            yr_snprintf(line, sizeof line, "%s  %s", S(STR_KEY), A.key);
+            cui_text(ui, line);
+            uv_mutex_lock(&A.prompt_lock);
+            int n = A.viewers;
+            uv_mutex_unlock(&A.prompt_lock);
+            if (n) { yr_snprintf(line, sizeof line, S(STR_BEING_VIEWED), n); cui_text(ui, line); }
+        } else if (A.host_err[0]) cui_secondary(ui, A.host_err);
+        cui_separator(ui);
+        cui_heading(ui, S(STR_CONNECTED), 4);
+        bool any = false;
+        for (int i = 0; i < CONNS_MAX; i++) {
+            conn_ui *c = &A.conns[i];
+            if (!c->used) continue;
+            any = true;
+            yr_viewer_stats st;
+            memset(&st, 0, sizeof st);
+            if (c->v) yr_viewer_stats_get(c->v, &st);
+            char sub[128];
+            if (c->state == YR_VS_LIVE)
+                yr_snprintf(sub, sizeof sub, "%s · %d ms", path_text(st.path), st.rtt_ms > 0 ? st.rtt_ms : 0);
+            else yr_snprintf(sub, sizeof sub, "%s%s%s", state_text(c), c->why[0] ? " · " : "", c->why);
+            cui_push_id_int(ui, i + 1);
+            if (cui_list_item(ui, c->name, .subtitle = sub, .selected = i == A.front)) front_set(i);
+            cui_pop_id(ui);
+        }
+        if (!any) cui_secondary(ui, S(STR_NONE_CONNECTED));
+        cui_separator(ui);
+        cui_heading(ui, S(STR_CONNECT_TO), 4);
+        cui_input(ui, "target", A.target, sizeof A.target, .placeholder = S(STR_HOST_FIELD), .width = CUI_FILL);
+        cui_input(ui, "secret", A.secret, sizeof A.secret, .placeholder = S(STR_KEY_FIELD), .width = CUI_FILL);
+        if (cui_button(ui, S(STR_CONNECT), .variant = CUI_BUTTON_PRIMARY)) connect_to();
+    }
+}
+
+static void content(cui_ctx *ui, float w, float h) {
+    conn_ui *c = A.front >= 0 && A.conns[A.front].used ? &A.conns[A.front] : NULL;
+    if (!c) {
+        cui_column(ui, .width = CUI_PX(w), .height = CUI_PX(h), .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER, .gap = 8) {
+            cui_heading(ui, S(STR_EMPTY_TITLE), 2);
+            cui_secondary(ui, S(STR_EMPTY_BODY));
+        }
+        return;
+    }
+    yr_viewer_stats st;
+    memset(&st, 0, sizeof st);
+    if (c->v) yr_viewer_stats_get(c->v, &st);
+    float bar = 36;
+    cui_column(ui, .width = CUI_PX(w), .height = CUI_PX(h)) {
+        cui_row(ui, .width = CUI_FILL, .height = CUI_PX(bar), .pad_x = 12, .gap = 12, .align = CUI_ALIGN_CENTER) {
+            cui_text(ui, c->name);
+            char line[256];
+            if (c->state == YR_VS_LIVE)
+                yr_snprintf(line, sizeof line, "%s · RTT %d ms · %.1f ms", path_text(st.path), st.rtt_ms > 0 ? st.rtt_ms : 0,
+                            c->view.last_total_ms);
+            else yr_snprintf(line, sizeof line, "%s %s", state_text(c), c->why);
+            cui_secondary(ui, line);
+            cui_spacer(ui);
+            if (cui_button(ui, c->view.fit ? S(STR_ACTUAL) : S(STR_FIT))) c->view.fit = !c->view.fit;
+            if (cui_button(ui, S(STR_DISCONNECT))) { conn_close(A.front); return; }
+        }
+        yr_remote_view_build(ui, &c->view, w, h - bar);
+    }
+}
+
+static void prompt(cui_ctx *ui) {
+    uv_mutex_lock(&A.prompt_lock);
+    bool open = A.prompt_open && !A.prompt_done;
+    char who[160];
+    yr_snprintf(who, sizeof who, "%s", A.prompt_who);
+    uv_mutex_unlock(&A.prompt_lock);
+    if (!open) return;
+    bool show = true;
+    unsigned answer = 0;
+    bool answered = false;
+    if (cui_dialog_begin(ui, S(STR_ASK_TITLE), &show, &(cui_dialog_opts){ .persistent = true, .no_close_button = true })) {
+        char body[256];
+        yr_snprintf(body, sizeof body, S(STR_ASK_BODY), who);
+        cui_text(ui, body);
+        cui_row(ui, .gap = 8, .justify = CUI_JUSTIFY_END, .width = CUI_FILL) {
+            if (cui_button(ui, S(STR_REFUSE))) { answer = 0; answered = true; }
+            if (cui_button(ui, S(STR_ALLOW))) { answer = YR_PERM_VIEW; answered = true; }
+            if (cui_button(ui, S(STR_ALLOW_CONTROL), .variant = CUI_BUTTON_PRIMARY)) {
+                answer = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP;
+                answered = true;
+            }
+        }
+        cui_dialog_end(ui);
+    }
+    if (answered) {
+        uv_mutex_lock(&A.prompt_lock);
+        A.prompt_answer = answer;
+        A.prompt_done = true;
+        uv_cond_broadcast(&A.prompt_cv);
+        uv_mutex_unlock(&A.prompt_lock);
+    }
+}
+
+int main(void) {
+    strings_init();
+    data_dir();
+    uv_mutex_init(&A.prompt_lock);
+    uv_cond_init(&A.prompt_cv);
+    A.front = -1;
+    A.sidebar = true;
+    cui_app *app = cui_app_create(&(cui_app_desc){ .title = S(STR_APP), .width = 1280, .height = 800, .min_width = 900,
+                                                   .min_height = 560, .renderer = CUI_RENDERER_GPU, .follow_system_theme = true });
+    if (!app) return 1;
+    {   /* the characters CUI's fonts lack (Chinese): the system's font behind every role */
+        cui_ctx *ui = cui_app_ui(app);
+        yr_font_file reg, med;
+        if (yr_font_cjk(false, &reg)) {
+            cui_font r = cui_font_load_memory_face(ui, reg.data, reg.size, false, reg.face);
+            cui_font m = yr_font_cjk(true, &med) ? cui_font_load_memory_face(ui, med.data, med.size, false, med.face) : r;
+            if (m < 0) m = r;
+            if (r >= 0) {
+                cui_font_add_fallback(ui, CUI_FONT_BODY, r);
+                cui_font_add_fallback(ui, CUI_FONT_MONO, r);
+                cui_font_add_fallback(ui, CUI_FONT_MEDIUM, m);
+                cui_font_add_fallback(ui, CUI_FONT_DISPLAY, m);
+            }
+        }
+    }
+    if (getenv("YREMOTE_HOST")) hosting_set(true);   /* (tests and demos: take connections from the start) */
+    if (getenv("YREMOTE_CONNECT")) {                 /* (tests: "address:port key") */
+        yr_snprintf(A.target, sizeof A.target, "%s", getenv("YREMOTE_CONNECT"));
+        char *sp = strchr(A.target, ' ');
+        if (sp) { *sp = 0; yr_snprintf(A.secret, sizeof A.secret, "%s", sp + 1); }
+        connect_to();
+    }
+    while (cui_app_frame(app)) {
+        cui_ctx *ui = cui_app_ui(app);
+        bool video = A.front >= 0 && A.conns[A.front].used && A.conns[A.front].state == YR_VS_LIVE;
+        cui_app_set_low_latency(app, video);   /* (a video in front: frames out as soon as drawn) */
+        cui_vec2 sz = cui_app_size(app);
+        cui_row(ui, .width = CUI_FILL, .height = CUI_FILL) {
+            if (A.sidebar) {
+                sidebar(ui);
+                cui_separator(ui);
+            }
+            content(ui, sz.x - (A.sidebar ? 281 : 0), sz.y);
+        }
+        prompt(ui);
+        if (cui_shortcut(ui, CUI_MOD_PRIMARY | CUI_MOD_SHIFT, CUI_KEY_S)) A.sidebar = !A.sidebar;
+    }
+    for (int i = 0; i < CONNS_MAX; i++) conn_close(i);
+    hosting_set(false);
+    cui_app_destroy(app);
+    return 0;
+}
