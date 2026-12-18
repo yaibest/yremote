@@ -99,6 +99,18 @@ Media Foundation 的硬件编码器（Intel 的 QSV 在它后面）、系统的�
 - 合成画面只到 42 fps：编码一帧 8.6 ms，加上合成画面自己的绘制；真实截屏只在变化时出帧，不受影响。没再往下查。
 - Media Foundation 这层没做 LTR：恢复一律用关键帧（48–100 KB），E1 的小补帧要 NVENC / AMF 自己的接口或 `CODECAPI_AVEncVideoLTRBufferControl`，要 NVIDIA 或 AMD 的机器（`docs/blockers.md`）。
 
+## 重连（2026-12-19，`tools/lab/reconnect-check.sh`）
+
+| 情形 | 控制端怎么回来的 | 回来要多久 |
+|---|---|---|
+| 被控端进程重起 | libnpf 的会话断了又连上，控制端重新请求服务 | 约 1 s |
+| 服务的会话进程被杀 | 服务关掉它开的流和主通道，控制端看到主通道关了、没有 bye：再请求；“unavailable”时退避（1、2、4、5 s） | 约 2 s 回到 60 fps |
+| 断网 3 s | 流没断，数据接着来；码率掉了要慢慢爬回来 | 画面马上回来，6 s 回到 30 fps |
+| 断网 20 s | 被控端 5 s 没字节就丢掉这个控制端；控制端停了 8 s 就当服务没了、马上再请求（请求在网络回来时就出去） | 网络回来后 0.7 s |
+
+- 被控端关闭时给每个控制端发 bye：`update`（服务停下：更新、重启、关机）让它们回来，其他原因就停在“已断开”。
+- 界面上重连时留着最后一帧、调暗，状态条写原因。
+
 ## 还没做的实验
 
 - **E3（4:4:4）**：ScreenCaptureKit 不出 4:4:4，这个 SDK 里也没有 HEVC 4:4:4 的 profile 常量；要先把 BGRA 转成 4:4:4 的 YUV（`VTPixelTransferSession`）再喂编码器，并从 SPS 读出 chroma_format_idc 确认。放到第 2 批做画质时再试；在那之前只报 4:2:0。

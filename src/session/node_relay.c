@@ -15,6 +15,7 @@
 #define WQ_ITEMS 4096              /* to the session process: past either bound it is dropped (it stopped reading) */
 #define WQ_BYTES (64u << 20)
 #define ACTIVE 16                  /* services handed to the session process at once (YR_HOST_CONNS and requests) */
+#define OWNED 128                  /* channels and media streams the session process opened (closed when it goes) */
 
 typedef struct wmsg {
     struct wmsg *next;
@@ -36,6 +37,8 @@ struct yr_relay {
     wmsg *head, *tail;
     size_t nq, qbytes;
     uint32_t active[ACTIVE];       /* services the session process was told of and not ended */
+    struct { uint32_t id; bool media; } owned[OWNED];   /* what it opened, not closed yet (an accepted service ends
+                                                           with its main channel: closing these ends the viewers') */
     bool closing;
     uint64_t events, calls, overflows;
 };
@@ -72,6 +75,16 @@ static void active_set(yr_relay *r, uint32_t service, bool on) {
     for (int i = 0; i < ACTIVE; i++) {
         if (on && !r->active[i]) { r->active[i] = service; break; }
         if (!on && r->active[i] == service) { r->active[i] = 0; break; }
+    }
+    uv_mutex_unlock(&r->lock);
+}
+
+static void owned_set(yr_relay *r, uint32_t id, bool media, bool on) {
+    if (!id) return;
+    uv_mutex_lock(&r->lock);
+    for (int i = 0; i < OWNED; i++) {
+        if (on && !r->owned[i].id) { r->owned[i].id = id; r->owned[i].media = media; break; }
+        if (!on && r->owned[i].id == id && r->owned[i].media == media) { r->owned[i].id = 0; break; }
     }
     uv_mutex_unlock(&r->lock);
 }
@@ -117,11 +130,17 @@ static void h_channel_data(void *u, uint32_t ch, const void *buf, size_t len) {
     if (len <= YR_NP_MAX) ev(u, YR_NP_EV_CHANNEL_DATA, ch, 0, 0, 0, buf, len);
 }
 static void h_channel_writable(void *u, uint32_t ch) { ev(u, YR_NP_EV_CHANNEL_WRITABLE, ch, 0, 0, 0, NULL, 0); }
-static void h_channel_closed(void *u, uint32_t ch) { ev(u, YR_NP_EV_CHANNEL_CLOSED, ch, 0, 0, 0, NULL, 0); }
+static void h_channel_closed(void *u, uint32_t ch) {
+    owned_set(u, ch, false, false);
+    ev(u, YR_NP_EV_CHANNEL_CLOSED, ch, 0, 0, 0, NULL, 0);
+}
 static void h_media_frame(void *u, uint32_t media, const void *buf, size_t len, uint32_t no, bool key, uint32_t lost) {
     if (len <= YR_NP_MAX) ev(u, YR_NP_EV_MEDIA_FRAME, media, no, lost, key, buf, len);
 }
-static void h_media_closed(void *u, uint32_t media) { ev(u, YR_NP_EV_MEDIA_CLOSED, media, 0, 0, 0, NULL, 0); }
+static void h_media_closed(void *u, uint32_t media) {
+    owned_set(u, media, true, false);
+    ev(u, YR_NP_EV_MEDIA_CLOSED, media, 0, 0, 0, NULL, 0);
+}
 static void h_service_end(void *u, uint32_t service) {
     active_set(u, service, false);
     ev(u, YR_NP_EV_SERVICE_END, service, 0, 0, 0, NULL, 0);
@@ -175,6 +194,7 @@ static void serve(yr_relay *r, const yr_np_msg *m) {
         int rc = yr_node_answer(n, m->a, m->f1 != 0, body, m->f2, m->f3, &ch);
         free(body);
         if (!m->f1 || rc != NPF_OK) active_set(r, m->a, false);
+        else owned_set(r, ch, false, true);   /* (the main channel) */
         reply(r, m->id, rc, ch, 0, 0, NULL, 0);
         break;
     }
@@ -183,19 +203,21 @@ static void serve(yr_relay *r, const yr_np_msg *m) {
         yr_stream_opt o = { m->f1, (int)m->d, (int)m->f2 - 1, m->f3 };
         uint32_t media = 0;
         int rc = yr_node_open_media(n, m->a, m->b, (int)m->c, &o, &media);
+        if (rc == NPF_OK) owned_set(r, media, true, true);
         reply(r, m->id, rc, media, 0, 0, NULL, 0);
         break;
     }
     case YR_NP_OPEN_CHANNEL: {
         uint32_t ch = 0;
         int rc = yr_node_open_channel(n, m->a, m->b, (int)m->c, m->f1, &ch);
+        if (rc == NPF_OK) owned_set(r, ch, false, true);
         reply(r, m->id, rc, ch, 0, 0, NULL, 0);
         break;
     }
     case YR_NP_SEND_FRAME: yr_node_send_frame(n, m->a, m->f1 != 0, m->data, m->len); break;
     case YR_NP_SEND: yr_node_send(n, m->a, m->data, m->len); break;
-    case YR_NP_CLOSE_MEDIA: yr_node_close_media(n, m->a); break;
-    case YR_NP_CLOSE_CHANNEL: yr_node_close_channel(n, m->a); break;
+    case YR_NP_CLOSE_MEDIA: owned_set(r, m->a, true, false); yr_node_close_media(n, m->a); break;
+    case YR_NP_CLOSE_CHANNEL: owned_set(r, m->a, false, false); yr_node_close_channel(n, m->a); break;
     case YR_NP_MEDIA_STATS: {
         yr_media_stats s;
         uint8_t d[YR_NP_STATS_LEN];
@@ -255,9 +277,11 @@ static void reader_run(void *arg) {
     /* the session process went away: its viewers' services end (they reconnect to the next one) */
     uv_mutex_lock(&r->lock);
     uint32_t ended[ACTIVE];
-    int ne = 0;
+    int ne = 0, no = 0;
+    struct { uint32_t id; bool media; } closing[OWNED];
     if (r->cur.p == p) {
         for (int i = 0; i < ACTIVE; i++) if (r->active[i]) { ended[ne++] = r->active[i]; r->active[i] = 0; }
+        for (int i = 0; i < OWNED; i++) if (r->owned[i].id) { closing[no].id = r->owned[i].id; closing[no++].media = r->owned[i].media; r->owned[i].id = 0; }
         r->old = r->cur;
         memset(&r->cur, 0, sizeof r->cur);
         for (wmsg *w = r->head; w;) { wmsg *x = w->next; free(w); w = x; }
@@ -268,7 +292,12 @@ static void reader_run(void *arg) {
     }
     uv_mutex_unlock(&r->lock);
     yr_ipc_shutdown(p);
-    for (int i = 0; i < ne; i++) yr_node_end(r->node, ended[i]);
+    /* (the streams first, the main channels with them: each viewer sees its service end and asks again) */
+    for (int i = 0; i < no; i++) {
+        if (closing[i].media) yr_node_close_media(r->node, closing[i].id);
+        else yr_node_close_channel(r->node, closing[i].id);
+    }
+    for (int i = 0; i < ne; i++) yr_node_end(r->node, ended[i]);   /* (requests not answered yet) */
 }
 
 /* the session process torn down earlier: its threads joined, its pipe closed (not on its own threads) */

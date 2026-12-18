@@ -25,6 +25,7 @@ typedef struct {
     uint8_t *rgba;
     size_t rgba_cap;
     bool fit;                 /* fit the page (else 1:1, scrolled) */
+    bool dim;                 /* reconnecting: the last picture kept, dimmed (app.md: never a blank frame) */
     uint64_t shown;
     double last_total_ms;     /* the newest shown: host capture -> decoded (same clock only) */
     /* input (docs/design/input.md): sent to v when it may control */

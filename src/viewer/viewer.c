@@ -47,9 +47,22 @@ struct yr_viewer {
     int pw_tries;                    /* proofs sent this session (two at most: a wrong password is not retried for ever) */
     uv_thread_t pw_thread;
     bool pw_running;
+    /* asking again (transport.md "重连"): the host's service ended without a bye (its session process restarted), or
+     * it said "unavailable" (starting) or bye "update": the same session asked again at reask_at, backing off */
+    bool reask;
+    uint64_t reask_at;
+    int reask_n;
+    uint64_t last_rx_us;             /* bytes from the host last (channel or media): 5 s of nothing shows "reconnecting" */
+    bool stalled;
+    bool told;                       /* hooks.state has the state as it is */
 };
 
+#define REASK_MAX_MS 5000
+#define STALL_US 5000000u
+#define GONE_US 8000000u                 /* (the host drops a viewer after 5 s of silence: host.c) */
+
 static void set_state(yr_viewer *v, int st, const char *why) {
+    if (v->state != st || strcmp(v->why, why ? why : "")) v->told = false;   /* (told by the decode thread's loop) */
     v->state = st;
     yr_snprintf(v->why, sizeof v->why, "%s", why ? why : "");
 }
@@ -94,6 +107,25 @@ static size_t hello_json(yr_viewer *v, char *out, size_t cap, const char *proof_
     return yr_hello_json(&h, out, cap);
 }
 
+/* the service's streams forgotten (a new service comes); under the lock */
+static void service_reset(yr_viewer *v) {
+    v->service = v->chan = v->input = v->video = v->cursor = 0;
+    yr_vstate_init(&v->vs);
+    yr_ring_clear(&v->queue);
+    yr_msg_reader_free(&v->main_rd);
+    yr_msg_reader_init(&v->main_rd);
+}
+
+/* ask the host again soon (under the lock): 1 s, 2 s, 4 s, then every 5 s */
+static void reask_later(yr_viewer *v, const char *why) {
+    int ms = 1000 << (v->reask_n < 3 ? v->reask_n : 3);
+    if (ms > REASK_MAX_MS) ms = REASK_MAX_MS;
+    v->reask_n++;
+    v->reask = true;
+    v->reask_at = yr_now_us() + (uint64_t)ms * 1000u;
+    set_state(v, YR_VS_CONNECTING, why);
+}
+
 /* ---- hooks (libnpf's thread) ---- */
 
 static void hook_session(void *u, uint32_t session, bool up) {
@@ -107,11 +139,9 @@ static void hook_session(void *u, uint32_t session, bool up) {
         uint32_t svc = 0;
         if (n && yr_node_ask(v->node, session, body, &svc) == NPF_OK) { v->service = svc; set_state(v, YR_VS_ASKING, NULL); }
     } else if (!up && session == v->session) {
-        v->session = v->service = v->chan = v->input = v->video = v->cursor = 0;
-        yr_vstate_init(&v->vs);
-        yr_ring_clear(&v->queue);
-        yr_msg_reader_free(&v->main_rd);
-        yr_msg_reader_init(&v->main_rd);
+        v->session = 0;
+        service_reset(v);
+        v->reask = false;   /* (the session's coming back asks anew) */
         if (v->state != YR_VS_REFUSED) set_state(v, YR_VS_CONNECTING, "the connection dropped");
     }
     uv_mutex_unlock(&v->lock);
@@ -174,12 +204,18 @@ static void hook_answered(void *u, uint32_t service, int rc, uint32_t channel, c
         return;
     }
     if (service == v->service) {
-        if (ok) { v->chan = channel; set_state(v, YR_VS_LIVE, NULL); }
-        else {
+        if (ok) {
+            v->chan = channel;
+            v->reask_n = 0;
+            v->last_rx_us = yr_now_us();
+            v->stalled = false;
+            set_state(v, YR_VS_LIVE, NULL);
+        } else {
             char why[96] = "refused";
             const char *p = body ? strstr(body, "\"why\":\"") : NULL;
             if (p) { p += 7; const char *e = strchr(p, '"'); if (e) yr_snprintf(why, sizeof why, "%.*s", (int)(e - p), p); }
-            set_state(v, YR_VS_REFUSED, why);
+            if (!strcmp(why, "unavailable")) { v->service = 0; reask_later(v, "the host is starting"); }   /* (its session process) */
+            else set_state(v, YR_VS_REFUSED, why);
         }
     }
     int st = v->state;
@@ -202,7 +238,11 @@ static int on_main(void *u, const yr_msg *m) {
     uint8_t buf[32];
     uint64_t t;
     if (m->type == YR_MSG_PING && yr_ping_get(m, &t)) send_main(v, buf, yr_ping_put(buf, sizeof buf, YR_MSG_PONG, t));
-    if (m->type == YR_MSG_BYE) set_state(v, YR_VS_CLOSED, "the host ended it");
+    uint8_t reason = 0;
+    if (m->type == YR_MSG_BYE && yr_u8_get(m, &reason) && reason == YR_BYE_UPDATE) {
+        service_reset(v);
+        reask_later(v, "the host is updating");
+    } else if (m->type == YR_MSG_BYE) set_state(v, YR_VS_CLOSED, "the host ended it");
     if (m->type == YR_MSG_CLIP_TEXT && m->len && m->len <= YR_CLIP_INLINE && yr_utf8_valid((const char *)m->body, m->len) &&
         v->cfg.hooks.clip)
         v->cfg.hooks.clip(v->cfg.hooks.u, (const char *)m->body, m->len);
@@ -212,14 +252,23 @@ static int on_main(void *u, const yr_msg *m) {
 static void hook_channel_data(void *u, uint32_t channel, const void *buf, size_t len) {
     yr_viewer *v = u;
     uv_mutex_lock(&v->lock);
-    if (channel == v->chan && yr_msg_feed(&v->main_rd, buf, len, on_main, v) < 0) set_state(v, YR_VS_CLOSED, "bad messages");
+    if (channel == v->chan) {
+        v->last_rx_us = yr_now_us();
+        if (v->stalled) { v->stalled = false; if (v->state == YR_VS_CONNECTING && v->chan) set_state(v, YR_VS_LIVE, NULL); }
+        if (yr_msg_feed(&v->main_rd, buf, len, on_main, v) < 0) set_state(v, YR_VS_CLOSED, "bad messages");
+    }
     uv_mutex_unlock(&v->lock);
 }
 
 static void hook_channel_closed(void *u, uint32_t channel) {
     yr_viewer *v = u;
     uv_mutex_lock(&v->lock);
-    if (channel == v->chan) { v->chan = 0; if (v->state == YR_VS_LIVE) set_state(v, YR_VS_CLOSED, "the host ended it"); }
+    if (channel == v->chan) {
+        /* (no bye before it: the host's session process went away, not the person: asked again) */
+        bool live = v->state == YR_VS_LIVE || v->stalled;
+        service_reset(v);
+        if (live && v->session) reask_later(v, "the host's session restarted");
+    }
     if (channel == v->input) v->input = 0;
     uv_mutex_unlock(&v->lock);
 }
@@ -240,6 +289,7 @@ static void hook_media_frame(void *u, uint32_t media, const void *buf, size_t le
     (void)frame_no; (void)key;
     uint64_t now = yr_now_us();
     uv_mutex_lock(&v->lock);
+    v->last_rx_us = now;
     if (media == v->cursor && media) {
         uv_mutex_unlock(&v->lock);
         yr_cursor cu;
@@ -295,6 +345,44 @@ static void dec_run(void *arg) {
                 v->last_ping_us = now;
                 uv_mutex_unlock(&v->lock);
                 out_send(v, &ob);
+                uv_mutex_lock(&v->lock);
+                continue;
+            }
+            if (v->reask && v->session && now >= v->reask_at) {   /* (asked off the lock: node.h) */
+                v->reask = false;
+                uint32_t session = v->session;
+                char body[4096];
+                size_t n = hello_json(v, body, sizeof body, NULL);
+                v->pw_tries = 0;
+                uv_mutex_unlock(&v->lock);
+                uint32_t svc = 0;
+                int rc = n ? yr_node_ask(v->node, session, body, &svc) : -1;
+                uv_mutex_lock(&v->lock);
+                if (rc == NPF_OK && v->session == session) { v->service = svc; set_state(v, YR_VS_ASKING, NULL); }
+                else if (v->session == session) reask_later(v, "asking again");
+                continue;
+            }
+            if (v->state == YR_VS_LIVE && v->last_rx_us && now - v->last_rx_us > STALL_US) {
+                v->stalled = true;
+                set_state(v, YR_VS_CONNECTING, "no data from the host");
+            }
+            /* (stalled past the host's own idle limit: it has dropped this service; a new one, asked now, goes out as soon
+             * as the network is back, not when the old one's close finally arrives) */
+            if (v->stalled && v->chan && now - v->last_rx_us > GONE_US) {
+                v->stalled = false;
+                service_reset(v);
+                v->reask = true;
+                v->reask_at = now;
+                set_state(v, YR_VS_CONNECTING, "asking the host again");
+                continue;
+            }
+            if (!v->told) {   /* (a state set in a hook: told here, off the lock) */
+                v->told = true;
+                int st = v->state;
+                char why[96];
+                yr_snprintf(why, sizeof why, "%s", v->why);
+                uv_mutex_unlock(&v->lock);
+                if (v->cfg.hooks.state) v->cfg.hooks.state(v->cfg.hooks.u, st, why);
                 uv_mutex_lock(&v->lock);
                 continue;
             }

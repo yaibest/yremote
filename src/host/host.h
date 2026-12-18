@@ -72,6 +72,8 @@ typedef struct {
     double oneway_p50, oneway_max, encode_p50;
 } yr_host_stats;
 void yr_host_stats_get(yr_host *h, yr_host_stats *s);
+/* the reason the viewers are told when the host closes (YR_BYE_UPDATE: they come back; default YR_BYE_HOST) */
+void yr_host_set_bye(yr_host *h, int reason);
 /* this computer's clipboard changed: its text to every viewer with the clipboard granted */
 void yr_host_clip(yr_host *h, const char *text, size_t len);
 /* the pointer's kind now (base/codec.h's YR_CK_*): sent to the viewers when it changes, and to each new one */

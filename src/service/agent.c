@@ -117,6 +117,8 @@ int yr_agent_run(const char *dir, const char *pipe, yr_source *src) {
             }
         }
     }
+    /* (the service stops: an update, a restart, the computer shutting down; the viewers are asked to come back) */
+    if (yr_service_stopping()) yr_host_set_bye(h, YR_BYE_UPDATE);
     yr_host_close(h);
     if (!src) yr_source_free(hc.source);
     yr_conf_free(&c);

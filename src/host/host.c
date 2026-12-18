@@ -69,6 +69,7 @@ struct yr_host {
     uv_mutex_t lock;                /* conns, the source's state */
     uv_mutex_t src_lock;            /* the source's starts and stops, in order (taken before lock) */
     conn conns[YR_HOST_CONNS];
+    uint8_t bye_reason;             /* sent at close (YR_BYE_*: 0 YR_BYE_HOST) */
     yr_source *src;
     bool src_running;
     int src_display;
@@ -757,9 +758,21 @@ void yr_host_close(yr_host *h) {
     uv_cond_signal(&h->stop_cv);
     uv_mutex_unlock(&h->stop_lock);
     uv_thread_join(&h->tick);
+    /* a bye to each viewer (transport.md): "update" asks them to come back, anything else ends it there */
+    uint32_t chans[YR_HOST_CONNS];
+    int nch = 0;
     uv_mutex_lock(&h->lock);
-    for (int i = 0; i < YR_HOST_CONNS; i++) if (h->conns[i].used) h->conns[i].dead = true;
+    for (int i = 0; i < YR_HOST_CONNS; i++) {
+        if (h->conns[i].used && h->conns[i].chan && h->conns[i].live) chans[nch++] = h->conns[i].chan;
+        if (h->conns[i].used) h->conns[i].dead = true;
+    }
+    uint8_t reason = h->bye_reason ? h->bye_reason : YR_BYE_HOST;
     uv_mutex_unlock(&h->lock);
+    for (int i = 0; i < nch; i++) {   /* (off the lock: node.h) */
+        uint8_t buf[16];
+        size_t n = yr_u8_put(buf, sizeof buf, YR_MSG_BYE, reason);
+        if (n) yr_node_send(h->node, chans[i], buf, n);
+    }
     for (int i = 0; i < YR_HOST_CONNS; i++) if (h->conns[i].used) conn_free(h, &h->conns[i]);
     source_apply(h);   /* (nobody watches: stopped) */
     yr_node_close(h->node);
@@ -801,6 +814,12 @@ void yr_host_clip(yr_host *h, const char *text, size_t len) {
     uv_mutex_unlock(&h->lock);
     for (int i = 0; i < k; i++) yr_node_send(h->node, chans[i], buf, n);   /* (outside the lock: node.h) */
     free(buf);
+}
+
+void yr_host_set_bye(yr_host *h, int reason) {
+    uv_mutex_lock(&h->lock);
+    h->bye_reason = (uint8_t)reason;
+    uv_mutex_unlock(&h->lock);
 }
 
 void yr_host_stats_get(yr_host *h, yr_host_stats *s) {

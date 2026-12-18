@@ -358,6 +358,8 @@ int main(int argc, char **argv) {
         else if (ARG("--delay")) o.delay_ms = atof(v);
         else if (ARG("--jitter")) o.jitter_ms = atof(v);
         else if (ARG("--rate")) o.rate_mbit = atof(v);
+        else if (ARG("--outage-at")) o.outage_at = atof(v);
+        else if (ARG("--outage-for")) o.outage_for = atof(v);
         else if (!strcmp(a, "--relays-only")) o.relays_only = true;
         else if (!strcmp(a, "--same-clock")) o.same_clock = true;
         else if (!strcmp(a, "--input")) o.input = true;

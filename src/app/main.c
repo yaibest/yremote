@@ -466,6 +466,7 @@ static void content(cui_ctx *ui, float w, float h) {
             if (cui_button(ui, c->view.fit ? S(STR_ACTUAL) : S(STR_FIT))) c->view.fit = !c->view.fit;
             if (cui_button(ui, S(STR_DISCONNECT))) { conn_close(A.front); return; }
         }
+        c->view.dim = c->state != YR_VS_LIVE;
         yr_remote_view_build(ui, &c->view, w, h - bar);
     }
 }

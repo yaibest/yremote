@@ -27,8 +27,14 @@ typedef struct dirq {
 
 static double frand(void) { return (double)rand() / RAND_MAX; }
 
+static uint64_t t_start_us;   /* (the outage's clock) */
+
 static void enq(dirq *d, const lab_opts *o, const uint8_t *b, int len) {
     d->in++;
+    if (o->outage_for > 0) {   /* (the network gone: nothing passes, both ways) */
+        double t = (double)(yr_now_us() - t_start_us) / 1e6;
+        if (t >= o->outage_at && t < o->outage_at + o->outage_for) { d->lost++; return; }
+    }
     if (frand() * 100 < o->loss) { d->lost++; return; }
     if (d->n == NQ || d->bytes + len > QBYTES) { d->tail++; return; }
     uint64_t now = (yr_now_us() * 1000);
@@ -83,6 +89,7 @@ int lab_netem(const lab_opts *o) {
             o->delay_ms, o->jitter_ms, o->rate_mbit);
     uint64_t last = (yr_now_us() * 1000);
     uint8_t b[2048];
+    t_start_us = yr_now_us();
     for (;;) {
         struct pollfd pf[2] = { { lfd, POLLIN, 0 }, { ufd, POLLIN, 0 } };
         poll(pf, 2, 1);

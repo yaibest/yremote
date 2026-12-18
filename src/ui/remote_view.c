@@ -90,7 +90,8 @@ void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float hei
     }
     cui_rect r = { 0, 0, 0, 0 };
     cui_box(ui, .width = CUI_PX(width), .height = CUI_PX(height), .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER) {
-        cui_image(ui, t, .width = CUI_PX(iw), .height = CUI_PX(ih));
+        if (v->dim) cui_image(ui, t, .width = CUI_PX(iw), .height = CUI_PX(ih), .tint = CUI_RGBA(0x8a8a8aff));
+        else cui_image(ui, t, .width = CUI_PX(iw), .height = CUI_PX(ih));
         r = cui_last_rect(ui);
     }
     if (!v->v || !v->control || r.w <= 0 || r.h <= 0) return;
