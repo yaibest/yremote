@@ -328,6 +328,11 @@ static int on_main(void *u, const yr_msg *m) {
         break;
     }
     case YR_MSG_BYE: c->dead = true; c->why = "the viewer said bye"; break;
+    case YR_MSG_CLIP_TEXT:
+        if ((c->grant & YR_PERM_CLIP) && m->len && m->len <= YR_CLIP_INLINE && yr_utf8_valid((const char *)m->body, m->len) &&
+            h->cfg.hooks.clip)
+            h->cfg.hooks.clip(h->cfg.hooks.u, (const char *)m->body, m->len);   /* (security.md: only when granted) */
+        break;
     default: break;   /* (unknown types are ignored: transport.md "版本") */
     }
     return 0;
@@ -642,6 +647,20 @@ void yr_host_close(yr_host *h) {
     yr_node_close(h->node);
     for (int i = 0; i < YR_HOST_CONNS; i++) uv_mutex_destroy(&h->conns[i].enc_lock);
     free(h);
+}
+
+void yr_host_clip(yr_host *h, const char *text, size_t len) {
+    if (!len || len > YR_CLIP_INLINE || !yr_utf8_valid(text, len)) return;
+    uint8_t *buf = yr_malloc(len + YR_MSG_HEAD);
+    size_t n = yr_msg_put(buf, len + YR_MSG_HEAD, YR_MSG_CLIP_TEXT, 0, text, len);
+    uint32_t chans[YR_HOST_CONNS];
+    int k = 0;
+    uv_mutex_lock(&h->lock);
+    for (int i = 0; i < YR_HOST_CONNS; i++)
+        if (h->conns[i].live && !h->conns[i].dead && (h->conns[i].grant & YR_PERM_CLIP) && h->conns[i].chan) chans[k++] = h->conns[i].chan;
+    uv_mutex_unlock(&h->lock);
+    for (int i = 0; i < k; i++) yr_node_send(h->node, chans[i], buf, n);   /* (outside the lock: node.h) */
+    free(buf);
 }
 
 void yr_host_stats_get(yr_host *h, yr_host_stats *s) {

@@ -10,6 +10,7 @@
 #include "base/util.h"
 
 #define YR_MSG_MAX (64u << 10)   /* one message's length; past it the channel is closed */
+#define YR_CLIP_INLINE 60000      /* clipboard text in one message (bigger goes on the files channel, later) */
 #define YR_MSG_HEAD 8
 
 enum {
@@ -30,6 +31,7 @@ enum {
     YR_MSG_CLIP_GET = 14,    /* either: u32 id */
     YR_MSG_PERMS = 15,       /* host -> viewer, JSON: what is granted now */
     YR_MSG_SAS = 16,         /* viewer -> host: Ctrl+Alt+Del */
+    YR_MSG_CLIP_TEXT = 17,   /* either: the clipboard's text, UTF-8, at most YR_CLIP_INLINE (bigger: not yet synced) */
     /* input channel (input.h) */
     YR_MSG_INPUT_FIRST = 64,
     YR_MSG_INPUT_LAST = 79,

@@ -21,7 +21,19 @@ typedef struct {
     bool fit;                 /* fit the page (else 1:1, scrolled) */
     uint64_t shown;
     double last_total_ms;     /* the newest shown: host capture -> decoded (same clock only) */
+    /* input (docs/design/input.md): sent to v when it may control */
+    yr_viewer *v;
+    bool control;             /* the host granted control */
+    bool focused;             /* the keys go to the other computer (a click in the picture; a click outside ends it) */
+    uint8_t display;
+    uint16_t last_x, last_y;
+    bool buttons[4];          /* (left, right, middle) as sent */
 } yr_remote_view;
+
+/* a key from CUI's key hook (cui_app_set_key_hook): true when it went to the other computer */
+bool yr_remote_view_key(yr_remote_view *v, int mac_code, bool down);
+/* everything held: up (focus lost, a page change) */
+void yr_remote_view_release(yr_remote_view *v);
 
 void yr_remote_view_init(yr_remote_view *v);
 void yr_remote_view_free(yr_remote_view *v, cui_ctx *ui);   /* ui may be NULL at exit */

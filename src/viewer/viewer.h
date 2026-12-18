@@ -36,6 +36,8 @@ typedef struct {
     void (*welcome)(void *u, const yr_welcome *w);
     /* a decoded picture: the callee owns pic (yr_vdec_release it) */
     void (*picture)(void *u, yr_vpic *pic, const yr_pic_meta *m);
+    /* the host's clipboard text (len bytes, UTF-8 checked); on libnpf's thread */
+    void (*clip)(void *u, const char *text, size_t len);
     void *u;
 } yr_viewer_hooks;
 
@@ -62,6 +64,8 @@ int yr_viewer_state(yr_viewer *v);
 /* input (any thread): seq and ms are filled in here */
 void yr_viewer_input(yr_viewer *v, yr_input *e);
 void yr_viewer_view(yr_viewer *v, const yr_view *view);
+/* this side's clipboard text to the host (it takes it only with the clipboard granted) */
+void yr_viewer_clip(yr_viewer *v, const char *text, size_t len);
 
 typedef struct {
     int state, path, rtt_ms;

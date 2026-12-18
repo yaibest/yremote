@@ -190,3 +190,19 @@ void test_proto_codec_pick(void) {
     CHECK(fps == 30);
     CHECK_EQ(yr_codec_pick(enc, 2, soft, 2, &w, &h, &fps), -1);
 }
+
+#include "base/keys.h"
+
+void test_proto_keys(void) {
+    CHECK_EQ(yr_hid_from_mac(0), 0x04);        /* a */
+    CHECK_EQ(yr_hid_from_mac(36), 0x28);       /* return */
+    CHECK_EQ(yr_hid_from_mac(55), 0xe3);       /* left command = left GUI */
+    CHECK_EQ(yr_hid_from_mac(200), 0);
+    CHECK_EQ(yr_mac_from_hid(0x52), 126);      /* up */
+    CHECK_EQ(yr_mac_from_hid(0x00), -1);
+    /* every key maps back to itself */
+    for (int code = 0; code < 128; code++) {
+        uint16_t h = yr_hid_from_mac(code);
+        if (h) CHECK_EQ(yr_mac_from_hid(h), code);
+    }
+}

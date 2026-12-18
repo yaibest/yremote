@@ -1,0 +1,13 @@
+/* Keys on the wire are USB HID usages (page 7, "Keyboard/Keypad"): the physical key, read by the host's own layout
+ * (docs/design/input.md "键盘"). The tables from each system's key codes and back. Pure data. */
+#ifndef YR_BASE_KEYS_H
+#define YR_BASE_KEYS_H
+
+#include <stdint.h>
+
+/* macOS virtual key code (NSEvent.keyCode, CGKeyCode) -> HID usage; 0 when there is none */
+uint16_t yr_hid_from_mac(int code);
+/* HID usage -> macOS virtual key code; -1 when there is none */
+int yr_mac_from_hid(uint16_t usage);
+
+#endif

@@ -1,4 +1,5 @@
 #include "ui/remote_view.h"
+#include "base/keys.h"
 #include "os/wake.h"
 
 #include <string.h>
@@ -63,7 +64,76 @@ void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float hei
         iw *= k;
         ih *= k;
     }
+    cui_rect r = { 0, 0, 0, 0 };
     cui_box(ui, .width = CUI_PX(width), .height = CUI_PX(height), .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER) {
         cui_image(ui, t, .width = CUI_PX(iw), .height = CUI_PX(ih));
+        r = cui_last_rect(ui);
     }
+    if (!v->v || !v->control || r.w <= 0 || r.h <= 0) return;
+    /* the pointer over the picture: 0..65535 over the other display; moves once a frame */
+    cui_vec2 m = cui_mouse_pos(ui);
+    bool inside = m.x >= r.x && m.y >= r.y && m.x < r.x + r.w && m.y < r.y + r.h;
+    static const cui_mouse_button btn[3] = { CUI_MOUSE_LEFT, CUI_MOUSE_RIGHT, CUI_MOUSE_MIDDLE };
+    bool any_down = false;
+    for (int i = 0; i < 3; i++) any_down |= cui_mouse_down(ui, btn[i]);
+    if (cui_mouse_clicked(ui, CUI_MOUSE_LEFT) || (any_down && !v->focused)) {
+        if (inside) v->focused = true;
+        else if (v->focused) { v->focused = false; yr_remote_view_release(v); }
+    }
+    if (inside || v->buttons[0] || v->buttons[1] || v->buttons[2]) {
+        double fx = (m.x - r.x) / r.w, fy = (m.y - r.y) / r.h;
+        fx = fx < 0 ? 0 : fx > 1 ? 1 : fx;
+        fy = fy < 0 ? 0 : fy > 1 ? 1 : fy;
+        uint16_t x = (uint16_t)(fx * 65535.0), y = (uint16_t)(fy * 65535.0);
+        if (x != v->last_x || y != v->last_y) {
+            yr_input e = { 0 };
+            e.type = YR_IN_MOVE;
+            e.display = v->display;
+            e.x = x;
+            e.y = y;
+            yr_viewer_input(v->v, &e);
+            v->last_x = x;
+            v->last_y = y;
+        }
+        for (int i = 0; i < 3; i++) {
+            bool d = cui_mouse_down(ui, btn[i]);
+            if (d == v->buttons[i] || (d && !inside)) continue;
+            yr_input e = { 0 };
+            e.type = YR_IN_BUTTON;
+            e.button = (uint8_t)(i + 1);
+            e.down = d;
+            yr_viewer_input(v->v, &e);
+            v->buttons[i] = d;
+        }
+    }
+    cui_id wid = cui_make_id(ui, "remote-wheel");
+    cui_wheel_region(ui, wid, r);
+    cui_vec2 wheel;
+    if (cui_wheel_take(ui, wid, &wheel)) {   /* (lines, +y up) */
+        yr_input e = { 0 };
+        e.type = YR_IN_WHEEL;
+        e.dx = (int32_t)(wheel.x * 120);
+        e.dy = (int32_t)(wheel.y * 120);
+        if (e.dx || e.dy) yr_viewer_input(v->v, &e);
+    }
+}
+
+bool yr_remote_view_key(yr_remote_view *v, int mac_code, bool down) {
+    if (!v->v || !v->control || !v->focused) return false;
+    uint16_t usage = yr_hid_from_mac(mac_code);
+    if (!usage) return false;
+    yr_input e = { 0 };
+    e.type = YR_IN_KEY;
+    e.usage = usage;
+    e.down = down;
+    yr_viewer_input(v->v, &e);
+    return true;
+}
+
+void yr_remote_view_release(yr_remote_view *v) {
+    if (!v->v) return;
+    yr_input e = { 0 };
+    e.type = YR_IN_RELEASE_ALL;
+    yr_viewer_input(v->v, &e);
+    memset(v->buttons, 0, sizeof v->buttons);
 }

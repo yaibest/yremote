@@ -7,7 +7,9 @@
 #include "base/util.h"
 #include "host/host.h"
 #include "host/source.h"
+#include "os/clipboard.h"
 #include "os/font.h"
+#include "os/inject.h"
 #include "os/net.h"
 #include "os/time.h"
 #include "os/wake.h"
@@ -37,6 +39,26 @@ typedef struct {
     int state;
     char why[96];
 } conn_ui;
+
+/* the clipboard (input.md "剪贴板"): text that came from the other side waits here for the UI thread to set it */
+static struct {
+    uv_mutex_t lock;
+    char *pending;
+    size_t pending_len;
+    int64_t ours;                   /* the count after our own set: not sent back */
+    int64_t seen;
+    uint64_t last_poll;
+} CLIP;
+
+static void clip_came(void *u, const char *text, size_t len) {
+    (void)u;
+    uv_mutex_lock(&CLIP.lock);
+    free(CLIP.pending);
+    CLIP.pending = yr_strndup(text, len);
+    CLIP.pending_len = len;
+    uv_mutex_unlock(&CLIP.lock);
+    yr_wake_ui();
+}
 
 static struct {
     char dir[1024];
@@ -127,7 +149,26 @@ static void host_viewers(void *u, int n) {
     uv_mutex_lock(&A.prompt_lock);
     A.viewers = n;
     uv_mutex_unlock(&A.prompt_lock);
+    if (!n) yr_inject_release_all();   /* (the last viewer gone: nothing it pressed stays down) */
     yr_wake_ui();
+}
+
+/* a viewer's input (granted control: host.c checks), as the system's events */
+static void host_inject(void *u, const yr_input *e) {
+    (void)u;
+    yr_inj j;
+    memset(&j, 0, sizeof j);
+    j.display = e->display;
+    switch (e->type) {
+    case YR_IN_MOVE: j.kind = YR_INJ_MOVE; j.x = e->x; j.y = e->y; break;
+    case YR_IN_BUTTON: j.kind = YR_INJ_BUTTON; j.button = e->button; j.down = e->down; break;
+    case YR_IN_WHEEL: j.kind = YR_INJ_WHEEL; j.dx = e->dx; j.dy = e->dy; j.precise = e->precise; break;
+    case YR_IN_KEY: j.kind = YR_INJ_KEY; j.usage = e->usage; j.down = e->down; break;
+    case YR_IN_TEXT: j.kind = YR_INJ_TEXT; j.text = e->text; j.len = (int)e->text_len; break;
+    case YR_IN_RELEASE_ALL: yr_inject_release_all(); return;
+    default: return;
+    }
+    yr_inject(&j);
 }
 
 static void hosting_set(bool on) {
@@ -148,6 +189,9 @@ static void hosting_set(bool on) {
         c.source = A.source;
         c.hooks.decide = host_decide;
         c.hooks.viewers = host_viewers;
+        c.hooks.inject = host_inject;
+        c.hooks.clip = clip_came;
+        yr_inject_allowed(true);   /* (macOS: Accessibility, asked once; viewing works without it) */
         c.fec = 1;
         A.host = yr_host_open(&c, A.host_err, sizeof A.host_err);
         if (A.host) A.host_err[0] = 0;
@@ -166,6 +210,12 @@ static void conn_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
     yr_remote_view_put(&c->view, pic, m);
 }
 
+static void conn_welcome(void *u, const yr_welcome *w) {
+    conn_ui *c = u;
+    c->view.control = (w->grant & YR_PERM_CONTROL) != 0;
+    yr_wake_ui();
+}
+
 static void conn_state(void *u, int st, const char *why) {
     conn_ui *c = u;
     c->state = st;   /* (an int: read by the UI, written here: a torn read shows an old state for a frame) */
@@ -173,7 +223,26 @@ static void conn_state(void *u, int st, const char *why) {
     yr_wake_ui();
 }
 
+/* CUI's key hook: keys go to the computer in front while its picture has the focus */
+static bool on_key(void *u, int code, bool down, int mods) {
+    (void)u;
+    /* (Control-Option-Command, all three down: the keys come back here; input.md "快捷键直通") */
+    if ((mods & (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER)) == (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER) && down) {
+        if (A.front >= 0 && A.conns[A.front].used && A.conns[A.front].view.focused) {
+            A.conns[A.front].view.focused = false;
+            yr_remote_view_release(&A.conns[A.front].view);
+            return true;
+        }
+    }
+    if (A.front < 0 || !A.conns[A.front].used) return false;
+    return yr_remote_view_key(&A.conns[A.front].view, code, down);
+}
+
 static void front_set(int i) {
+    if (A.front >= 0 && A.front != i && A.conns[A.front].used && A.conns[A.front].view.focused) {
+        A.conns[A.front].view.focused = false;
+        yr_remote_view_release(&A.conns[A.front].view);
+    }
     for (int k = 0; k < CONNS_MAX; k++) {
         if (!A.conns[k].used || !A.conns[k].v) continue;
         yr_view v = { 0, 0, 0, true, k != i };
@@ -218,9 +287,12 @@ static void connect_to(void) {
     vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP;
     vc.hooks.picture = conn_picture;
     vc.hooks.state = conn_state;
+    vc.hooks.welcome = conn_welcome;
+    vc.hooks.clip = clip_came;
     vc.hooks.u = c;
     char err[256] = "";
     c->v = yr_viewer_open(&vc, err, sizeof err);
+    c->view.v = c->v;
     if (!c->v) { c->state = YR_VS_CLOSED; yr_snprintf(c->why, sizeof c->why, "%s", err); }
     front_set(slot);
     A.secret[0] = 0;   /* (a code is used once) */
@@ -366,6 +438,8 @@ int main(void) {
     strings_init();
     data_dir();
     uv_mutex_init(&A.prompt_lock);
+    uv_mutex_init(&CLIP.lock);
+    CLIP.seen = CLIP.ours = yr_clip_count();   /* (what was copied before the start is not sent) */
     uv_cond_init(&A.prompt_cv);
     A.front = -1;
     A.sidebar = true;
@@ -387,6 +461,7 @@ int main(void) {
             }
         }
     }
+    cui_app_set_key_hook(app, on_key, NULL);
     if (getenv("YREMOTE_HOST")) hosting_set(true);   /* (tests and demos: take connections from the start) */
     if (getenv("YREMOTE_CONNECT")) {                 /* (tests: "address:port key") */
         yr_snprintf(A.target, sizeof A.target, "%s", getenv("YREMOTE_CONNECT"));
@@ -407,6 +482,29 @@ int main(void) {
             content(ui, sz.x - (A.sidebar ? 281 : 0), sz.y);
         }
         prompt(ui);
+        /* the clipboard: what came in set here (the UI thread), what changed here sent out (twice a second) */
+        uv_mutex_lock(&CLIP.lock);
+        char *in = CLIP.pending;
+        size_t in_len = CLIP.pending_len;
+        CLIP.pending = NULL;
+        uv_mutex_unlock(&CLIP.lock);
+        if (in) { CLIP.ours = CLIP.seen = yr_clip_set_text(in, in_len); free(in); }
+        uint64_t now = yr_now_us();
+        if (now - CLIP.last_poll > 500000u) {
+            CLIP.last_poll = now;
+            int64_t n = yr_clip_count();
+            if (n != CLIP.seen) {
+                CLIP.seen = n;
+                static char text[YR_CLIP_INLINE + 1];
+                int len = n != CLIP.ours ? yr_clip_text(text, sizeof text) : -1;
+                if (len > 0) {
+                    if (A.host) yr_host_clip(A.host, text, (size_t)len);
+                    if (A.front >= 0 && A.conns[A.front].used && A.conns[A.front].v && A.conns[A.front].view.control)
+                        yr_viewer_clip(A.conns[A.front].v, text, (size_t)len);
+                }
+            }
+        }
+        cui_request_wakeup(ui, 0.5f);   /* (the clipboard's poll needs a frame now and then) */
         if (cui_shortcut(ui, CUI_MOD_PRIMARY | CUI_MOD_SHIFT, CUI_KEY_S)) A.sidebar = !A.sidebar;
     }
     for (int i = 0; i < CONNS_MAX; i++) conn_close(i);

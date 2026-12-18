@@ -36,6 +36,8 @@ typedef struct {
     unsigned (*decide)(void *u, const yr_hello *h, const char *peer);
     /* inject one input event (only called with YR_PERM_CONTROL granted); any thread */
     void (*inject)(void *u, const yr_input *e);
+    /* a viewer with the clipboard granted sent its clipboard's text (len bytes, UTF-8 checked) */
+    void (*clip)(void *u, const char *text, size_t len);
     /* a viewer came or went (for the indicator and the log) */
     void (*viewers)(void *u, int count);
     void *u;
@@ -65,5 +67,7 @@ typedef struct {
     double oneway_p50, oneway_max, encode_p50;
 } yr_host_stats;
 void yr_host_stats_get(yr_host *h, yr_host_stats *s);
+/* this computer's clipboard changed: its text to every viewer with the clipboard granted */
+void yr_host_clip(yr_host *h, const char *text, size_t len);
 
 #endif

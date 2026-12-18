@@ -16,6 +16,7 @@ int unit_failures, unit_checks;
     X(proto_input)        \
     X(proto_caps)         \
     X(proto_codec_pick)   \
+    X(proto_keys)         \
     X(policy_tier)        \
     X(policy_rate)        \
     X(policy_ltr)         \

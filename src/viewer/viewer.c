@@ -146,6 +146,9 @@ static int on_main(void *u, const yr_msg *m) {
     uint64_t t;
     if (m->type == YR_MSG_PING && yr_ping_get(m, &t)) send_main(v, buf, yr_ping_put(buf, sizeof buf, YR_MSG_PONG, t));
     if (m->type == YR_MSG_BYE) set_state(v, YR_VS_CLOSED, "the host ended it");
+    if (m->type == YR_MSG_CLIP_TEXT && m->len && m->len <= YR_CLIP_INLINE && yr_utf8_valid((const char *)m->body, m->len) &&
+        v->cfg.hooks.clip)
+        v->cfg.hooks.clip(v->cfg.hooks.u, (const char *)m->body, m->len);
     return 0;
 }
 
@@ -371,6 +374,17 @@ void yr_viewer_view(yr_viewer *v, const yr_view *view) {
     uv_mutex_unlock(&v->lock);
     size_t k = yr_msg_put(buf, sizeof buf, YR_MSG_VIEW, 0, js, n);
     if (k && ch) yr_node_send(v->node, ch, buf, k);
+}
+
+void yr_viewer_clip(yr_viewer *v, const char *text, size_t len) {
+    if (!len || len > YR_CLIP_INLINE || !yr_utf8_valid(text, len)) return;
+    uint8_t *buf = yr_malloc(len + YR_MSG_HEAD);
+    size_t n = yr_msg_put(buf, len + YR_MSG_HEAD, YR_MSG_CLIP_TEXT, 0, text, len);
+    uv_mutex_lock(&v->lock);
+    uint32_t ch = v->chan;
+    uv_mutex_unlock(&v->lock);
+    if (n && ch) yr_node_send(v->node, ch, buf, n);
+    free(buf);
 }
 
 static int cmpf(const void *x, const void *y) {

@@ -61,6 +61,12 @@ static unsigned decide_all(void *u, const yr_hello *h, const char *peer) {
     return YR_PERM_VIEW | (h->want & (YR_PERM_CONTROL | YR_PERM_CLIP));
 }
 
+static uint64_t inputs_got;
+static void log_inject(void *u, const yr_input *e) {
+    (void)u;
+    if (inputs_got++ < 5) fprintf(stderr, "lab host: input %u type %u usage %#x down %u\n", e->seq, e->type, e->usage, e->down);
+}
+
 int lab_host(const lab_opts *o) {
     yr_host_cfg c;
     memset(&c, 0, sizeof c);
@@ -73,6 +79,7 @@ int lab_host(const lab_opts *o) {
     c.name = "lab host";
     c.source = o->src && !strcmp(o->src, "screen") ? yr_source_screen() : lab_synth_source(o->w, o->h, o->motion);
     c.hooks.decide = decide_all;
+    if (o->log_input) c.hooks.inject = log_inject;
     c.max_fps = (uint16_t)o->fps;
     c.fec = o->fec;
     char err[256] = "";
@@ -110,6 +117,7 @@ int lab_host(const lab_opts *o) {
         if (o->seconds && now - t0 > (uint64_t)o->seconds * 1000000u) break;
     }
     yr_host_close(h);
+    if (o->log_input) fprintf(stderr, "lab host: %llu inputs\n", (unsigned long long)inputs_got);
     free(platform);
     return 0;
 }
@@ -285,6 +293,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--relays-only")) o.relays_only = true;
         else if (!strcmp(a, "--same-clock")) o.same_clock = true;
         else if (!strcmp(a, "--input")) o.input = true;
+        else if (!strcmp(a, "--log-input")) o.log_input = true;
         else usage();
 #undef ARG
     }
