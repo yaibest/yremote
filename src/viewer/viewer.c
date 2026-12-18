@@ -1,4 +1,5 @@
 #include "viewer/viewer.h"
+#include "os/fs.h"
 #include "base/ring.h"
 #include "base/util.h"
 #include "os/time.h"
@@ -55,6 +56,10 @@ struct yr_viewer {
     uint64_t last_rx_us;             /* bytes from the host last (channel or media): 5 s of nothing shows "reconnecting" */
     bool stalled;
     bool told;                       /* hooks.state has the state as it is */
+    uint32_t files;                  /* the host's files channel (files granted) */
+    yr_msg_reader files_rd;
+    yr_xfer *xfer;                   /* for the viewer's life: reset when the channel goes (closing joins its worker,
+                                      * which may wait on libnpf's thread: never from a hook) */
 };
 
 #define REASK_MAX_MS 5000
@@ -109,6 +114,10 @@ static size_t hello_json(yr_viewer *v, char *out, size_t cap, const char *proof_
 
 /* the service's streams forgotten (a new service comes); under the lock */
 static void service_reset(yr_viewer *v) {
+    if (v->files && v->xfer) yr_xfer_reset(v->xfer);
+    v->files = 0;
+    yr_msg_reader_free(&v->files_rd);
+    yr_msg_reader_init(&v->files_rd);
     v->service = v->chan = v->input = v->video = v->cursor = 0;
     yr_vstate_init(&v->vs);
     yr_ring_clear(&v->queue);
@@ -230,6 +239,7 @@ static void hook_channel_open(void *u, uint32_t session, uint32_t service, uint3
     yr_viewer *v = u;
     uv_mutex_lock(&v->lock);
     if (service == v->service && tag == YR_TAG_INPUT) v->input = channel;
+    if (service == v->service && tag == YR_TAG_FILES) v->files = channel;
     uv_mutex_unlock(&v->lock);
 }
 
@@ -249,9 +259,47 @@ static int on_main(void *u, const yr_msg *m) {
     return 0;
 }
 
+static int on_files(void *u, const yr_msg *m) {
+    yr_viewer *v = u;
+    yr_xfer_msg(v->xfer, m);
+    return 0;
+}
+
+static void hook_channel_writable(void *u, uint32_t channel) {
+    yr_viewer *v = u;
+    uv_mutex_lock(&v->lock);
+    if (channel == v->files && v->files) yr_xfer_writable(v->xfer);
+    uv_mutex_unlock(&v->lock);
+}
+
+static int files_send(void *u, const void *buf, size_t len) {
+    yr_viewer *v = u;
+    uv_mutex_lock(&v->lock);
+    uint32_t ch = v->files;
+    uv_mutex_unlock(&v->lock);
+    if (!ch) return -1;
+    int rc = yr_node_send(v->node, ch, buf, len);   /* (the engine's worker: no lock held) */
+    return rc == NPF_OK ? 0 : rc == NPF_EBUSY ? 1 : -1;
+}
+
+static void files_event(void *u, const yr_xfer_ev *e) {
+    yr_viewer *v = u;
+    if (v->cfg.hooks.file) v->cfg.hooks.file(v->cfg.hooks.u, e);
+}
+
+uint32_t yr_viewer_send_file(yr_viewer *v, const char *path) {
+    uv_mutex_lock(&v->lock);
+    bool open = v->files != 0;
+    uv_mutex_unlock(&v->lock);
+    return open ? yr_xfer_send(v->xfer, path) : 0;
+}
+
 static void hook_channel_data(void *u, uint32_t channel, const void *buf, size_t len) {
     yr_viewer *v = u;
     uv_mutex_lock(&v->lock);
+    if (channel == v->files && v->files) {
+        if (yr_msg_feed(&v->files_rd, buf, len, on_files, v) < 0) { v->files = 0; yr_xfer_reset(v->xfer); }
+    }
     if (channel == v->chan) {
         v->last_rx_us = yr_now_us();
         if (v->stalled) { v->stalled = false; if (v->state == YR_VS_CONNECTING && v->chan) set_state(v, YR_VS_LIVE, NULL); }
@@ -270,6 +318,7 @@ static void hook_channel_closed(void *u, uint32_t channel) {
         if (live && v->session) reask_later(v, "the host's session restarted");
     }
     if (channel == v->input) v->input = 0;
+    if (channel == v->files && v->files && v->xfer) { v->files = 0; yr_xfer_reset(v->xfer); }
     uv_mutex_unlock(&v->lock);
 }
 
@@ -461,9 +510,15 @@ yr_viewer *yr_viewer_open(const yr_viewer_cfg *c, char *err, size_t errcap) {
     uv_cond_init(&v->cv);
     yr_ring_init(&v->queue, YR_DECODE_QUEUE, 32u << 20);
     yr_msg_reader_init(&v->main_rd);
+    yr_msg_reader_init(&v->files_rd);
     yr_vstate_init(&v->vs);
     set_state(v, YR_VS_CONNECTING, NULL);
-    static const yr_node_hooks hooks = { hook_session, NULL, hook_answered, hook_channel_open, hook_channel_data, NULL,
+    char fdir[1024];
+    if (c->files_dir) yr_snprintf(fdir, sizeof fdir, "%s", c->files_dir);
+    else yr_downloads_dir(fdir, sizeof fdir);
+    yr_xfer_cfg xc = { files_send, files_event, v, fdir };
+    v->xfer = yr_xfer_open(&xc);
+    static const yr_node_hooks hooks = { hook_session, NULL, hook_answered, hook_channel_open, hook_channel_data, hook_channel_writable,
                                          hook_channel_closed, hook_media_open, hook_media_frame, NULL, NULL };
     yr_node_cfg nc = c->node;
     nc.host = false;
@@ -491,8 +546,14 @@ void yr_viewer_close(yr_viewer *v) {
     uv_mutex_unlock(&v->lock);
     uv_thread_join(&v->dec_thread);
     if (v->pw_running) uv_thread_join(&v->pw_thread);
+    uv_mutex_lock(&v->lock);
+    v->files = 0;             /* (no hook reaches the engine now, its sends fail) */
+    uv_mutex_unlock(&v->lock);
+    yr_xfer_close(v->xfer);   /* (before the node: its worker sends on it) */
+    v->xfer = NULL;
     if (v->node) yr_node_close(v->node);
     yr_ring_free(&v->queue);
+    yr_msg_reader_free(&v->files_rd);
     yr_msg_reader_free(&v->main_rd);
     free(v);
 }

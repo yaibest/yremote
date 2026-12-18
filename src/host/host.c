@@ -34,6 +34,10 @@ typedef struct conn {
     bool dead;                      /* to be torn down by the tick */
     const char *why;                /* why it died (the log) */
     uint32_t session, service, chan, input, media, cursor;
+    uint32_t files;                 /* the files channel (granted files): its messages to xfer */
+    struct files_ctx *fctx;
+    yr_xfer *xfer;
+    yr_msg_reader files_rd;
     unsigned grant;
     yr_hello hello;
     char peer[96];
@@ -131,7 +135,9 @@ static void cursor_send(yr_host *h, uint32_t media, int kind);
 
 static conn *by_chan(yr_host *h, uint32_t ch) {
     for (int i = 0; i < YR_HOST_CONNS; i++)
-        if (h->conns[i].used && !h->conns[i].dead && ch && (h->conns[i].chan == ch || h->conns[i].input == ch)) return &h->conns[i];
+        if (h->conns[i].used && !h->conns[i].dead && ch &&
+            (h->conns[i].chan == ch || h->conns[i].input == ch || h->conns[i].files == ch))
+            return &h->conns[i];
     return NULL;
 }
 
@@ -448,6 +454,28 @@ static unsigned password_check(yr_host *h, conn *c, const yr_hello *hello, char 
     return grant;
 }
 
+/* ---- files (session/xfer.h): the engine's channel ---- */
+
+typedef struct files_ctx { yr_host *h; uint32_t ch; } files_ctx;
+
+static int files_send(void *u, const void *buf, size_t len) {
+    files_ctx *f = u;
+    int rc = yr_node_send(f->h->node, f->ch, buf, len);   /* (the engine's worker: no lock held) */
+    return rc == NPF_OK ? 0 : rc == NPF_EBUSY ? 1 : -1;
+}
+
+static void files_event(void *u, const yr_xfer_ev *e) {
+    files_ctx *f = u;
+    if (f->h->cfg.hooks.file) f->h->cfg.hooks.file(f->h->cfg.hooks.u, e);
+}
+
+static int on_files(void *u, const yr_msg *m) {
+    msg_ctx *x = u;
+    if (!(x->c->grant & YR_PERM_FILE) || !x->c->xfer) return 0;   /* (not granted: dropped, security.md) */
+    yr_xfer_msg(x->c->xfer, m);
+    return 0;
+}
+
 static void decide_run(void *arg) {
     decide_job *j = arg;
     yr_host *h = j->h;
@@ -509,6 +537,25 @@ static void decide_run(void *arg) {
         yr_node_open_media(h->node, c->session, c->service, YR_TAG_VIDEO, &vo, &media);
         yr_node_open_media(h->node, c->session, c->service, YR_TAG_CURSOR, &co, &cursor);
         yr_node_open_channel(h->node, c->session, c->service, YR_TAG_INPUT, 0, &input);
+        if (grant & YR_PERM_FILE) {   /* (prio 3: files give way to the picture, transport.md) */
+            uint32_t fch = 0;
+            if (yr_node_open_channel(h->node, c->session, c->service, YR_TAG_FILES, 3, &fch) == NPF_OK && fch) {
+                char dir[1024];
+                if (h->cfg.files_dir) yr_snprintf(dir, sizeof dir, "%s", h->cfg.files_dir);
+                else yr_downloads_dir(dir, sizeof dir);
+                files_ctx *fc = yr_calloc(1, sizeof *fc);
+                fc->h = h;
+                fc->ch = fch;
+                yr_xfer_cfg xc = { files_send, files_event, fc, dir };
+                yr_xfer *xf = yr_xfer_open(&xc);
+                uv_mutex_lock(&h->lock);
+                c->files = fch;
+                c->fctx = fc;
+                c->xfer = xf;
+                yr_msg_reader_init(&c->files_rd);
+                uv_mutex_unlock(&h->lock);
+            }
+        }
     } else if (!fine) {
         fprintf(stderr, "yremote host: no encoder: %s\n", err);
         yr_node_answer(h->node, c->service, false, "{\"why\":\"encoder\"}", 0, 0, NULL);
@@ -588,10 +635,12 @@ static void hook_channel_data(void *u, uint32_t channel, const void *buf, size_t
     if (c) {
         c->last_rx_us = yr_now_us();
         msg_ctx x = { h, c };
-        bool input = channel == c->input;
-        if (yr_msg_feed(input ? &c->input_rd : &c->main_rd, buf, len, input ? on_input : on_main, &x) < 0) {
+        bool input = channel == c->input, files = channel == c->files;
+        int r = files ? yr_msg_feed(&c->files_rd, buf, len, on_files, &x)
+                      : yr_msg_feed(input ? &c->input_rd : &c->main_rd, buf, len, input ? on_input : on_main, &x);
+        if (r < 0) {
             c->dead = true;
-            c->why = input ? "bad input messages" : "bad messages";
+            c->why = files ? "bad file messages" : input ? "bad input messages" : "bad messages";
         }
     }
     uv_mutex_unlock(&h->lock);
@@ -602,6 +651,15 @@ static void hook_channel_closed(void *u, uint32_t channel) {
     uv_mutex_lock(&h->lock);
     conn *c = by_chan(h, channel);
     if (c && channel == c->chan) { c->dead = true; c->why = "the main channel closed"; }
+    if (c && channel == c->files && c->xfer) { c->files = 0; yr_xfer_reset(c->xfer); }
+    uv_mutex_unlock(&h->lock);
+}
+
+static void hook_channel_writable(void *u, uint32_t channel) {
+    yr_host *h = u;
+    uv_mutex_lock(&h->lock);
+    conn *c = by_chan(h, channel);
+    if (c && channel == c->files && c->xfer) yr_xfer_writable(c->xfer);
     uv_mutex_unlock(&h->lock);
 }
 
@@ -623,6 +681,16 @@ static void conn_free(yr_host *h, conn *c) {
     uv_mutex_unlock(&c->enc_lock);
     if (e) yr_venc_close(e);
     if (c->decider_running) uv_thread_join(&c->decider);
+    uv_mutex_lock(&h->lock);   /* (out of the hooks' reach first: they find it by its channel, under the lock) */
+    yr_xfer *xf = c->xfer;
+    uint32_t files = c->files;
+    c->xfer = NULL;
+    c->files = 0;
+    uv_mutex_unlock(&h->lock);
+    if (xf) yr_xfer_close(xf);   /* (its worker sends with no lock: closed off it) */
+    free(c->fctx);
+    c->fctx = NULL;
+    if (files) yr_node_close_channel(h->node, files);
     if (c->media) yr_node_close_media(h->node, c->media);
     if (c->cursor) yr_node_close_media(h->node, c->cursor);
     if (c->service) yr_node_end(h->node, c->service);
@@ -630,6 +698,7 @@ static void conn_free(yr_host *h, conn *c) {
     uv_mutex_lock(&h->lock);
     yr_msg_reader_free(&c->main_rd);
     yr_msg_reader_free(&c->input_rd);
+    yr_msg_reader_free(&c->files_rd);
     free(c->out);
     uv_once(&ctxs_once, ctxs_init);
     uv_mutex_lock(&ctxs_lock);
@@ -737,7 +806,7 @@ yr_host *yr_host_open(const yr_host_cfg *c, char *err, size_t errcap) {
     uv_cond_init(&h->stop_cv);
     for (int i = 0; i < YR_HOST_CONNS; i++) uv_mutex_init(&h->conns[i].enc_lock);
     h->nenc = yr_venc_caps(h->enc_caps, (int)YR_COUNT(h->enc_caps));
-    static const yr_node_hooks hooks = { hook_session, hook_request, NULL, NULL, hook_channel_data, NULL,
+    static const yr_node_hooks hooks = { hook_session, hook_request, NULL, NULL, hook_channel_data, hook_channel_writable,
                                          hook_channel_closed, NULL, NULL, NULL, NULL };
     yr_node_cfg nc = c->node;
     nc.host = true;
@@ -850,4 +919,14 @@ void yr_host_stats_get(yr_host *h, yr_host_stats *s) {
         break;
     }
     uv_mutex_unlock(&h->lock);
+}
+
+uint32_t yr_host_send_file(yr_host *h, const char *path) {
+    uv_mutex_lock(&h->lock);
+    yr_xfer *x = NULL;
+    for (int i = 0; i < YR_HOST_CONNS && !x; i++)
+        if (h->conns[i].live && !h->conns[i].dead && h->conns[i].xfer && h->conns[i].files) x = h->conns[i].xfer;
+    uint32_t id = x ? yr_xfer_send(x, path) : 0;
+    uv_mutex_unlock(&h->lock);
+    return id;
 }

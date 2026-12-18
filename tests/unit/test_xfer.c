@@ -1,0 +1,159 @@
+/* The files engine (session/xfer.h): two engines joined in memory as the channel would join them (each message whole,
+ * through a message reader), a file sent, checked byte for byte; a transfer cut half way and resumed from the part
+ * the receiver kept; a name from the other side that tries to leave the folder. */
+#include "unit.h"
+#include "base/util.h"
+#include "os/fs.h"
+#include "os/time.h"
+#include "proto/files.h"
+#include "session/xfer.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <uv.h>
+
+typedef struct side {
+    yr_xfer *x;
+    struct side *peer;
+    yr_msg_reader rd;
+    uv_mutex_t lock;
+    uint64_t cut_after;          /* bytes this side may send before the channel "breaks" (0: never) */
+    uint64_t sent;
+    bool broken;
+    int received, sent_files, failed;
+    char last_path[1400];
+} side;
+
+static int deliver(void *u, const yr_msg *m) {
+    side *s = u;
+    yr_xfer_msg(s->x, m);
+    return 0;
+}
+
+static int s_send(void *u, const void *buf, size_t len) {
+    side *s = u;
+    uv_mutex_lock(&s->lock);
+    if (s->broken || (s->cut_after && s->sent + len > s->cut_after)) { s->broken = true; uv_mutex_unlock(&s->lock); return -1; }
+    s->sent += len;
+    uv_mutex_unlock(&s->lock);
+    side *p = s->peer;
+    uv_mutex_lock(&p->lock);
+    yr_msg_feed(&p->rd, buf, len, deliver, p);
+    uv_mutex_unlock(&p->lock);
+    return 0;
+}
+
+static void s_event(void *u, const yr_xfer_ev *e) {
+    side *s = u;
+    uv_mutex_lock(&s->lock);
+    if (e->kind == YR_XFER_RECEIVED) { s->received++; yr_snprintf(s->last_path, sizeof s->last_path, "%s", e->path); }
+    if (e->kind == YR_XFER_SENT) s->sent_files++;
+    if (e->kind == YR_XFER_FAILED) s->failed++;
+    uv_mutex_unlock(&s->lock);
+}
+
+static void pair(side *a, side *b, const char *dir_b) {
+    memset(a, 0, sizeof *a);
+    memset(b, 0, sizeof *b);
+    side *s[2] = { a, b };
+    for (int i = 0; i < 2; i++) {
+        uv_mutex_init(&s[i]->lock);
+        yr_msg_reader_init(&s[i]->rd);
+        s[i]->peer = s[1 - i];
+    }
+    yr_xfer_cfg ca = { s_send, s_event, a, NULL }, cb = { s_send, s_event, b, dir_b };
+    a->x = yr_xfer_open(&ca);
+    b->x = yr_xfer_open(&cb);
+}
+
+static void unpair(side *a, side *b) {
+    yr_xfer_close(a->x);
+    yr_xfer_close(b->x);
+    yr_msg_reader_free(&a->rd);
+    yr_msg_reader_free(&b->rd);
+}
+
+static bool wait_for(side *s, int *field, int want, int ms) {
+    for (int i = 0; i < ms / 10; i++) {
+        uv_mutex_lock(&s->lock);
+        bool ok = *field >= want;
+        uv_mutex_unlock(&s->lock);
+        if (ok) return true;
+        yr_sleep_us(10000);
+    }
+    return false;
+}
+
+static bool same_file(const char *a, const char *b) {
+    FILE *fa = yr_fopen(a, "rb"), *fb = yr_fopen(b, "rb");
+    bool same = fa && fb;
+    static uint8_t x[65536], y[65536];
+    while (same) {
+        size_t na = fread(x, 1, sizeof x, fa), nb = fread(y, 1, sizeof y, fb);
+        if (na != nb || memcmp(x, y, na)) same = false;
+        if (!na) break;
+    }
+    if (fa) fclose(fa);
+    if (fb) fclose(fb);
+    return same;
+}
+
+void test_session_xfer(void) {
+    char root[512], dir[600], src[600];
+    const char *tmp = getenv("TMPDIR") ? getenv("TMPDIR") : getenv("TEMP") ? getenv("TEMP") : "/tmp";
+    yr_snprintf(root, sizeof root, "%s/yremote-xfer-%d", tmp, (int)(yr_now_us() % 100000));
+    yr_mkdir(root);
+    yr_snprintf(dir, sizeof dir, "%s/in", root);
+    yr_snprintf(src, sizeof src, "%s/report 2026.bin", root);
+    FILE *f = yr_fopen(src, "wb");
+    CHECK(f != NULL);
+    if (!f) return;
+    uint32_t r = 12345;
+    for (int i = 0; i < 3 * 1024 * 1024 + 777; i++) { r = r * 1103515245u + 12345u; fputc((int)(r >> 16) & 0xff, f); }
+    fclose(f);
+
+    /* 1. whole */
+    side a, b;
+    pair(&a, &b, dir);
+    CHECK(yr_xfer_send(a.x, src) != 0);
+    CHECK(wait_for(&b, &b.received, 1, 10000));
+    CHECK(wait_for(&a, &a.sent_files, 1, 2000));
+    CHECK(same_file(src, b.last_path));
+    CHECK(strstr(b.last_path, "/report 2026.bin") != NULL);
+    unpair(&a, &b);
+
+    /* 2. cut at about 1.2 MB, then the same file again: resumed (the second send carries only the rest) */
+    pair(&a, &b, dir);
+    a.cut_after = 1200000;
+    yr_xfer_send(a.x, src);
+    CHECK(wait_for(&a, &a.failed, 1, 5000));
+    unpair(&a, &b);
+    pair(&a, &b, dir);
+    yr_xfer_send(a.x, src);
+    CHECK(wait_for(&b, &b.received, 1, 10000));
+    yr_xfer_stats st;
+    yr_xfer_stats_get(a.x, &st);
+    CHECK(st.sent_bytes < 3u * 1024 * 1024 + 777 - 1000000);   /* (resumed: about 1.2 MB not sent again) */
+    CHECK(same_file(src, b.last_path));
+    CHECK(strstr(b.last_path, "report 2026 (2).bin") != NULL);   /* (the first one is there: a new name) */
+    unpair(&a, &b);
+
+    /* 3. names that try to leave the folder or be something else */
+    char out[YR_FILE_NAME_MAX + 1];
+    yr_file_name_clean("../../etc/passwd", 16, out, sizeof out);
+    CHECK(!strcmp(out, "passwd"));
+    yr_file_name_clean("..", 2, out, sizeof out);
+    CHECK(!strcmp(out, "file"));
+    yr_file_name_clean("C:\\Windows\\system.ini", 21, out, sizeof out);
+    CHECK(!strcmp(out, "system.ini"));
+    yr_file_name_clean("con.txt", 7, out, sizeof out);
+    CHECK(!strcmp(out, "_con.txt"));
+    yr_file_name_clean(".hidden", 7, out, sizeof out);
+    CHECK(!strcmp(out, "hidden"));
+    yr_file_name_clean("a\x01<b>|c?.txt", 12, out, sizeof out);
+    CHECK(!strcmp(out, "a__b__c_.txt"));
+    yr_file_name_clean("\xe4\xb8\xad\xe6\x96\x87.txt", 10, out, sizeof out);
+    CHECK(!strcmp(out, "\xe4\xb8\xad\xe6\x96\x87.txt"));
+    yr_file_name_clean("\xff\xfe.txt", 6, out, sizeof out);
+    CHECK(yr_utf8_valid(out, strlen(out)));
+}

@@ -44,7 +44,22 @@ typedef struct {
     yr_remote_view view;
     int state;
     char why[96];
+    char file_line[200];          /* the file going to it now, or the last one (under A.prompt_lock: the files thread) */
 } conn_ui;
+
+/* a file line from the files engine's thread (session/xfer.h), for the UI thread to show */
+static void file_text(char *out, size_t cap, const yr_xfer_ev *e) {
+    const char *n = e->name ? e->name : "";
+    switch (e->kind) {
+    case YR_XFER_SENDING:
+    case YR_XFER_RECEIVING:
+        yr_snprintf(out, cap, S(STR_FILE_SENDING), n, e->total ? (int)(e->done * 100 / e->total) : 0);
+        break;
+    case YR_XFER_SENT: yr_snprintf(out, cap, S(STR_FILE_SENT), n); break;
+    case YR_XFER_RECEIVED: yr_snprintf(out, cap, S(STR_FILE_RECEIVED), n); break;
+    default: yr_snprintf(out, cap, S(STR_FILE_FAILED), n, e->why ? e->why : ""); break;
+    }
+}
 
 /* the clipboard (input.md "剪贴板"): text that came from the other side waits here for the UI thread to set it */
 static struct {
@@ -73,6 +88,7 @@ static struct {
     /* this computer */
     bool hosting, hosting_was;
     bool by_service;              /* the service is installed: it hosts (host.md), the window only connects */
+    char host_file[200];          /* the last file a viewer sent here (under prompt_lock) */
     yr_host *host;
     yr_source *source;
     char key[24], ip[64], host_err[160];
@@ -167,6 +183,14 @@ static unsigned host_decide(void *u, const yr_hello *h, const char *peer) {
     return grant;
 }
 
+static void host_file(void *u, const yr_xfer_ev *e) {
+    (void)u;
+    uv_mutex_lock(&A.prompt_lock);
+    file_text(A.host_file, sizeof A.host_file, e);
+    uv_mutex_unlock(&A.prompt_lock);
+    yr_wake_ui();
+}
+
 static void host_viewers(void *u, int n) {
     (void)u;
     uv_mutex_lock(&A.prompt_lock);
@@ -214,6 +238,7 @@ static void hosting_set(bool on) {
         c.hooks.viewers = host_viewers;
         c.hooks.inject = host_inject;
         c.hooks.clip = clip_came;
+        c.hooks.file = host_file;
         c.has_password = A.has_pw;
         memcpy(c.pw_salt, A.pw_salt, sizeof c.pw_salt);
         memcpy(c.pw_key, A.pw_key, sizeof c.pw_key);
@@ -240,6 +265,14 @@ static void conn_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
 static void conn_welcome(void *u, const yr_welcome *w) {
     conn_ui *c = u;
     c->view.control = (w->grant & YR_PERM_CONTROL) != 0;
+    yr_wake_ui();
+}
+
+static void conn_file(void *u, const yr_xfer_ev *e) {
+    conn_ui *c = u;
+    uv_mutex_lock(&A.prompt_lock);
+    file_text(c->file_line, sizeof c->file_line, e);
+    uv_mutex_unlock(&A.prompt_lock);
     yr_wake_ui();
 }
 
@@ -320,7 +353,8 @@ static void connect_to(void) {
     static char access[CONNS_MAX][128];
     yr_snprintf(access[slot], sizeof access[slot], "%s", A.access);
     vc.access_password = access[slot][0] ? access[slot] : NULL;
-    vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP;
+    vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE;
+    vc.hooks.file = conn_file;
     vc.hooks.picture = conn_picture;
     vc.hooks.state = conn_state;
     vc.hooks.welcome = conn_welcome;
@@ -381,6 +415,11 @@ static void sidebar(cui_ctx *ui) {
             int n = A.viewers;
             uv_mutex_unlock(&A.prompt_lock);
             if (n) { yr_snprintf(line, sizeof line, S(STR_BEING_VIEWED), n); cui_text(ui, line); }
+            uv_mutex_lock(&A.prompt_lock);
+            char fl[200];
+            yr_snprintf(fl, sizeof fl, "%s", A.host_file);
+            uv_mutex_unlock(&A.prompt_lock);
+            if (fl[0]) cui_secondary(ui, fl);
         } else if (A.host_err[0]) cui_secondary(ui, A.host_err);
         cui_text(ui, S(STR_ACCESS_PW));
         if (A.has_pw) {
@@ -462,12 +501,19 @@ static void content(cui_ctx *ui, float w, float h) {
                             c->view.last_total_ms);
             else yr_snprintf(line, sizeof line, "%s %s", state_text(c), c->why);
             cui_secondary(ui, line);
+            uv_mutex_lock(&A.prompt_lock);
+            char fl[200];
+            yr_snprintf(fl, sizeof fl, "%s", c->file_line);
+            uv_mutex_unlock(&A.prompt_lock);
+            if (fl[0]) cui_secondary(ui, fl);
             cui_spacer(ui);
             if (cui_button(ui, c->view.fit ? S(STR_ACTUAL) : S(STR_FIT))) c->view.fit = !c->view.fit;
             if (cui_button(ui, S(STR_DISCONNECT))) { conn_close(A.front); return; }
         }
         c->view.dim = c->state != YR_VS_LIVE;
         yr_remote_view_build(ui, &c->view, w, h - bar);
+        /* files dropped on the page: sent to this computer (transport.md: the files channel, behind the picture) */
+        for (int i = 0; c->v && i < cui_dropped_file_count(ui); i++) yr_viewer_send_file(c->v, cui_dropped_file(ui, i));
     }
 }
 
@@ -489,7 +535,7 @@ static void prompt(cui_ctx *ui) {
             if (cui_button(ui, S(STR_REFUSE))) { answer = 0; answered = true; }
             if (cui_button(ui, S(STR_ALLOW))) { answer = YR_PERM_VIEW; answered = true; }
             if (cui_button(ui, S(STR_ALLOW_CONTROL), .variant = CUI_BUTTON_PRIMARY)) {
-                answer = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP;
+                answer = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE;
                 answered = true;
             }
         }
@@ -675,6 +721,9 @@ int main(int argc, char **argv) {
             }
         }
         static uint64_t last_cursor;
+        static bool test_sent;   /* (tests: a file to the computer in front once it is live) */
+        if (!test_sent && getenv("YREMOTE_SEND_FILE") && A.front >= 0 && A.conns[A.front].used && A.conns[A.front].state == YR_VS_LIVE)
+            test_sent = yr_viewer_send_file(A.conns[A.front].v, getenv("YREMOTE_SEND_FILE")) != 0;
         if (A.host && now - last_cursor > 100000u) {   /* (the pointer's kind, ten times a second, while hosting) */
             last_cursor = now;
             yr_host_cursor(A.host, yr_cursor_kind());

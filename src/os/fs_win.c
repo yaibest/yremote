@@ -5,9 +5,11 @@
 #endif
 #include <windows.h>
 #include <aclapi.h>
+#include <stdbool.h>
 #include <sddl.h>
 #include "base/util.h"
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 
 static wchar_t *wide(const char *s) {
@@ -96,4 +98,28 @@ int yr_dir_lock_system(const char *path) {
     free(w);
     LocalFree(sd);
     return rc == ERROR_SUCCESS ? 0 : -1;
+}
+
+int yr_fseek64(FILE *f, unsigned long long offset) { return _fseeki64(f, (__int64)offset, SEEK_SET) == 0 ? 0 : -1; }
+
+long long yr_file_size(const char *path) {
+    wchar_t *w = wide(path);
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    BOOL ok = w && GetFileAttributesExW(w, GetFileExInfoStandard, &a) && !(a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+    free(w);
+    return ok ? (long long)(((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow) : -1;
+}
+
+int yr_remove(const char *path) {
+    wchar_t *w = wide(path);
+    BOOL ok = w && DeleteFileW(w);
+    free(w);
+    return ok ? 0 : -1;
+}
+
+void yr_downloads_dir(char *out, size_t cap) {
+    /* (a service's session process is SYSTEM: its own profile is no person's; the public one then) */
+    const char *u = getenv("USERPROFILE"), *pub = getenv("PUBLIC");
+    bool system = u && strstr(u, "systemprofile");
+    yr_snprintf(out, cap, "%s\\Downloads", system && pub ? pub : u ? u : "C:\\Users\\Public");
 }

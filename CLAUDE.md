@@ -67,4 +67,5 @@
 | `docs/plans/README.md` | 分批计划和先后 |
 | `docs/lab.md` | 实验台、各实验和实测数字、Windows 上怎么测 |
 | `docs/service.md` | 系统服务和会话进程：进程、管道协议、重起、日志、安装和卸载、测试 |
+| `docs/files.md` | 文件传输：通道、消息、引擎、续传、名字的清理、测试 |
 | `docs/blockers.md` | 卡住的和要用户做的 |

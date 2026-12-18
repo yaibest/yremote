@@ -1,0 +1,39 @@
+/* The files channel (docs/design/transport.md: tag 11, reliable, prio 3): one file at a time each way, offered, accepted
+ * at an offset (resumed: the receiver keeps what it got), sent in pieces, ended with its SHA-256. Either side sends,
+ * either receives. A name that comes is only a name: yr_file_name_clean makes it safe to put in a folder. */
+#ifndef YR_FILES_H
+#define YR_FILES_H
+
+#include "proto/msg.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define YR_FILE_NAME_MAX 255        /* bytes */
+#define YR_FILE_CHUNK 60000         /* data in one message */
+
+enum { YR_FILE_CANCEL_USER = 1, YR_FILE_CANCEL_DISK = 2, YR_FILE_CANCEL_REFUSED = 3, YR_FILE_CANCEL_BAD = 4, YR_FILE_CANCEL_GONE = 5 };
+
+typedef struct { uint32_t id; uint64_t size; char name[YR_FILE_NAME_MAX + 1]; } yr_file_offer;
+typedef struct { uint32_t id; uint64_t offset; const uint8_t *data; size_t len; } yr_file_data;   /* data lent */
+
+size_t yr_file_offer_put(uint8_t *out, size_t cap, const yr_file_offer *o);
+bool yr_file_offer_get(const yr_msg *m, yr_file_offer *o);
+size_t yr_file_accept_put(uint8_t *out, size_t cap, uint32_t id, uint64_t offset);
+bool yr_file_accept_get(const yr_msg *m, uint32_t *id, uint64_t *offset);
+/* the header of a data message: the data itself goes right after (yr_file_data_head + len bytes) */
+#define YR_FILE_DATA_HEAD (YR_MSG_HEAD + 12)
+size_t yr_file_data_head(uint8_t *out, size_t cap, uint32_t id, uint64_t offset, size_t len);
+bool yr_file_data_get(const yr_msg *m, yr_file_data *d);
+size_t yr_file_done_put(uint8_t *out, size_t cap, uint32_t id, const uint8_t sha[32]);
+bool yr_file_done_get(const yr_msg *m, uint32_t *id, uint8_t sha[32]);
+size_t yr_file_cancel_put(uint8_t *out, size_t cap, uint32_t id, uint8_t reason);
+bool yr_file_cancel_get(const yr_msg *m, uint32_t *id, uint8_t *reason);
+
+/* a name from the other side made into one that is safe in a folder of ours (out: cap >= YR_FILE_NAME_MAX + 1): no
+ * folders (/ \ :), no "." or "..", no control characters, no characters Windows refuses (<>"|?*), not a device name
+ * (CON, NUL, COM1...), not starting with a dot, valid UTF-8, cut at a character. Never empty ("file") */
+void yr_file_name_clean(const char *name, size_t len, char *out, size_t cap);
+
+#endif

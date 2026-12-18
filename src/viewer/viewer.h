@@ -12,6 +12,7 @@
 #include "proto/caps.h"
 #include "proto/input.h"
 #include "session/node.h"
+#include "session/xfer.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -40,6 +41,8 @@ typedef struct {
     void (*clip)(void *u, const char *text, size_t len);
     /* the host's pointer kind (YR_CK_*); on libnpf's thread */
     void (*cursor)(void *u, int kind);
+    /* a file's progress, arrival or failure (session/xfer.h), from the files engine's thread */
+    void (*file)(void *u, const yr_xfer_ev *e);
     void *u;
 } yr_viewer_hooks;
 
@@ -54,6 +57,7 @@ typedef struct {
     const char *name;                /* this device's name, in the host's prompt */
     const char *access_password;     /* the host's access password, when it has one (NULL: none known) */
     unsigned want;                   /* YR_PERM_* */
+    const char *files_dir;           /* files the host sends land here: NULL the person's downloads */
     uint16_t screen_w, screen_h;
     float scale;
     yr_viewer_hooks hooks;
@@ -80,5 +84,8 @@ typedef struct {
     int send_rc;                     /* the last failure's NPF_E* */
 } yr_viewer_stats;
 void yr_viewer_stats_get(yr_viewer *v, yr_viewer_stats *s);
+
+/* a file to the host (files granted: the channel open): its id, or 0 (not a file, no files channel, the queue full) */
+uint32_t yr_viewer_send_file(yr_viewer *v, const char *path);
 
 #endif

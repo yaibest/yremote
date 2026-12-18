@@ -2,6 +2,7 @@
 #ifndef YR_OS_FS_H
 #define YR_OS_FS_H
 
+#include <stddef.h>
 #include <stdio.h>
 
 /* makes the folder (0700 on POSIX), fine when it is there: 0, or -1 */
@@ -17,6 +18,12 @@ int yr_copy_tree(const char *from, const char *to, int overwrite);
 /* the service's folder: only SYSTEM and the administrators (Windows: a protected DACL, inherited by what is in it),
  * root (POSIX: 0700, owned by root when run as root). 0, or -1 */
 int yr_dir_lock_system(const char *path);
+/* 64-bit: seek to an offset from the start (0, or -1); a file's size (-1 when it is not there) */
+int yr_fseek64(FILE *f, unsigned long long offset);
+long long yr_file_size(const char *path);
+int yr_remove(const char *path);
+/* the person's downloads folder (where received files go) into out */
+void yr_downloads_dir(char *out, size_t cap);
 /* whether path exists (a file or a folder) */
 int yr_exists(const char *path);   /* 0600 on POSIX; nothing on Windows (the profile folder is the user's) */
 

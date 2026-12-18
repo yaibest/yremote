@@ -10,6 +10,7 @@
 #include "proto/caps.h"
 #include "proto/input.h"
 #include "session/node.h"
+#include "session/xfer.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -40,6 +41,8 @@ typedef struct {
     void (*clip)(void *u, const char *text, size_t len);
     /* a viewer came or went (for the indicator and the log) */
     void (*viewers)(void *u, int count);
+    /* a file's progress, arrival or failure (session/xfer.h), from the files engine's thread */
+    void (*file)(void *u, const yr_xfer_ev *e);
     void *u;
 } yr_host_hooks;
 
@@ -55,6 +58,7 @@ typedef struct {
     /* the session log (security.md "记录"): one JSON line when a viewer comes and when it goes; NULL none */
     const char *log_path;
     int fec;                        /* -1 automatic, 0 off, 1 on (default: on, ratio by tier) */
+    const char *files_dir;          /* files the viewers send land here: NULL the person's downloads */
 } yr_host_cfg;
 
 yr_host *yr_host_open(const yr_host_cfg *c, char *err, size_t errcap);
@@ -72,6 +76,8 @@ typedef struct {
     double oneway_p50, oneway_max, encode_p50;
 } yr_host_stats;
 void yr_host_stats_get(yr_host *h, yr_host_stats *s);
+/* a file to the first viewer with files granted: its id, or 0 (none, the queue full) */
+uint32_t yr_host_send_file(yr_host *h, const char *path);
 /* the reason the viewers are told when the host closes (YR_BYE_UPDATE: they come back; default YR_BYE_HOST) */
 void yr_host_set_bye(yr_host *h, int reason);
 /* this computer's clipboard changed: its text to every viewer with the clipboard granted */

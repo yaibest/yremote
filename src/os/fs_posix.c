@@ -3,6 +3,7 @@
 #include "base/util.h"
 
 #include <dirent.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -60,4 +61,18 @@ int yr_dir_lock_system(const char *path) {
     if (yr_mkdir(path) != 0) return -1;
     if (geteuid() == 0 && chown(path, 0, 0) != 0) return -1;
     return chmod(path, 0700);
+}
+
+int yr_fseek64(FILE *f, unsigned long long offset) { return fseeko(f, (off_t)offset, SEEK_SET) == 0 ? 0 : -1; }
+
+long long yr_file_size(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode) ? (long long)st.st_size : -1;
+}
+
+int yr_remove(const char *path) { return remove(path) == 0 ? 0 : -1; }
+
+void yr_downloads_dir(char *out, size_t cap) {
+    const char *h = getenv("HOME");
+    yr_snprintf(out, cap, "%s/Downloads", h && *h ? h : "/tmp");
 }

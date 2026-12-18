@@ -69,10 +69,19 @@ static void node_common(const lab_opts *o, yr_node_cfg *nc, uint8_t psk[32], cha
 
 /* ---- host ---- */
 
+static void file_ev(void *u, const yr_xfer_ev *e) {
+    const char *who = u;
+    if (e->kind == YR_XFER_SENDING || e->kind == YR_XFER_RECEIVING) return;
+    printf("%s: file %s %s %s (%llu of %llu bytes)%s%s\n", who, e->out ? "out" : "in",
+           e->kind == YR_XFER_FAILED ? "FAILED" : e->kind == YR_XFER_SENT ? "sent" : "received", e->name ? e->name : "",
+           (unsigned long long)e->done, (unsigned long long)e->total, e->why ? ": " : "", e->why ? e->why : "");
+    fflush(stdout);
+}
+
 static unsigned decide_all(void *u, const yr_hello *h, const char *peer) {
     (void)u;
     fprintf(stderr, "lab host: %s (%s) asks for %#x: granted\n", peer, h->name, h->want);
-    return YR_PERM_VIEW | (h->want & (YR_PERM_CONTROL | YR_PERM_CLIP));
+    return YR_PERM_VIEW | (h->want & (YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE));
 }
 
 static uint64_t inputs_got;
@@ -93,6 +102,9 @@ int lab_host(const lab_opts *o) {
     c.name = "lab host";
     c.source = o->src && !strcmp(o->src, "screen") ? yr_source_screen() : lab_synth_source(o->w, o->h, o->motion);
     c.hooks.decide = decide_all;
+    c.hooks.file = file_ev;
+    c.hooks.u = "lab host";
+    c.files_dir = o->files_dir;
     static char logp[1100];
     yr_snprintf(logp, sizeof logp, "%s/sessions.log", o->dir);
     c.log_path = logp;
@@ -202,7 +214,10 @@ int lab_view(const lab_opts *o) {
     c.password = o->code;
     c.name = "lab viewer";
     c.access_password = o->password;
-    c.want = YR_PERM_VIEW | YR_PERM_CONTROL;
+    c.want = YR_PERM_VIEW | YR_PERM_CONTROL | (o->send ? YR_PERM_FILE : 0);
+    c.files_dir = o->files_dir;
+    c.hooks.file = file_ev;
+    c.hooks.u = "lab view";
     c.hooks.picture = on_picture;
     c.hooks.state = on_state;
     VS.total = yr_calloc(SAMPLES, sizeof(float));
@@ -228,6 +243,12 @@ int lab_view(const lab_opts *o) {
             last_in = now;
         }
         if (!t_live && yr_viewer_state(v) == YR_VS_LIVE) t_live = now;
+        static uint32_t file_id;
+        if (o->send && t_live && !file_id && now - t_live > 500000u) {   /* (the files channel opens with the answer) */
+            file_id = yr_viewer_send_file(v, o->send);
+            if (!file_id) fprintf(stderr, "lab view: cannot send %s (no files channel?)\n", o->send);
+            else file_id = file_id ? file_id : 1;
+        }
         if (t_live && !warm && now - t_live > 2000000u) {   /* (the first 2 s: set-up, ramp) */
             uv_mutex_lock(&VS.lock);
             warm = VS.n ? VS.n : 1;
@@ -337,6 +358,8 @@ int main(int argc, char **argv) {
         else if (ARG("--key")) o.key = v;
         else if (ARG("--dir")) o.dir = v;
         else if (ARG("--pipe")) o.pipe = v;
+        else if (ARG("--send")) o.send = v;
+        else if (ARG("--files-dir")) o.files_dir = v;
         else if (ARG("--platform")) o.platform = v;
         else if (ARG("--number")) o.number = strtoull(v, NULL, 10);
         else if (ARG("--code")) o.code = v;

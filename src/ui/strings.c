@@ -48,6 +48,10 @@ static const char *const en[STR_COUNT] = {
     [STR_PW_SHORT] = "At least 8 characters",
     [STR_PW_ON] = "Connections need the access password; no prompt",
     [STR_PW_FIELD] = "Access password (if it has one)",
+    [STR_FILE_SENDING] = "Sending %s: %d%%",
+    [STR_FILE_SENT] = "Sent %s",
+    [STR_FILE_RECEIVED] = "Received %s (in Downloads)",
+    [STR_FILE_FAILED] = "%s did not finish: %s",
     [STR_BY_SERVICE] = "The YRemote service takes connections to this computer (installed: it runs with nobody logged in)",
 };
 
@@ -96,6 +100,10 @@ static const char *const zh[STR_COUNT] = {
     [STR_PW_SHORT] = "至少 8 个字符",
     [STR_PW_ON] = "连接要输入访问密码，不再弹确认",
     [STR_PW_FIELD] = "访问密码（对方设了才填）",
+    [STR_FILE_SENDING] = "正在发送 %s：%d%%",
+    [STR_FILE_SENT] = "已发送 %s",
+    [STR_FILE_RECEIVED] = "收到 %s（在“下载”里）",
+    [STR_FILE_FAILED] = "%s 没传完：%s",
     [STR_BY_SERVICE] = "这台电脑由 YRemote 服务接受连接（已安装：没人登录时也能连）",
 };
 

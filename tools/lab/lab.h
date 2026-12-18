@@ -22,6 +22,7 @@ typedef struct {
     int w, h, fps, motion, seconds, fec;
     bool relays_only, same_clock, input, log_input;
     const char *pipe;                /* agent: the service's pipe */
+    const char *send, *files_dir;    /* view: a file to send; where received files go (NULL: downloads) */
     double outage_at, outage_for;    /* netem: seconds after its start, nothing passes for outage_for seconds */
     bool spawn;                      /* service: start the agent itself */
     /* bench */

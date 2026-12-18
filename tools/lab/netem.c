@@ -98,7 +98,8 @@ int lab_netem(const lab_opts *o) {
             socklen_t fl = sizeof from;
             ssize_t n;
             while ((n = recvfrom(lfd, b, sizeof b, MSG_DONTWAIT, (struct sockaddr *)&from, &fl)) > 0) {
-                if (!have_client) { client = from; have_client = true; }
+                client = from;   /* (the newest client: a viewer started again comes from a new port) */
+                have_client = true;
                 if (n <= PMAX) enq(&up, o, b, (int)n);
                 fl = sizeof from;
             }
