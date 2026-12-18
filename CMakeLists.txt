@@ -130,7 +130,7 @@ yr_layer(yr_viewer)
 target_link_libraries(yr_viewer PUBLIC yr_session uv_a)
 
 if(APPLE)
-    add_executable(yremote-lab tools/lab/lab.c tools/lab/synth.c tools/lab/netem.c)
+    add_executable(yremote-lab tools/lab/lab.c tools/lab/synth.c tools/lab/netem.c tools/lab/bench.c)
     yr_layer(yremote-lab)
     target_include_directories(yremote-lab PRIVATE tools/lab)
     target_link_libraries(yremote-lab PRIVATE yr_host yr_viewer)

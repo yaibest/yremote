@@ -44,7 +44,7 @@ HEVC 4:4:4  →  HEVC 4:2:0  →  H.264 4:2:0  →  VP9（软件）
 
 - **码率跟 libnpf 走**：每 250 ms 读一次 `npf_media_stats.target_rate`（会话的拥塞控制给的），编码器码率设为它的 85%，变化小于 10% 不改（P0 这样做，各种网络下都跟得上，瓶颈前不积压）。中转的限速由平台按套餐做（`platform.md`），这里不另管。
 - **让步顺序**：带宽不够时先降帧率（60 → 30 → 15 → 5），再降分辨率，最后才让文字糊。QP 封顶（`MaxAllowedFrameQP` / 各厂商的对应项），宁可少帧不糊字（E4）。
-- **单帧上限**：一帧在约 1/4 个 RTT 内发得完（`DataRateLimits` / VBV）。大帧在瓶颈前排队是中转长尾的主要来源之一（E6）。
+- **单帧上限**：一帧在约 1/4 个 RTT 内发得完（`DataRateLimits` / VBV）。大帧在瓶颈前排队是中转长尾的主要来源之一（E6）。**实测（E4、E6）：VideoToolbox 的低延迟模式不理会 `DataRateLimits` 和 `MaxAllowedFrameQP`**；Mac 上的杠杆只有帧率：1080p60 在 4–8 Mbit/s 之间有画质悬崖（21 → 45 dB），4 Mbit/s 降到 30 fps 是 44 dB。主机按每像素比特数降帧率（0.05 / 0.03），降到 30 为止，再往下只在 libnpf 报 `capacity_short` 时（只看目标码率会越降越低：目标码率是“发出去多少”，随用量增长）。档位只按路径和 RTT 定。NVENC 等的 VBV 是否可用到第 4 批再测。
 
 | 档 | 什么时候 | 分辨率 / 帧率上限 | 码率上限 | FEC |
 |---|---|---|---|---|
@@ -73,6 +73,7 @@ HEVC 4:4:4  →  HEVC 4:2:0  →  H.264 4:2:0  →  VP9（软件）
 ```
 
 - **接口**：VideoToolbox：`kVTCompressionPropertyKey_EnableLTR`（macOS 12+），确认用 `kVTEncodeFrameOptionKey_AcknowledgedLTRTokens`，恢复用 `ForceLTRRefresh`。NVENC：长期参考帧和参考帧作废（RFI）。AMF、oneVPL：长期参考帧（待核实各自的接口）。不支持的编码器退回“丢包发关键帧”。
+- **VideoToolbox 的 LTR 由编码器挑**（第 1 批实测，`docs/lab.md` E1）：几乎每帧都带一个 token（`kVTSampleAttachmentKey_RequireLTRAcknowledgementToken`），我们只把对方确认过的 token 交回去、丢包后请求刷新；刷新帧从一个已确认的 LTR 编出，确认的一个也没有时是 IDR。所以上面“每隔 1 s 标一帧”在 VT 上不用，策略按编码器给的 token 记（`yr_ltr_seen`）。实测：恢复帧 3.2–3.8 KB，关键帧 48–50 KB（720p），跳过 5 帧的解码器直接解开。
 - **libnpf 的配合**：发送端关掉 `drop_until_key`（它只认关键帧）；“丢到可独立解的帧为止”由控制端看帧头自己做。`max_age_ms` 300（标准档）到 500（中转档）：过期的帧不发。
 - **FEC**：P0 实测强制开比自动好（5% 丢包时 p99 265 → 128 ms）。比例跟实测丢包率调：0–1% → 10%，1–3% → 20%，3% 以上 → 30%（E9 定准）。RTT 大时宁可多给 FEC，也不等重传。
 - **兜底的关键帧**：LTR 恢复连续失败 3 次（控制端还是报 loss）就发关键帧；关键帧也受单帧上限，拆成更高 QP 的一帧，之后靠“停下补清晰”补回来。

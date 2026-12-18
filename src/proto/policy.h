@@ -27,8 +27,10 @@ yr_tier_params yr_tier_pick(int path, int rtt_ms, uint32_t target_bytes_s);
 uint32_t yr_rate_kbps(uint32_t target_bytes_s, const yr_tier_params *t);
 /* the frame rate that keeps text sharp at that rate (video.md "让步顺序": lower the rate before blurring): the first of
  * 60, 30, 15 whose bits per pixel reach YR_BPP_QUALITY (quality first) or YR_BPP_SMOOTH, else 5; at most the tier's */
-#define YR_BPP_QUALITY 0.08
-#define YR_BPP_SMOOTH 0.04
+/* E2/E4 (docs/lab.md): HEVC at 1080p60 has a cliff between 4 and 8 Mbit/s (21 dB, then 45 dB), and 4 Mbit/s at 30 fps
+ * is 44 dB; a QP cap or a frame cap does nothing in VideoToolbox's low-latency mode. The frame rate is the lever */
+#define YR_BPP_QUALITY 0.05
+#define YR_BPP_SMOOTH 0.03
 uint16_t yr_fps_for(uint32_t kbps, uint32_t pixels, const yr_tier_params *t, bool quality_first);
 /* the largest frame (bytes): three average frames at the rate, or what goes in a quarter of a round trip when that is
  * more; at least 16 KB, at most half of YR_FRAME_MAX (video.md "单帧上限") */

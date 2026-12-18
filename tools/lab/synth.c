@@ -38,6 +38,9 @@ static inline void put(uint8_t *p, uint8_t r, uint8_t g, uint8_t b) { p[0] = b; 
 
 /* motion 0: an editor and a sidebar, a blinking cursor, a small window moving; 1: the editor scrolls a line every
  * frame; 2: everything moves (a video) */
+static void synth_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion);
+void lab_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion);
+void lab_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion) { synth_paint(px, w, h, stride, seq, motion); }
 static void synth_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion) {
     if (!glyphs_ready) make_glyphs();
     int side = w / 6, top = 40;

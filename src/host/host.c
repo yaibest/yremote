@@ -538,9 +538,11 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
      * fell to 5 fps and the target never grew past 3 Mbit/s on a 30 Mbit/s path) */
     yr_tier_params t = yr_tier_pick(c->path, c->rtt_ms, 0);
     uint32_t k = yr_rate_kbps(ms.target_bytes_s, &t);
-    /* fewer frames only when libnpf says the path is slower than the media: a low target alone is the start of the
-     * ramp (on a 125 ms path it stayed under 1.5 Mbit/s for seconds and the frame rate with it) */
-    uint16_t fps = ms.capacity_short ? yr_fps_for(k, (uint32_t)c->w * c->h, &t, true) : t.max_fps;
+    /* the frame rate for sharp text at this rate (E2/E4: below about 0.05 bit a pixel a frame the picture blurs, and
+     * fewer frames is the only lever that works), but not below 30 unless libnpf says the path is slower than the media:
+     * a low target alone is the start of the ramp (on a 125 ms path it stayed under 1.5 Mbit/s for seconds) */
+    uint16_t fps = yr_fps_for(k, (uint32_t)c->w * c->h, &t, true);
+    if (!ms.capacity_short && fps < 30) fps = t.max_fps < 30 ? t.max_fps : 30;
     uint32_t cap = yr_frame_cap(k, fps, c->rtt_ms);
     bool change = t.tier != c->tier.tier || fps != c->fps || (k > c->kbps ? k - c->kbps : c->kbps - k) * 10 > c->kbps ||
                   cap != c->frame_cap;

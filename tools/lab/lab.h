@@ -20,6 +20,9 @@ typedef struct {
     const char *src;                 /* host: synth | screen */
     int w, h, fps, motion, seconds, fec;
     bool relays_only, same_clock, input;
+    /* bench */
+    const char *codec;
+    int kbps, max_qp, frame_cap, frames;
     /* netem */
     int listen, to_port;
     double loss, delay_ms, jitter_ms, rate_mbit;
@@ -28,6 +31,7 @@ typedef struct {
 int lab_host(const lab_opts *o);
 int lab_view(const lab_opts *o);
 int lab_netem(const lab_opts *o);
+int lab_bench(const lab_opts *o);
 yr_source *lab_synth_source(int w, int h, int motion);
 
 #endif

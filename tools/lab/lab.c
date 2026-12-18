@@ -249,7 +249,7 @@ int main(int argc, char **argv) {
     if (argc < 2) usage();
     static char hostbuf[256];
     lab_opts o = { .mode = argv[1], .dir = "/tmp/yremote-lab", .host = "127.0.0.1", .port = 7200, .key = "yremote-lab",
-                   .src = "synth", .w = 1920, .h = 1080, .fps = 60, .motion = 1, .fec = 1 };
+                   .src = "synth", .w = 1920, .h = 1080, .fps = 60, .motion = 1, .fec = 1, .kbps = 8000 };
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
 #define ARG(name) (!strcmp(a, name) && v && (i++, 1))
@@ -271,6 +271,11 @@ int main(int argc, char **argv) {
         else if (ARG("--motion")) o.motion = atoi(v);
         else if (ARG("--fec")) o.fec = atoi(v);
         else if (ARG("--seconds")) o.seconds = atoi(v);
+        else if (ARG("--codec")) o.codec = v;
+        else if (ARG("--kbps")) o.kbps = atoi(v);
+        else if (ARG("--max-qp")) o.max_qp = atoi(v);
+        else if (ARG("--frame-cap")) o.frame_cap = atoi(v);
+        else if (ARG("--frames")) o.frames = atoi(v);
         else if (ARG("--listen")) o.listen = atoi(v);
         else if (ARG("--to")) o.to_port = atoi(v);
         else if (ARG("--loss")) o.loss = atof(v);
@@ -286,6 +291,7 @@ int main(int argc, char **argv) {
     if (!strcmp(o.mode, "host")) return lab_host(&o);
     if (!strcmp(o.mode, "view")) return lab_view(&o);
     if (!strcmp(o.mode, "netem")) return lab_netem(&o);
+    if (!strcmp(o.mode, "bench")) return lab_bench(&o);
     usage();
     return 2;
 }
