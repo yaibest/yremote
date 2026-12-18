@@ -13,4 +13,5 @@ tools/fuzz.sh replay
 tools/lab/service-check.sh build
 tools/lab/reconnect-check.sh build-rel
 tools/lab/files-check.sh build-rel
+tools/lab/audio-check.sh build-rel
 echo "all ok"

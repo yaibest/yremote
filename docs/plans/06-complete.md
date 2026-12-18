@@ -2,7 +2,7 @@
 
 [计划总览](README.md) · 设计：[传输](../design/transport.md)、[输入](../design/input.md)、[画面](../design/video.md)、[程序](../design/app.md)
 
-**状态**：进行中（2026-12-19）：文件传输（控制端发给被控端，含续传；`docs/files.md`）和重连的细节（`docs/lab.md` 的“重连”）做了；其余见 `docs/blockers.md` 的 6 / *。
+**状态**：进行中（2026-12-19）：文件传输（控制端发给被控端，含续传；`docs/files.md`）、声音（Windows 截取、两边播放；`docs/audio.md`）和重连的细节（`docs/lab.md` 的“重连”）做了；其余见 `docs/blockers.md` 的 6 / *。
 
 ## 目标
 

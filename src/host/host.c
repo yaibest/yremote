@@ -4,6 +4,8 @@
 #include "os/net.h"
 #include "os/time.h"
 #include "os/video.h"
+#include "os/audio.h"
+#include "proto/audio.h"
 #include "proto/frame.h"
 #include "proto/msg.h"
 #include "proto/policy.h"
@@ -11,6 +13,7 @@
 
 #include <npf.h>
 #include <uv.h>
+#include <opus.h>
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -35,6 +38,7 @@ typedef struct conn {
     const char *why;                /* why it died (the log) */
     uint32_t session, service, chan, input, media, cursor;
     uint32_t files;                 /* the files channel (granted files): its messages to xfer */
+    uint32_t audio;                 /* the sound stream (granted sound) */
     struct files_ctx *fctx;
     yr_xfer *xfer;
     yr_msg_reader files_rd;
@@ -88,6 +92,16 @@ struct yr_host {
     int cursor_kind;
     struct { char peer[96]; uint8_t nonce[16]; uint64_t issued_us, fail_start_us; int fails; } pw[PW_PEERS];
     uv_mutex_t log_lock;
+    /* sound (one Opus stream for every viewer granted it): started with the first, stopped after the last */
+    uv_mutex_t aud_lock;            /* its starts and stops (taken before lock) */
+    bool aud_running;
+    yr_audio_cap *aud_cap;
+    OpusEncoder *opus;              /* the capture thread's while running */
+    float apcm[YR_AUDIO_FRAME * 2];
+    int an;
+    uint32_t aseq;
+    uint64_t at0;
+    uint64_t aud_packets;
 };
 
 /* the session log: one JSON line, the file rotated once past LOG_MAX (bounded: two files) */
@@ -454,6 +468,67 @@ static unsigned password_check(yr_host *h, conn *c, const yr_hello *hello, char 
     return grant;
 }
 
+/* ---- sound ---- */
+
+static void on_audio(void *u, const float *pcm, int frames, uint64_t t_capture) {
+    yr_host *h = u;   /* (the capture thread: apcm, an, opus are its own while running) */
+    while (frames > 0) {
+        if (!h->an) h->at0 = t_capture;
+        int k = YR_AUDIO_FRAME - h->an < frames ? YR_AUDIO_FRAME - h->an : frames;
+        memcpy(h->apcm + h->an * 2, pcm, (size_t)k * 2 * sizeof(float));
+        h->an += k;
+        pcm += k * 2;
+        frames -= k;
+        t_capture += (uint64_t)k * 1000000u / YR_AUDIO_RATE;
+        if (h->an < YR_AUDIO_FRAME) break;
+        h->an = 0;
+        uint8_t pkt[YR_AUDIO_HEAD + YR_AUDIO_PACKET_MAX];
+        int n = opus_encode_float(h->opus, h->apcm, YR_AUDIO_FRAME, pkt + YR_AUDIO_HEAD, YR_AUDIO_PACKET_MAX);
+        if (n <= 0) continue;
+        yr_audio_head_put(pkt, h->aseq++, h->at0, YR_AUDIO_FRAME, YR_AUDIO_CHANNELS);
+        uint32_t media[YR_HOST_CONNS];
+        int nm = 0;
+        uv_mutex_lock(&h->lock);
+        for (int i = 0; i < YR_HOST_CONNS; i++)
+            if (h->conns[i].live && !h->conns[i].dead && !h->conns[i].paused && h->conns[i].audio) media[nm++] = h->conns[i].audio;
+        h->aud_packets++;
+        uv_mutex_unlock(&h->lock);
+        for (int i = 0; i < nm; i++) yr_node_send_frame(h->node, media[i], false, pkt, YR_AUDIO_HEAD + (size_t)n);
+    }
+}
+
+/* the sound runs while a viewer has it (called where source_apply is: off the engine's lock) */
+static void audio_apply(yr_host *h) {
+    uv_mutex_lock(&h->aud_lock);
+    uv_mutex_lock(&h->lock);
+    bool want = false;
+    for (int i = 0; i < YR_HOST_CONNS; i++) want |= h->conns[i].live && !h->conns[i].dead && h->conns[i].audio;
+    uv_mutex_unlock(&h->lock);
+    if (want && !h->aud_running) {
+        int err = 0;
+        if (!h->opus) {
+            h->opus = opus_encoder_create(YR_AUDIO_RATE, YR_AUDIO_CHANNELS, OPUS_APPLICATION_RESTRICTED_LOWDELAY, &err);
+            if (h->opus) {
+                opus_encoder_ctl(h->opus, OPUS_SET_BITRATE(96000));
+                opus_encoder_ctl(h->opus, OPUS_SET_COMPLEXITY(5));
+            }
+        }
+        char e[160] = "";
+        h->an = 0;
+        if (h->opus) {
+            if (h->cfg.audio) h->aud_running = h->cfg.audio->start(h->cfg.audio, on_audio, h, e, sizeof e) == 0;
+            else h->aud_running = (h->aud_cap = yr_audio_capture_start(on_audio, h, e, sizeof e)) != NULL;
+        }
+        if (!h->aud_running) fprintf(stderr, "yremote host: no sound: %s\n", h->opus ? e : "the Opus encoder");
+    } else if (!want && h->aud_running) {
+        if (h->cfg.audio) h->cfg.audio->stop(h->cfg.audio);
+        else yr_audio_capture_stop(h->aud_cap);
+        h->aud_cap = NULL;
+        h->aud_running = false;
+    }
+    uv_mutex_unlock(&h->aud_lock);
+}
+
 /* ---- files (session/xfer.h): the engine's channel ---- */
 
 typedef struct files_ctx { yr_host *h; uint32_t ch; } files_ctx;
@@ -517,6 +592,7 @@ static void decide_run(void *arg) {
     c->paused = false;
     uv_mutex_unlock(&h->lock);
     source_apply(h);
+    audio_apply(h);
     yr_welcome wl;
     memset(&wl, 0, sizeof wl);
     wl.v = YR_PROTO_VERSION;
@@ -537,6 +613,15 @@ static void decide_run(void *arg) {
         yr_node_open_media(h->node, c->session, c->service, YR_TAG_VIDEO, &vo, &media);
         yr_node_open_media(h->node, c->session, c->service, YR_TAG_CURSOR, &co, &cursor);
         yr_node_open_channel(h->node, c->session, c->service, YR_TAG_INPUT, 0, &input);
+        if (grant & YR_PERM_AUDIO) {   /* (prio 1: behind the picture and the input, before files) */
+            yr_stream_opt ao = { 1, 200, -1, 0 };
+            uint32_t am = 0;
+            if (yr_node_open_media(h->node, c->session, c->service, YR_TAG_AUDIO, &ao, &am) == NPF_OK) {
+                uv_mutex_lock(&h->lock);
+                c->audio = am;
+                uv_mutex_unlock(&h->lock);
+            }
+        }
         if (grant & YR_PERM_FILE) {   /* (prio 3: files give way to the picture, transport.md) */
             uint32_t fch = 0;
             if (yr_node_open_channel(h->node, c->session, c->service, YR_TAG_FILES, 3, &fch) == NPF_OK && fch) {
@@ -574,6 +659,7 @@ static void decide_run(void *arg) {
     int n = live_count(h), ck = h->cursor_kind;
     uv_mutex_unlock(&h->lock);
     source_apply(h);
+    audio_apply(h);
     if (rc == NPF_OK && h->cfg.hooks.viewers) h->cfg.hooks.viewers(h->cfg.hooks.u, n);
     if (rc == NPF_OK && cursor && ck) cursor_send(h, cursor, ck);   /* (the new viewer's first pointer) */
     if (rc == NPF_OK) {
@@ -693,6 +779,7 @@ static void conn_free(yr_host *h, conn *c) {
     if (files) yr_node_close_channel(h->node, files);
     if (c->media) yr_node_close_media(h->node, c->media);
     if (c->cursor) yr_node_close_media(h->node, c->cursor);
+    if (c->audio) yr_node_close_media(h->node, c->audio);
     if (c->service) yr_node_end(h->node, c->service);
     if (c->chan) yr_node_close_channel(h->node, c->chan);
     uv_mutex_lock(&h->lock);
@@ -710,6 +797,7 @@ static void conn_free(yr_host *h, conn *c) {
     int n = live_count(h);
     uv_mutex_unlock(&h->lock);
     source_apply(h);
+    audio_apply(h);
     if (h->cfg.hooks.viewers) h->cfg.hooks.viewers(h->cfg.hooks.u, n);
 }
 
@@ -760,6 +848,7 @@ static void tick_run(void *arg) {
         if (stop) break;
         uint64_t now = yr_now_us();
         source_apply(h);
+        audio_apply(h);
         for (int i = 0; i < YR_HOST_CONNS; i++) {
             conn *c = &h->conns[i];
             uv_mutex_lock(&h->lock);
@@ -802,6 +891,7 @@ yr_host *yr_host_open(const yr_host_cfg *c, char *err, size_t errcap) {
     uv_mutex_init(&h->lock);
     uv_mutex_init(&h->src_lock);
     uv_mutex_init(&h->log_lock);
+    uv_mutex_init(&h->aud_lock);
     uv_mutex_init(&h->stop_lock);
     uv_cond_init(&h->stop_cv);
     for (int i = 0; i < YR_HOST_CONNS; i++) uv_mutex_init(&h->conns[i].enc_lock);
@@ -844,7 +934,9 @@ void yr_host_close(yr_host *h) {
     }
     for (int i = 0; i < YR_HOST_CONNS; i++) if (h->conns[i].used) conn_free(h, &h->conns[i]);
     source_apply(h);   /* (nobody watches: stopped) */
+    audio_apply(h);
     yr_node_close(h->node);
+    if (h->opus) opus_encoder_destroy(h->opus);
     for (int i = 0; i < YR_HOST_CONNS; i++) uv_mutex_destroy(&h->conns[i].enc_lock);
     free(h);
 }

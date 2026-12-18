@@ -23,6 +23,7 @@ typedef struct {
     bool relays_only, same_clock, input, log_input;
     const char *pipe;                /* agent: the service's pipe */
     const char *send, *files_dir;    /* view: a file to send; where received files go (NULL: downloads) */
+    bool audio, play;                /* host: the tone as sound; view: want sound, and play it */
     double outage_at, outage_for;    /* netem: seconds after its start, nothing passes for outage_for seconds */
     bool spawn;                      /* service: start the agent itself */
     /* bench */
@@ -37,6 +38,7 @@ int lab_host(const lab_opts *o);
 int lab_view(const lab_opts *o);
 int lab_netem(const lab_opts *o);
 int lab_bench(const lab_opts *o);
+yr_audio_source *lab_tone_source(void);
 yr_source *lab_synth_source(int w, int h, int motion);
 
 #endif

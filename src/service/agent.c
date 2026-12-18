@@ -28,7 +28,7 @@ static unsigned agent_decide(void *u, const yr_hello *h, const char *peer) {
     (void)u; (void)h;
     /* unattended (security.md): the access password decides (host.c checks it before this); without one nobody is
      * there to say yes */
-    if (getenv("YREMOTE_AUTO_ALLOW")) return YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP;   /* (tests only) */
+    if (getenv("YREMOTE_AUTO_ALLOW")) return YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;   /* (tests only) */
     fprintf(stderr, "yremote agent: %s refused: no access password set (unattended)\n", peer);
     return 0;
 }

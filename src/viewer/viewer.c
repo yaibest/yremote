@@ -1,5 +1,8 @@
 #include "viewer/viewer.h"
 #include "os/fs.h"
+#include "os/audio.h"
+#include "proto/audio.h"
+#include <opus.h>
 #include "base/ring.h"
 #include "base/util.h"
 #include "os/time.h"
@@ -12,6 +15,7 @@
 #include <uv.h>
 
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -57,6 +61,14 @@ struct yr_viewer {
     bool stalled;
     bool told;                       /* hooks.state has the state as it is */
     uint32_t files;                  /* the host's files channel (files granted) */
+    /* sound (media tag 12): decoded on libnpf's thread as it comes (Opus is cheap), played when cfg.play_audio */
+    uint32_t audio;
+    OpusDecoder *opus;               /* libnpf's thread's */
+    yr_audio_out *out;
+    uint32_t aseq;
+    bool aseq_known;
+    uint64_t audio_packets, audio_lost;
+    double audio_rms, audio_latency_ms;
     yr_msg_reader files_rd;
     yr_xfer *xfer;                   /* for the viewer's life: reset when the channel goes (closing joins its worker,
                                       * which may wait on libnpf's thread: never from a hook) */
@@ -118,7 +130,7 @@ static void service_reset(yr_viewer *v) {
     v->files = 0;
     yr_msg_reader_free(&v->files_rd);
     yr_msg_reader_init(&v->files_rd);
-    v->service = v->chan = v->input = v->video = v->cursor = 0;
+    v->service = v->chan = v->input = v->video = v->cursor = v->audio = 0;
     yr_vstate_init(&v->vs);
     yr_ring_clear(&v->queue);
     yr_msg_reader_free(&v->main_rd);
@@ -328,7 +340,39 @@ static void hook_media_open(void *u, uint32_t session, uint32_t service, uint32_
     if (service == v->service) {
         if (tag == YR_TAG_VIDEO) v->video = media;
         if (tag == YR_TAG_CURSOR) v->cursor = media;
+        if (tag == YR_TAG_AUDIO) { v->audio = media; v->aseq_known = false; }
     }
+    uv_mutex_unlock(&v->lock);
+}
+
+/* a sound packet (libnpf's thread: the decoder is its own): gaps concealed by Opus (up to 100 ms), played, measured */
+static void audio_frame(yr_viewer *v, const void *buf, size_t len, uint64_t now) {
+    yr_audio_pkt a;
+    if (!yr_audio_parse(buf, len, &a) || a.channels != YR_AUDIO_CHANNELS) return;
+    int err = 0;
+    if (!v->opus) v->opus = opus_decoder_create(YR_AUDIO_RATE, YR_AUDIO_CHANNELS, &err);
+    if (!v->opus) return;
+    static float pcm[5760 * 2];   /* (libnpf's one thread) */
+    uint32_t lost = v->aseq_known && a.seq > v->aseq ? a.seq - v->aseq : 0;
+    if (lost > 5) lost = 5;
+    for (uint32_t i = 0; i < lost; i++) {
+        int n = opus_decode_float(v->opus, NULL, 0, pcm, YR_AUDIO_FRAME, 0);
+        if (n > 0 && v->out) yr_audio_play_write(v->out, pcm, n);
+    }
+    if (v->aseq_known && a.seq < v->aseq) return;   /* (late, already concealed) */
+    v->aseq = a.seq + 1;
+    v->aseq_known = true;
+    int n = opus_decode_float(v->opus, a.data, (opus_int32)a.len, pcm, 5760, 0);
+    if (n <= 0) return;
+    if (v->out) yr_audio_play_write(v->out, pcm, n);
+    double sum = 0;
+    for (int i = 0; i < n * 2; i++) sum += (double)pcm[i] * pcm[i];
+    uv_mutex_lock(&v->lock);
+    v->audio_packets++;
+    v->audio_lost += lost;
+    v->audio_rms = sqrt(sum / (n * 2));
+    /* (host capture -> decoded, plus what waits to be played: the same clock only, the lab's) */
+    v->audio_latency_ms = now > a.t_capture ? (double)(now - a.t_capture) / 1000.0 + yr_audio_play_queued_ms(v->out) : 0;
     uv_mutex_unlock(&v->lock);
 }
 
@@ -345,6 +389,11 @@ static void hook_media_frame(void *u, uint32_t media, const void *buf, size_t le
         if (yr_cursor_parse(buf, len, &cu) && cu.kind == YR_CUR_USE && cu.id >= YR_CK_ARROW && cu.id < YR_CK_COUNT &&
             v->cfg.hooks.cursor)
             v->cfg.hooks.cursor(v->cfg.hooks.u, (int)cu.id);
+        return;
+    }
+    if (media == v->audio && media) {
+        uv_mutex_unlock(&v->lock);
+        audio_frame(v, buf, len, now);
         return;
     }
     if (media != v->video) { uv_mutex_unlock(&v->lock); return; }
@@ -518,6 +567,11 @@ yr_viewer *yr_viewer_open(const yr_viewer_cfg *c, char *err, size_t errcap) {
     else yr_downloads_dir(fdir, sizeof fdir);
     yr_xfer_cfg xc = { files_send, files_event, v, fdir };
     v->xfer = yr_xfer_open(&xc);
+    if (c->play_audio && (c->want & YR_PERM_AUDIO)) {
+        char aerr[128];
+        v->out = yr_audio_play_open(aerr, sizeof aerr);
+        if (!v->out) fprintf(stderr, "viewer: no sound out: %s\n", aerr);
+    }
     static const yr_node_hooks hooks = { hook_session, NULL, hook_answered, hook_channel_open, hook_channel_data, hook_channel_writable,
                                          hook_channel_closed, hook_media_open, hook_media_frame, NULL, NULL };
     yr_node_cfg nc = c->node;
@@ -552,6 +606,8 @@ void yr_viewer_close(yr_viewer *v) {
     yr_xfer_close(v->xfer);   /* (before the node: its worker sends on it) */
     v->xfer = NULL;
     if (v->node) yr_node_close(v->node);
+    yr_audio_play_close(v->out);   /* (after the node: no packet comes now) */
+    if (v->opus) opus_decoder_destroy(v->opus);
     yr_ring_free(&v->queue);
     yr_msg_reader_free(&v->files_rd);
     yr_msg_reader_free(&v->main_rd);
@@ -623,6 +679,11 @@ void yr_viewer_stats_get(yr_viewer *v, yr_viewer_stats *s) {
     s->sent = v->sent_msgs;
     s->send_failed = v->send_failed;
     s->send_rc = v->send_rc;
+    s->audio_packets = v->audio_packets;
+    s->audio_lost = v->audio_lost;
+    s->audio_rms = v->audio_rms;
+    s->audio_latency_ms = v->audio_latency_ms;
+    s->audio_queued_ms = yr_audio_play_queued_ms(v->out);
     int k = v->ndec < DECODE_SAMPLES ? v->ndec : DECODE_SAMPLES;
     float t[DECODE_SAMPLES], ti[DECODE_SAMPLES];
     memcpy(t, v->dec_ms, sizeof(float) * (size_t)k);

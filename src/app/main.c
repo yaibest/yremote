@@ -353,7 +353,8 @@ static void connect_to(void) {
     static char access[CONNS_MAX][128];
     yr_snprintf(access[slot], sizeof access[slot], "%s", A.access);
     vc.access_password = access[slot][0] ? access[slot] : NULL;
-    vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE;
+    vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
+    vc.play_audio = true;
     vc.hooks.file = conn_file;
     vc.hooks.picture = conn_picture;
     vc.hooks.state = conn_state;
@@ -533,9 +534,9 @@ static void prompt(cui_ctx *ui) {
         cui_text(ui, body);
         cui_row(ui, .gap = 8, .justify = CUI_JUSTIFY_END, .width = CUI_FILL) {
             if (cui_button(ui, S(STR_REFUSE))) { answer = 0; answered = true; }
-            if (cui_button(ui, S(STR_ALLOW))) { answer = YR_PERM_VIEW; answered = true; }
+            if (cui_button(ui, S(STR_ALLOW))) { answer = YR_PERM_VIEW | YR_PERM_AUDIO; answered = true; }
             if (cui_button(ui, S(STR_ALLOW_CONTROL), .variant = CUI_BUTTON_PRIMARY)) {
-                answer = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE;
+                answer = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
                 answered = true;
             }
         }

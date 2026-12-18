@@ -58,6 +58,7 @@ typedef struct {
     const char *access_password;     /* the host's access password, when it has one (NULL: none known) */
     unsigned want;                   /* YR_PERM_* */
     const char *files_dir;           /* files the host sends land here: NULL the person's downloads */
+    bool play_audio;                 /* with YR_PERM_AUDIO wanted: the sound to this computer's output */
     uint16_t screen_w, screen_h;
     float scale;
     yr_viewer_hooks hooks;
@@ -82,6 +83,10 @@ typedef struct {
     uint64_t inputs_seen;
     uint64_t sent, send_failed;      /* the decoder thread's sends on the main channel */
     int send_rc;                     /* the last failure's NPF_E* */
+    uint64_t audio_packets, audio_lost;
+    double audio_rms;                /* the last packet's level (0..1) */
+    double audio_latency_ms;         /* host capture -> decoded + waiting to play (the same clock only) */
+    int audio_queued_ms;
 } yr_viewer_stats;
 void yr_viewer_stats_get(yr_viewer *v, yr_viewer_stats *s);
 

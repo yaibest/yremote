@@ -19,6 +19,8 @@
 #include "service/service.h"
 #include "service/conf.h"
 #include "os/inject.h"
+#include "os/audio.h"
+#include <math.h>
 #include "os/clipboard.h"
 #include "os/cursor.h"
 #include "os/time.h"
@@ -81,7 +83,7 @@ static void file_ev(void *u, const yr_xfer_ev *e) {
 static unsigned decide_all(void *u, const yr_hello *h, const char *peer) {
     (void)u;
     fprintf(stderr, "lab host: %s (%s) asks for %#x: granted\n", peer, h->name, h->want);
-    return YR_PERM_VIEW | (h->want & (YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE));
+    return YR_PERM_VIEW | (h->want & (YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO));
 }
 
 static uint64_t inputs_got;
@@ -104,6 +106,7 @@ int lab_host(const lab_opts *o) {
     c.hooks.decide = decide_all;
     c.hooks.file = file_ev;
     c.hooks.u = "lab host";
+    if (o->audio && !(o->src && !strcmp(o->src, "screen"))) c.audio = lab_tone_source();   /* (the screen: the system's sound) */
     c.files_dir = o->files_dir;
     static char logp[1100];
     yr_snprintf(logp, sizeof logp, "%s/sessions.log", o->dir);
@@ -216,6 +219,8 @@ int lab_view(const lab_opts *o) {
     c.access_password = o->password;
     c.want = YR_PERM_VIEW | YR_PERM_CONTROL | (o->send ? YR_PERM_FILE : 0);
     c.files_dir = o->files_dir;
+    if (o->audio) c.want |= YR_PERM_AUDIO;
+    c.play_audio = o->play;
     c.hooks.file = file_ev;
     c.hooks.u = "lab view";
     c.hooks.picture = on_picture;
@@ -265,6 +270,10 @@ int lab_view(const lab_opts *o) {
                    (unsigned long long)s.skipped, (unsigned long long)s.losses_told, (unsigned long long)s.queue_dropped,
                    (unsigned long long)s.ltr_acks, s.decode_p50, (unsigned long long)s.sent,
                    (unsigned long long)s.send_failed, s.send_rc);
+            if (o->audio)
+                printf("view %5.1fs sound: %llu packets, %llu concealed, level %.3f, latency %.1f ms (queued %d)\n",
+                       (double)(now - t0) / 1e6, (unsigned long long)s.audio_packets, (unsigned long long)s.audio_lost,
+                       s.audio_rms, s.audio_latency_ms, s.audio_queued_ms);
             fflush(stdout);
             last = now;
             lb = s.bytes_in;
@@ -335,6 +344,42 @@ static int lab_oscheck(void) {
     return bad ? 1 : 0;
 }
 
+/* yremote-lab audiocheck: a second of a quiet tone to the default output while capturing what it plays: the playback
+ * and the loopback both work when the capture hears it (level > 0.01) */
+static double ac_sum;
+static long ac_n;
+static uv_mutex_t ac_lock;
+static void ac_fn(void *u, const float *pcm, int frames, uint64_t t) {
+    (void)u; (void)t;
+    uv_mutex_lock(&ac_lock);
+    for (int i = 0; i < frames * 2; i++) ac_sum += (double)pcm[i] * pcm[i];
+    ac_n += frames * 2;
+    uv_mutex_unlock(&ac_lock);
+}
+
+static int lab_audiocheck(void) {
+    uv_mutex_init(&ac_lock);
+    char err[160] = "";
+    yr_audio_out *o = yr_audio_play_open(err, sizeof err);
+    printf("audiocheck: playback %s%s\n", o ? "open" : "FAILED: ", o ? "" : err);
+    yr_audio_cap *c = yr_audio_capture_start(ac_fn, NULL, err, sizeof err);
+    printf("audiocheck: capture %s%s\n", c ? "started" : "FAILED: ", c ? "" : err);
+    static float pcm[480 * 2];
+    uint64_t n = 0, t0 = yr_now_us();
+    for (int k = 0; k < 100; k++) {   /* (1 s, 10 ms at a time, 0.1: quiet) */
+        for (int i = 0; i < 480; i++, n++) pcm[i * 2] = pcm[i * 2 + 1] = (float)(0.1 * sin(2 * 3.14159265358979 * 440 * (double)n / 48000));
+        if (o) yr_audio_play_write(o, pcm, 480);
+        uint64_t due = t0 + n * 1000000u / 48000u, now = yr_now_us();
+        if (due > now) yr_sleep_us(due - now);
+    }
+    yr_sleep_us(200000);
+    yr_audio_capture_stop(c);
+    yr_audio_play_close(o);
+    double rms = ac_n ? sqrt(ac_sum / (double)ac_n) : 0;
+    printf("audiocheck: captured %ld samples, level %.4f (played 0.0707) %s\n", ac_n, rms, o && c && rms > 0.01 ? "ok" : "FAIL");
+    return o && c && rms > 0.01 ? 0 : 1;
+}
+
 static void usage(void) {
     fprintf(stderr, "usage: yremote-lab host|view|netem|bench|oscheck [options] (see tools/lab/lab.c)\n");
     exit(2);
@@ -387,6 +432,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--same-clock")) o.same_clock = true;
         else if (!strcmp(a, "--input")) o.input = true;
         else if (!strcmp(a, "--spawn")) o.spawn = true;
+        else if (!strcmp(a, "--audio")) o.audio = true;
+        else if (!strcmp(a, "--play")) o.play = true;
         else if (!strcmp(a, "--log-input")) o.log_input = true;
         else usage();
 #undef ARG
@@ -396,6 +443,7 @@ int main(int argc, char **argv) {
     if (!strcmp(o.mode, "netem")) return lab_netem(&o);
     if (!strcmp(o.mode, "bench")) return lab_bench(&o);
     if (!strcmp(o.mode, "oscheck")) return lab_oscheck();
+    if (!strcmp(o.mode, "audiocheck")) return lab_audiocheck();
     if (!strcmp(o.mode, "setpw")) {   /* the access password of the host whose folder is --dir */
         if (!o.password || strlen(o.password) < 8) { fprintf(stderr, "lab setpw: --password of 8 characters or more\n"); return 2; }
         yr_mkdir(o.dir);

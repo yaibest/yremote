@@ -9,6 +9,7 @@
 
 #include "proto/caps.h"
 #include "proto/input.h"
+#include "os/audio.h"
 #include "session/node.h"
 #include "session/xfer.h"
 
@@ -28,6 +29,13 @@ typedef struct yr_source {
     void (*size)(struct yr_source *s, uint16_t *w, uint16_t *h);
     void *impl;
 } yr_source;
+
+/* a source of sound (os/audio.h's capture, or the lab's tone): 48 kHz stereo floats to fn */
+typedef struct yr_audio_source {
+    int (*start)(struct yr_audio_source *s, yr_audio_fn fn, void *u, char *err, size_t cap);   /* 0, or -1 (err) */
+    void (*stop)(struct yr_audio_source *s);
+    void *impl;
+} yr_audio_source;
 
 typedef struct yr_host yr_host;
 
@@ -50,6 +58,7 @@ typedef struct {
     yr_node_cfg node;               /* (hooks and u are the engine's: left out) */
     const char *name;               /* this computer's name, in the welcome */
     yr_source *source;
+    yr_audio_source *audio;         /* NULL: what this computer plays (os/audio.h) */
     yr_host_hooks hooks;
     uint16_t max_fps;               /* 0: 60 */
     /* the access password (security.md): set, every viewer needs it (no prompt then: unattended) */

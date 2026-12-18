@@ -181,3 +181,58 @@ yr_source *lab_synth_source(int w, int h, int motion) {
     src->size = y_size;
     return src;
 }
+
+/* ---- a tone (the lab's sound): 440 Hz on the left, 660 Hz on the right, at 0.3, in 10 ms pieces on its own thread ---- */
+
+#include <math.h>
+
+typedef struct {
+    yr_audio_fn fn;
+    void *u;
+    uv_thread_t th;
+    bool running;
+    volatile int stop;
+} tone;
+
+static void tone_run(void *arg) {
+    tone *t = arg;
+    static float pcm[480 * 2];
+    uint64_t start = yr_now_us(), n = 0;
+    while (!t->stop) {
+        for (int i = 0; i < 480; i++, n++) {
+            double s = (double)n / 48000.0;
+            pcm[i * 2] = (float)(0.3 * sin(2 * 3.14159265358979 * 440 * s));
+            pcm[i * 2 + 1] = (float)(0.3 * sin(2 * 3.14159265358979 * 660 * s));
+        }
+        uint64_t due = start + n * 1000000u / 48000u;
+        t->fn(t->u, pcm, 480, due - 10000u);
+        uint64_t now = yr_now_us();
+        if (due > now) yr_sleep_us(due - now);
+    }
+}
+
+static int tone_start(yr_audio_source *s, yr_audio_fn fn, void *u, char *err, size_t cap) {
+    (void)err; (void)cap;
+    tone *t = s->impl;
+    t->fn = fn;
+    t->u = u;
+    t->stop = 0;
+    t->running = uv_thread_create(&t->th, tone_run, t) == 0;
+    return t->running ? 0 : -1;
+}
+
+static void tone_stop(yr_audio_source *s) {
+    tone *t = s->impl;
+    if (!t->running) return;
+    t->stop = 1;
+    uv_thread_join(&t->th);
+    t->running = false;
+}
+
+yr_audio_source *lab_tone_source(void) {
+    yr_audio_source *s = yr_calloc(1, sizeof *s);
+    s->start = tone_start;
+    s->stop = tone_stop;
+    s->impl = yr_calloc(1, sizeof(tone));
+    return s;
+}
