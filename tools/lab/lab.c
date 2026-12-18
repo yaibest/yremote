@@ -11,7 +11,9 @@
 #include "base/util.h"
 #include "host/source.h"
 #include "proto/policy.h"
+#include "session/auth.h"
 #include "session/node.h"
+#include "os/net.h"
 #include "viewer/viewer.h"
 
 #include <stdio.h>
@@ -79,6 +81,14 @@ int lab_host(const lab_opts *o) {
     c.name = "lab host";
     c.source = o->src && !strcmp(o->src, "screen") ? yr_source_screen() : lab_synth_source(o->w, o->h, o->motion);
     c.hooks.decide = decide_all;
+    static char logp[1100];
+    yr_snprintf(logp, sizeof logp, "%s/sessions.log", o->dir);
+    c.log_path = logp;
+    if (o->password) {
+        c.has_password = true;
+        yr_random(c.pw_salt, sizeof c.pw_salt);
+        yr_pw_key(o->password, strlen(o->password), c.pw_salt, c.pw_key);
+    }
     if (o->log_input) c.hooks.inject = log_inject;
     c.max_fps = (uint16_t)o->fps;
     c.fec = o->fec;
@@ -179,6 +189,7 @@ int lab_view(const lab_opts *o) {
     c.number = o->number;
     c.password = o->code;
     c.name = "lab viewer";
+    c.access_password = o->password;
     c.want = YR_PERM_VIEW | YR_PERM_CONTROL;
     c.hooks.picture = on_picture;
     c.hooks.state = on_state;
@@ -228,6 +239,7 @@ int lab_view(const lab_opts *o) {
         }
         if (o->seconds && t_live && now - t_live > (uint64_t)o->seconds * 1000000u) break;
         if (!t_live && now - t0 > 60000000u) { fprintf(stderr, "lab view: not live after 60 s\n"); break; }
+        if (yr_viewer_state(v) == YR_VS_REFUSED) break;   /* (refused: nothing more comes) */
     }
     yr_viewer_stats s;
     yr_viewer_stats_get(v, &s);
@@ -273,6 +285,7 @@ int main(int argc, char **argv) {
         else if (ARG("--platform")) o.platform = v;
         else if (ARG("--number")) o.number = strtoull(v, NULL, 10);
         else if (ARG("--code")) o.code = v;
+        else if (ARG("--password")) o.password = v;
         else if (ARG("--src")) o.src = v;
         else if (ARG("--size")) { if (sscanf(v, "%dx%d", &o.w, &o.h) != 2) usage(); }
         else if (ARG("--fps")) o.fps = atoi(v);

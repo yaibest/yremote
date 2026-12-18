@@ -42,6 +42,12 @@ static const char *const en[STR_COUNT] = {
     [STR_ACTUAL] = "1:1",
     [STR_NO_SCREEN_PERMISSION] = "Allow Screen Recording for YRemote in System Settings",
     [STR_SIDEBAR] = "Sidebar",
+    [STR_ACCESS_PW] = "Access password (unattended)",
+    [STR_SET] = "Set",
+    [STR_CLEAR] = "Clear",
+    [STR_PW_SHORT] = "At least 8 characters",
+    [STR_PW_ON] = "Connections need the access password; no prompt",
+    [STR_PW_FIELD] = "Access password (if it has one)",
 };
 
 static const char *const zh[STR_COUNT] = {
@@ -83,6 +89,12 @@ static const char *const zh[STR_COUNT] = {
     [STR_ACTUAL] = "1:1",
     [STR_NO_SCREEN_PERMISSION] = "请在系统设置里允许 YRemote 录制屏幕",
     [STR_SIDEBAR] = "侧栏",
+    [STR_ACCESS_PW] = "访问密码（无人值守）",
+    [STR_SET] = "设置",
+    [STR_CLEAR] = "清除",
+    [STR_PW_SHORT] = "至少 8 个字符",
+    [STR_PW_ON] = "连接要输入访问密码，不再弹确认",
+    [STR_PW_FIELD] = "访问密码（对方设了才填）",
 };
 
 static const char *const *table = en;

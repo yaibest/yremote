@@ -20,7 +20,8 @@ int unit_failures, unit_checks;
     X(policy_tier)        \
     X(policy_rate)        \
     X(policy_ltr)         \
-    X(policy_vstate)    \
+    X(policy_vstate)      \
+    X(session_auth)     \
     VIDEO(X)
 
 #ifdef YR_HAVE_VIDEO

@@ -5,6 +5,7 @@
 #include "proto/frame.h"
 #include "proto/msg.h"
 #include "proto/policy.h"
+#include "session/auth.h"
 
 #include <npf.h>
 #include <uv.h>
@@ -43,6 +44,9 @@ struct yr_viewer {
     int path, rtt_ms;
     uint64_t sent_msgs, send_failed, queue_cleared;
     int send_rc;
+    int pw_tries;                    /* proofs sent this session (two at most: a wrong password is not retried for ever) */
+    uv_thread_t pw_thread;
+    bool pw_running;
 };
 
 static void set_state(yr_viewer *v, int st, const char *why) {
@@ -75,7 +79,7 @@ static void out_send(yr_viewer *v, outbox *o) {
     o->n = 0;
 }
 
-static size_t hello_json(yr_viewer *v, char *out, size_t cap) {
+static size_t hello_json(yr_viewer *v, char *out, size_t cap, const char *proof_hex) {
     yr_hello h;
     memset(&h, 0, sizeof h);
     h.v = YR_PROTO_VERSION;
@@ -86,6 +90,7 @@ static size_t hello_json(yr_viewer *v, char *out, size_t cap) {
     h.screen_w = v->cfg.screen_w;
     h.screen_h = v->cfg.screen_h;
     h.scale = v->cfg.scale > 0 ? v->cfg.scale : 1;
+    if (proof_hex) { h.auth = YR_AUTH_PASSWORD; yr_snprintf(h.proof, sizeof h.proof, "%s", proof_hex); }
     return yr_hello_json(&h, out, cap);
 }
 
@@ -97,7 +102,8 @@ static void hook_session(void *u, uint32_t session, bool up) {
     uv_mutex_lock(&v->lock);
     if (up && !v->session) {
         v->session = session;
-        size_t n = hello_json(v, body, sizeof body);
+        v->pw_tries = 0;
+        size_t n = hello_json(v, body, sizeof body, NULL);
         uint32_t svc = 0;
         if (n && yr_node_ask(v->node, session, body, &svc) == NPF_OK) { v->service = svc; set_state(v, YR_VS_ASKING, NULL); }
     } else if (!up && session == v->session) {
@@ -111,11 +117,62 @@ static void hook_session(void *u, uint32_t session, bool up) {
     uv_mutex_unlock(&v->lock);
 }
 
+/* the host wants the access password: the proof made off libnpf's thread (Argon2id takes ~30 ms), then asked again */
+typedef struct { yr_viewer *v; uint32_t session; uint8_t nonce[YR_NONCE], salt[YR_SALT]; } pw_job;
+
+static void pw_run(void *arg) {
+    pw_job *j = arg;
+    yr_viewer *v = j->v;
+    uint8_t key[YR_PWKEY], proof[YR_PROOF];
+    yr_pw_key(v->cfg.access_password, strlen(v->cfg.access_password), j->salt, key);
+    yr_pw_proof(key, j->nonce, proof);
+    char hex[2 * YR_PROOF + 1], body[4096];
+    yr_hex_put(proof, YR_PROOF, hex);
+    size_t n = hello_json(v, body, sizeof body, hex);
+    uint32_t svc = 0;
+    if (n && yr_node_ask(v->node, j->session, body, &svc) == NPF_OK) {   /* (no lock held: node.h) */
+        uv_mutex_lock(&v->lock);
+        if (v->session == j->session) { v->service = svc; set_state(v, YR_VS_ASKING, NULL); }
+        uv_mutex_unlock(&v->lock);
+    }
+    memset(key, 0, sizeof key);
+    free(j);
+}
+
+/* a refusal's "nonce" and "salt" (hex) when it asks for the password */
+static bool pw_wanted(const char *body, uint8_t nonce[YR_NONCE], uint8_t salt[YR_SALT]) {
+    if (!body || !strstr(body, "\"why\":\"password\"")) return false;
+    const char *n = strstr(body, "\"nonce\":\""), *s = strstr(body, "\"salt\":\"");
+    return n && s && yr_hex_get(n + 9, 2 * YR_NONCE, nonce, YR_NONCE) && yr_hex_get(s + 8, 2 * YR_SALT, salt, YR_SALT);
+}
+
 static void hook_answered(void *u, uint32_t service, int rc, uint32_t channel, const char *body) {
     yr_viewer *v = u;
     yr_welcome w;
     bool ok = rc == NPF_OK && channel && yr_welcome_parse(body, strlen(body), &w);
+    pw_job *job = NULL;
     uv_mutex_lock(&v->lock);
+    if (service == v->service && !ok && v->cfg.access_password && v->cfg.access_password[0] && v->pw_tries < 2) {
+        job = yr_calloc(1, sizeof *job);
+        if (pw_wanted(body, job->nonce, job->salt)) {
+            job->v = v;
+            job->session = v->session;
+            v->pw_tries++;
+        } else { free(job); job = NULL; }
+    }
+    if (job) {
+        bool was = v->pw_running;
+        v->pw_running = false;
+        uv_mutex_unlock(&v->lock);
+        /* (the last proof's thread is done or about to be: it takes this lock at its end, so joined with it let go) */
+        if (was) uv_thread_join(&v->pw_thread);
+        bool started = uv_thread_create(&v->pw_thread, pw_run, job) == 0;
+        if (!started) free(job);
+        uv_mutex_lock(&v->lock);
+        v->pw_running = started;
+        uv_mutex_unlock(&v->lock);
+        return;
+    }
     if (service == v->service) {
         if (ok) { v->chan = channel; set_state(v, YR_VS_LIVE, NULL); }
         else {
@@ -337,6 +394,7 @@ void yr_viewer_close(yr_viewer *v) {
     uv_cond_signal(&v->cv);
     uv_mutex_unlock(&v->lock);
     uv_thread_join(&v->dec_thread);
+    if (v->pw_running) uv_thread_join(&v->pw_thread);
     if (v->node) yr_node_close(v->node);
     yr_ring_free(&v->queue);
     yr_msg_reader_free(&v->main_rd);

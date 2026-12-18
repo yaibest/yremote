@@ -49,6 +49,11 @@ typedef struct {
     yr_source *source;
     yr_host_hooks hooks;
     uint16_t max_fps;               /* 0: 60 */
+    /* the access password (security.md): set, every viewer needs it (no prompt then: unattended) */
+    bool has_password;
+    uint8_t pw_salt[16], pw_key[32];
+    /* the session log (security.md "记录"): one JSON line when a viewer comes and when it goes; NULL none */
+    const char *log_path;
     int fec;                        /* -1 automatic, 0 off, 1 on (default: on, ratio by tier) */
 } yr_host_cfg;
 

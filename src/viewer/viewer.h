@@ -50,6 +50,7 @@ typedef struct {
     uint64_t number;
     const char *password;
     const char *name;                /* this device's name, in the host's prompt */
+    const char *access_password;     /* the host's access password, when it has one (NULL: none known) */
     unsigned want;                   /* YR_PERM_* */
     uint16_t screen_w, screen_h;
     float scale;

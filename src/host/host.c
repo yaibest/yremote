@@ -1,22 +1,32 @@
 #include "host/host.h"
 #include "base/util.h"
+#include "os/net.h"
 #include "os/time.h"
 #include "os/video.h"
 #include "proto/frame.h"
 #include "proto/msg.h"
 #include "proto/policy.h"
+#include "session/auth.h"
 
 #include <npf.h>
 #include <uv.h>
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 
 #define SENT_RING 512               /* frames remembered for their one-way time, by frame % SENT_RING */
 #define ONEWAY_N 128                /* one-way samples kept a connection (the last ~2 s at 60 fps) */
 #define IDLE_US 5000000u            /* nothing from the viewer this long: the connection is over (transport.md) */
 #define TICK_US 250000u
+#define PW_PEERS 16                 /* devices asked for the password lately (the oldest replaced) */
+#define PW_FAILS 5                  /* wrong proofs within PW_LOCK_US: that device is refused until it passes */
+#define PW_LOCK_US 600000000ull     /* 10 minutes */
+#define PW_NONCE_US 60000000ull     /* a nonce answers for a minute */
+#define LOG_MAX (4u << 20)          /* the session log: past it, the file becomes .old (one kept) */
 
 typedef struct conn {
     bool used;                      /* the slot is taken (asked, being decided, live or dying) */
@@ -46,6 +56,7 @@ typedef struct conn {
     float oneway[ONEWAY_N], encode[ONEWAY_N];
     int noneway, nencode;
     uint64_t frames, bytes, keys, refreshes, busy, losses;
+    uint64_t live_since_us;
     uint8_t *out;
     size_t outcap;
     uv_thread_t decider;
@@ -69,7 +80,47 @@ struct yr_host {
     yr_codec_cap enc_caps[8];
     int nenc;
     uint32_t input_seq;             /* the newest input injected (into the next frames' headers: input to photon) */
+    struct { char peer[96]; uint8_t nonce[16]; uint64_t issued_us, fail_start_us; int fails; } pw[PW_PEERS];
+    uv_mutex_t log_lock;
 };
+
+/* the session log: one JSON line, the file rotated once past LOG_MAX (bounded: two files) */
+static void log_line(yr_host *h, const char *fmt, ...) YR_PRINTF_FMT(2, 3);
+static void log_line(yr_host *h, const char *fmt, ...) {
+    if (!h->cfg.log_path) return;
+    char line[768];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    line[yr_utf8_trim(line, strlen(line))] = 0;
+    uv_mutex_lock(&h->log_lock);
+    struct stat st;
+    if (stat(h->cfg.log_path, &st) == 0 && st.st_size > (off_t)LOG_MAX) {
+        char old[1100];
+        yr_snprintf(old, sizeof old, "%s.old", h->cfg.log_path);
+        rename(h->cfg.log_path, old);
+    }
+    FILE *f = fopen(h->cfg.log_path, "a");
+    if (f) {
+        time_t now = time(NULL);
+        fprintf(f, "{\"t\":%lld,%s}\n", (long long)now, line);
+        fclose(f);
+    }
+    uv_mutex_unlock(&h->log_lock);
+}
+
+/* a JSON string's content: quotes, backslashes and control characters escaped (names come from viewers) */
+static void json_esc(const char *s, char *out, size_t cap) {
+    size_t k = 0;
+    for (; *s && k + 7 < cap; s++) {
+        unsigned char ch = (unsigned char)*s;
+        if (ch == '"' || ch == '\\') { out[k++] = '\\'; out[k++] = (char)ch; }
+        else if (ch < 0x20) k += (size_t)yr_snprintf(out + k, cap - k, "\\u%04x", ch);
+        else out[k++] = (char)ch;
+    }
+    out[k] = 0;
+}
 
 /* ---- helpers ---- */
 
@@ -353,6 +404,45 @@ static int on_input(void *u, const yr_msg *m) {
 
 typedef struct { yr_host *h; conn *c; char body[4096]; } decide_job;
 
+/* the access password: the grant, or 0 with the refusal's body in why (a fresh nonce, the salt) */
+static unsigned password_check(yr_host *h, conn *c, const yr_hello *hello, char *why, size_t cap) {
+    uint64_t now = yr_now_us();
+    uv_mutex_lock(&h->lock);
+    int s = -1, oldest = 0;
+    for (int i = 0; i < PW_PEERS; i++) {
+        if (h->pw[i].peer[0] && !strcmp(h->pw[i].peer, c->peer)) { s = i; break; }
+        if (h->pw[i].issued_us < h->pw[oldest].issued_us) oldest = i;
+    }
+    if (s < 0) { s = oldest; memset(&h->pw[s], 0, sizeof h->pw[s]); yr_snprintf(h->pw[s].peer, sizeof h->pw[s].peer, "%s", c->peer); }
+    if (h->pw[s].fail_start_us && now - h->pw[s].fail_start_us > PW_LOCK_US) { h->pw[s].fails = 0; h->pw[s].fail_start_us = 0; }
+    unsigned grant = 0;
+    if (h->pw[s].fails >= PW_FAILS) {
+        yr_snprintf(why, cap, "{\"why\":\"locked\"}");
+    } else {
+        uint8_t proof[YR_PROOF];
+        bool have = hello->auth == YR_AUTH_PASSWORD && yr_hex_get(hello->proof, strlen(hello->proof), proof, YR_PROOF) &&
+                    h->pw[s].issued_us && now - h->pw[s].issued_us < PW_NONCE_US;
+        if (have && yr_pw_check(h->cfg.pw_key, h->pw[s].nonce, proof)) {
+            grant = YR_PERM_VIEW | (hello->want & (YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO));
+            h->pw[s].fails = 0;
+            h->pw[s].issued_us = 0;   /* (a nonce answers once) */
+        } else {
+            if (hello->auth == YR_AUTH_PASSWORD) {
+                if (!h->pw[s].fails) h->pw[s].fail_start_us = now;
+                h->pw[s].fails++;
+            }
+            yr_random(h->pw[s].nonce, YR_NONCE);
+            h->pw[s].issued_us = now;
+            char n[2 * YR_NONCE + 1], sl[2 * YR_SALT + 1];
+            yr_hex_put(h->pw[s].nonce, YR_NONCE, n);
+            yr_hex_put(h->cfg.pw_salt, YR_SALT, sl);
+            yr_snprintf(why, cap, "{\"why\":\"password\",\"nonce\":\"%s\",\"salt\":\"%s\"}", n, sl);
+        }
+    }
+    uv_mutex_unlock(&h->lock);
+    return grant;
+}
+
 static void decide_run(void *arg) {
     decide_job *j = arg;
     yr_host *h = j->h;
@@ -360,7 +450,11 @@ static void decide_run(void *arg) {
     yr_hello hello;
     bool ok = yr_hello_parse(j->body, strlen(j->body), &hello);
     unsigned grant = 0;
-    if (ok && hello.v == YR_PROTO_VERSION) grant = h->cfg.hooks.decide ? h->cfg.hooks.decide(h->cfg.hooks.u, &hello, c->peer) : YR_PERM_VIEW;
+    char pw_why[256] = "";
+    if (ok && hello.v == YR_PROTO_VERSION) {
+        if (h->cfg.has_password) grant = password_check(h, c, &hello, pw_why, sizeof pw_why);
+        else grant = h->cfg.hooks.decide ? h->cfg.hooks.decide(h->cfg.hooks.u, &hello, c->peer) : YR_PERM_VIEW;
+    }
     grant &= hello.want | YR_PERM_VIEW;
     /* the codec: both sides' best */
     uint16_t w = 0, hh = 0, fps = 0;
@@ -368,7 +462,8 @@ static void decide_run(void *arg) {
     char body[4096] = "", err[160] = "";
     uint32_t chan = 0;
     if (!(grant & YR_PERM_VIEW) || pick < 0) {
-        yr_snprintf(body, sizeof body, "{\"why\":\"%s\"}", !ok ? "hello" : pick < 0 ? "codec" : "refused");
+        if (pw_why[0] && ok && pick >= 0) yr_snprintf(body, sizeof body, "%s", pw_why);
+        else yr_snprintf(body, sizeof body, "{\"why\":\"%s\"}", !ok ? "hello" : pick < 0 ? "codec" : "refused");
         yr_node_answer(h->node, c->service, false, body, 0, 0, NULL);
         uv_mutex_lock(&h->lock);
         c->dead = true;
@@ -428,6 +523,16 @@ static void decide_run(void *arg) {
     uv_mutex_unlock(&h->lock);
     source_apply(h);
     if (rc == NPF_OK && h->cfg.hooks.viewers) h->cfg.hooks.viewers(h->cfg.hooks.u, n);
+    if (rc == NPF_OK) {
+        char nm[200], pe[200];
+        json_esc(hello.name, nm, sizeof nm);
+        json_esc(c->peer, pe, sizeof pe);
+        log_line(h, "\"event\":\"start\",\"peer\":\"%s\",\"name\":\"%s\",\"grant\":%u,\"password\":%s,\"path\":%d", pe, nm,
+                 grant, h->cfg.has_password ? "true" : "false", c->path);
+        uv_mutex_lock(&h->lock);
+        c->live_since_us = yr_now_us();
+        uv_mutex_unlock(&h->lock);
+    }
     if (rc == NPF_OK)
         fprintf(stderr, "yremote host: %s connected (%s, grant %#x, %s %ux%u)\n", c->peer[0] ? c->peer : "a viewer",
                 hello.name, grant, c->codec == YR_CODEC_HEVC ? "HEVC" : "H.264", c->w, c->h);
@@ -497,7 +602,14 @@ static void hook_channel_closed(void *u, uint32_t channel) {
 /* ---- the tick: tiers, rates, idle connections, teardown ---- */
 
 static void conn_free(yr_host *h, conn *c) {
-    if (c->live) fprintf(stderr, "yremote host: %s gone: %s\n", c->peer[0] ? c->peer : "a viewer", c->why ? c->why : "closed");
+    if (c->live) {
+        fprintf(stderr, "yremote host: %s gone: %s\n", c->peer[0] ? c->peer : "a viewer", c->why ? c->why : "closed");
+        char pe[200];
+        json_esc(c->peer, pe, sizeof pe);
+        log_line(h, "\"event\":\"end\",\"peer\":\"%s\",\"seconds\":%.0f,\"why\":\"%s\",\"frames\":%llu,\"bytes\":%llu", pe,
+                 c->live_since_us ? (double)(yr_now_us() - c->live_since_us) / 1e6 : 0, c->why ? c->why : "closed",
+                 (unsigned long long)c->frames, (unsigned long long)c->bytes);
+    }
     /* (called with the engine's lock released: the encoder's close waits for its callbacks, which take the lock) */
     uv_mutex_lock(&c->enc_lock);
     yr_venc *e = c->enc;
@@ -614,6 +726,7 @@ yr_host *yr_host_open(const yr_host_cfg *c, char *err, size_t errcap) {
     h->src = c->source;
     uv_mutex_init(&h->lock);
     uv_mutex_init(&h->src_lock);
+    uv_mutex_init(&h->log_lock);
     uv_mutex_init(&h->stop_lock);
     uv_cond_init(&h->stop_cv);
     for (int i = 0; i < YR_HOST_CONNS; i++) uv_mutex_init(&h->conns[i].enc_lock);

@@ -13,6 +13,7 @@
 #include "os/net.h"
 #include "os/time.h"
 #include "os/wake.h"
+#include "session/auth.h"
 #include "proto/policy.h"
 #include "ui/remote_view.h"
 #include "ui/strings.h"
@@ -80,7 +81,13 @@ static struct {
     /* connections */
     conn_ui conns[CONNS_MAX];
     int front;                      /* index into conns, -1 none */
-    char target[128], secret[64];
+    char target[128], secret[64], access[128];
+    /* the access password of this computer: its salt and key (never the password), from <data>/access */
+    bool has_pw;
+    uint8_t pw_salt[YR_SALT], pw_key[YR_PWKEY];
+    char new_pw[128];
+    bool pw_short;
+    char log_path[1100];
     bool sidebar;
 } A;
 
@@ -107,6 +114,16 @@ static void data_dir(void) {
         size_t n = fread(A.key, 1, sizeof A.key - 1, f);
         A.key[n] = 0;
         fclose(f);
+    }
+    yr_snprintf(A.log_path, sizeof A.log_path, "%s/sessions.log", A.dir);
+    yr_snprintf(p, sizeof p, "%s/access", A.dir);
+    f = fopen(p, "rb");
+    if (f) {
+        char hex[2 * (YR_SALT + YR_PWKEY) + 2] = "";
+        size_t n = fread(hex, 1, sizeof hex - 1, f);
+        fclose(f);
+        A.has_pw = n >= 2 * (YR_SALT + YR_PWKEY) && yr_hex_get(hex, 2 * YR_SALT, A.pw_salt, YR_SALT) &&
+                   yr_hex_get(hex + 2 * YR_SALT, 2 * YR_PWKEY, A.pw_key, YR_PWKEY);
     }
     if (strlen(A.key) < 12) {
         static const char abc[] = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -191,6 +208,10 @@ static void hosting_set(bool on) {
         c.hooks.viewers = host_viewers;
         c.hooks.inject = host_inject;
         c.hooks.clip = clip_came;
+        c.has_password = A.has_pw;
+        memcpy(c.pw_salt, A.pw_salt, sizeof c.pw_salt);
+        memcpy(c.pw_key, A.pw_key, sizeof c.pw_key);
+        c.log_path = A.log_path;
         yr_inject_allowed(true);   /* (macOS: Accessibility, asked once; viewing works without it) */
         c.fec = 1;
         A.host = yr_host_open(&c, A.host_err, sizeof A.host_err);
@@ -284,6 +305,9 @@ static void connect_to(void) {
     static char me[128];
     yr_host_name(me, sizeof me);
     vc.name = me;
+    static char access[CONNS_MAX][128];
+    yr_snprintf(access[slot], sizeof access[slot], "%s", A.access);
+    vc.access_password = access[slot][0] ? access[slot] : NULL;
     vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP;
     vc.hooks.picture = conn_picture;
     vc.hooks.state = conn_state;
@@ -344,6 +368,39 @@ static void sidebar(cui_ctx *ui) {
             uv_mutex_unlock(&A.prompt_lock);
             if (n) { yr_snprintf(line, sizeof line, S(STR_BEING_VIEWED), n); cui_text(ui, line); }
         } else if (A.host_err[0]) cui_secondary(ui, A.host_err);
+        cui_text(ui, S(STR_ACCESS_PW));
+        if (A.has_pw) {
+            cui_secondary(ui, S(STR_PW_ON));
+            if (cui_button(ui, S(STR_CLEAR))) {
+                char p[1100];
+                yr_snprintf(p, sizeof p, "%s/access", A.dir);
+                remove(p);
+                A.has_pw = false;
+                if (A.hosting) { hosting_set(false); hosting_set(true); }
+            }
+        } else {
+            cui_row(ui, .gap = 8, .width = CUI_FILL) {
+                cui_input(ui, "newpw", A.new_pw, sizeof A.new_pw, .placeholder = S(STR_PW_SHORT), .width = CUI_FILL, .password = true);
+                if (cui_button(ui, S(STR_SET))) {
+                    A.pw_short = strlen(A.new_pw) < YR_PW_MIN;
+                    if (!A.pw_short) {
+                        yr_random(A.pw_salt, YR_SALT);
+                        yr_pw_key(A.new_pw, strlen(A.new_pw), A.pw_salt, A.pw_key);
+                        memset(A.new_pw, 0, sizeof A.new_pw);
+                        char hex[2 * (YR_SALT + YR_PWKEY) + 1], p[1100], tmp[1100];
+                        yr_hex_put(A.pw_salt, YR_SALT, hex);
+                        yr_hex_put(A.pw_key, YR_PWKEY, hex + 2 * YR_SALT);
+                        yr_snprintf(p, sizeof p, "%s/access", A.dir);
+                        yr_snprintf(tmp, sizeof tmp, "%s.tmp", p);
+                        FILE *f = fopen(tmp, "wb");
+                        if (f) { fputs(hex, f); fclose(f); chmod(tmp, 0600); rename(tmp, p); }
+                        A.has_pw = true;
+                        if (A.hosting) { hosting_set(false); hosting_set(true); }
+                    }
+                }
+            }
+            if (A.pw_short) cui_secondary(ui, S(STR_PW_SHORT));
+        }
         cui_separator(ui);
         cui_heading(ui, S(STR_CONNECTED), 4);
         bool any = false;
@@ -367,6 +424,7 @@ static void sidebar(cui_ctx *ui) {
         cui_heading(ui, S(STR_CONNECT_TO), 4);
         cui_input(ui, "target", A.target, sizeof A.target, .placeholder = S(STR_HOST_FIELD), .width = CUI_FILL);
         cui_input(ui, "secret", A.secret, sizeof A.secret, .placeholder = S(STR_KEY_FIELD), .width = CUI_FILL);
+        cui_input(ui, "access", A.access, sizeof A.access, .placeholder = S(STR_PW_FIELD), .width = CUI_FILL, .password = true);
         if (cui_button(ui, S(STR_CONNECT), .variant = CUI_BUTTON_PRIMARY)) connect_to();
     }
 }
