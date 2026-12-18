@@ -3,6 +3,8 @@
 #ifndef YR_CAPS_H
 #define YR_CAPS_H
 
+#include "base/codec.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -20,12 +22,6 @@ enum {
     YR_PERM_ALL = 63
 };
 enum { YR_AUTH_NONE = 0, YR_AUTH_CODE = 1, YR_AUTH_ACCOUNT = 2, YR_AUTH_PASSWORD = 3 };
-
-typedef struct {
-    uint8_t codec, chroma;    /* frame.h's YR_CODEC_*, YR_CHROMA_* */
-    uint16_t w, h, fps;       /* the most it does */
-    bool hw;
-} yr_codec_cap;
 
 typedef struct {
     int v;

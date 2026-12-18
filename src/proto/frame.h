@@ -8,6 +8,8 @@
 #ifndef YR_FRAME_H
 #define YR_FRAME_H
 
+#include "base/codec.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -17,10 +19,6 @@
 #define YR_FRAME_HEAD_MAX (YR_FRAME_HEAD_MIN + 8 + 2 + YR_PARAMS_MAX)
 #define YR_PARAMS_MAX 1024           /* parameter sets (SPS/PPS/VPS); more is refused */
 #define YR_FRAME_MAX (4u << 20)      /* NPF_MEDIA_FRAME_MAX */
-#define YR_DIM_MAX 8192
-
-enum { YR_CODEC_H264 = 1, YR_CODEC_HEVC = 2, YR_CODEC_VP9 = 3, YR_CODEC_AV1 = 4 };
-enum { YR_CHROMA_420 = 0, YR_CHROMA_444 = 1 };
 enum {
     YR_FF_KEY = 1,          /* an IDR / key frame */
     YR_FF_STANDALONE = 2,   /* decodable from what the viewer acknowledged: a key frame, or one referencing an acked LTR */

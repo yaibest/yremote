@@ -3,6 +3,8 @@
 #ifndef YR_POLICY_H
 #define YR_POLICY_H
 
+#include "base/codec.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -40,7 +42,6 @@ uint8_t yr_fec_for_loss(uint32_t loss_permille, uint8_t min);
 #define YR_RECOVER_GAP_US 200000u    /* at most one recovery this often */
 #define YR_RECOVER_FAILS 3           /* this many recoveries in a row the viewer still lost: a key frame */
 
-enum { YR_ENC_NORMAL = 0, YR_ENC_KEY = 1, YR_ENC_REF_LTR = 2 };
 
 typedef struct {
     struct { uint32_t token, frame; bool used, acked; } slot[YR_LTR_KEPT];
