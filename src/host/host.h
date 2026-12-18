@@ -1,0 +1,69 @@
+/* The host engine (docs/design/architecture.md): takes viewers' requests on a node, decides what each may do, encodes
+ * the source's pictures per viewer (tier, rate, LTR recovery of video.md), sends them, and takes their input.
+ *
+ * Threads: node hooks (libnpf's thread), the source's frames (its thread), the encoder's output (its thread), and a
+ * tick thread (every 250 ms: tiers, rates, heartbeats). Each connection's state is under the engine's one lock; nothing
+ * slow runs under it (encoding is asynchronous: the frame is handed over and the lock released). */
+#ifndef YR_HOST_H
+#define YR_HOST_H
+
+#include "proto/caps.h"
+#include "proto/input.h"
+#include "session/node.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define YR_HOST_CONNS 4             /* viewers at once (architecture.md "上限"); the fifth is refused */
+
+/* a source of pictures: the screen (os/capture_*), or the lab's synthetic one */
+typedef void (*yr_source_fn)(void *u, void *image, uint64_t t_capture);   /* image: the system's, lent for the call */
+typedef struct yr_source {
+    /* starts sending pictures of display `display` at most max_h tall and fps a second; 0, or -1 (err) */
+    int (*start)(struct yr_source *s, int display, uint16_t max_h, uint16_t fps, yr_source_fn fn, void *u, char *err, size_t cap);
+    void (*stop)(struct yr_source *s);
+    int (*displays)(struct yr_source *s, yr_display *out, int max);
+    /* the size of the pictures sent since the last start */
+    void (*size)(struct yr_source *s, uint16_t *w, uint16_t *h);
+    void *impl;
+} yr_source;
+
+typedef struct yr_host yr_host;
+
+typedef struct {
+    /* the permissions a viewer gets: 0 refuses. peer: libnpf's name for it (a number or a key). May block (a prompt)
+     * up to 30 s: it runs on its own thread, not libnpf's */
+    unsigned (*decide)(void *u, const yr_hello *h, const char *peer);
+    /* inject one input event (only called with YR_PERM_CONTROL granted); any thread */
+    void (*inject)(void *u, const yr_input *e);
+    /* a viewer came or went (for the indicator and the log) */
+    void (*viewers)(void *u, int count);
+    void *u;
+} yr_host_hooks;
+
+typedef struct {
+    yr_node_cfg node;               /* (hooks and u are the engine's: left out) */
+    const char *name;               /* this computer's name, in the welcome */
+    yr_source *source;
+    yr_host_hooks hooks;
+    uint16_t max_fps;               /* 0: 60 */
+    int fec;                        /* -1 automatic, 0 off, 1 on (default: on, ratio by tier) */
+} yr_host_cfg;
+
+yr_host *yr_host_open(const yr_host_cfg *c, char *err, size_t errcap);
+void yr_host_close(yr_host *h);
+yr_node *yr_host_node(yr_host *h);
+
+typedef struct {
+    int viewers;
+    /* the first viewer's, for the lab's lines */
+    int path, rtt_ms, tier;
+    uint32_t kbps, target_kbps, fps_cap, frame_cap;
+    uint64_t frames, bytes, keys, refreshes, busy, losses_told;
+    uint32_t libnpf_dropped, fec_recovered;
+    /* one-way (sent -> acknowledged - srtt/2), ms, over the last second: p50 and max */
+    double oneway_p50, oneway_max, encode_p50;
+} yr_host_stats;
+void yr_host_stats_get(yr_host *h, yr_host_stats *s);
+
+#endif

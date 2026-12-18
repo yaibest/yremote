@@ -120,6 +120,13 @@ void test_policy_vstate(void) {
     CHECK(d.decode);
     yr_vstate_decoded(&v, 6, true, t + 82000);
     CHECK(!v.waiting && v.last_decoded == 6);
+    /* the frames right after a standalone one are decoded before its own decode is done (the decoder is a queue) */
+    yr_vstate w;
+    yr_vstate_init(&w);
+    CHECK(yr_vstate_frame(&w, 0, YR_FF_KEY | YR_FF_STANDALONE, 0, t).decode);
+    CHECK(yr_vstate_frame(&w, 1, 0, 0, t + 16000).decode);
+    CHECK(yr_vstate_frame(&w, 2, 0, 0, t + 32000).decode);
+    CHECK(!yr_vstate_decoded(&w, 0, true, t + 40000));
     /* the decoder failing: a loss told */
     d = yr_vstate_frame(&v, 7, 0, 0, t + 900000);
     CHECK(d.decode);

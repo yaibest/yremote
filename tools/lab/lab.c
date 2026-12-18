@@ -1,0 +1,277 @@
+/* yremote-lab: the batch 1 experiments over the real host and viewer engines.
+ *
+ *   yremote-lab host  [--port 7200 --key K | --platform cfg.json] [--src synth|screen] [--size 1920x1080] [--fps 60]
+ *                     [--motion 1] [--fec -1|0|1] [--seconds N] [--dir D] [--relays-only]
+ *   yremote-lab view  [--connect 127.0.0.1:7200 --key K | --platform cfg.json --number N [--code C]] [--seconds N]
+ *                     [--dir D] [--same-clock] [--relays-only]
+ *   yremote-lab netem --listen 7201 --to 7200 [--loss 2] [--delay 40] [--jitter 10] [--rate 20]
+ *
+ * A line every 2 s and a summary at the end; --same-clock (host and viewer on one machine): capture -> decoded too. */
+#include "lab.h"
+#include "base/util.h"
+#include "host/source.h"
+#include "proto/policy.h"
+#include "session/node.h"
+#include "viewer/viewer.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <uv.h>
+
+static const char *path_name(int p) {
+    return p == YR_PATH_P2P ? "p2p" : p == YR_PATH_UDP_RELAY ? "udp-relay" : p == YR_PATH_WS_RELAY ? "ws-relay" : "-";
+}
+static const char *tier_name(int t) {
+    return t == YR_TIER_STANDARD ? "standard" : t == YR_TIER_RELAY ? "relay" : t == YR_TIER_FLOOR ? "floor" : "min";
+}
+
+static char *read_file(const char *path, size_t *n) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    char *buf = yr_malloc(65537);
+    *n = fread(buf, 1, 65536, f);
+    buf[*n] = 0;
+    fclose(f);
+    return buf;
+}
+
+static void node_common(const lab_opts *o, yr_node_cfg *nc, uint8_t psk[32], char **platform, size_t *plen) {
+    memset(nc, 0, sizeof *nc);
+    mkdir(o->dir, 0700);
+    nc->data_dir = o->dir;
+    nc->relays_only = o->relays_only;
+    nc->app_name = "yremote-lab";
+    yr_node_psk_from(o->key, psk);
+    *platform = NULL;
+    if (o->platform) {
+        *platform = read_file(o->platform, plen);
+        if (!*platform) { fprintf(stderr, "lab: cannot read %s\n", o->platform); exit(2); }
+        nc->platform_json = *platform;
+        nc->platform_len = *plen;
+    }
+}
+
+/* ---- host ---- */
+
+static unsigned decide_all(void *u, const yr_hello *h, const char *peer) {
+    (void)u;
+    fprintf(stderr, "lab host: %s (%s) asks for %#x: granted\n", peer, h->name, h->want);
+    return YR_PERM_VIEW | (h->want & (YR_PERM_CONTROL | YR_PERM_CLIP));
+}
+
+int lab_host(const lab_opts *o) {
+    yr_host_cfg c;
+    memset(&c, 0, sizeof c);
+    uint8_t psk[32];
+    char *platform;
+    size_t plen = 0;
+    node_common(o, &c.node, psk, &platform, &plen);
+    c.node.direct_port = (uint16_t)o->port;
+    c.node.psk = psk;
+    c.name = "lab host";
+    c.source = o->src && !strcmp(o->src, "screen") ? yr_source_screen() : lab_synth_source(o->w, o->h, o->motion);
+    c.hooks.decide = decide_all;
+    c.max_fps = (uint16_t)o->fps;
+    c.fec = o->fec;
+    char err[256] = "";
+    yr_host *h = yr_host_open(&c, err, sizeof err);
+    if (!h) { fprintf(stderr, "lab host: %s\n", err); return 2; }
+    if (o->platform) {
+        for (int i = 0; i < 300; i++) {   /* (enrolment and login: up to 30 s) */
+            bool online = false;
+            uint64_t num = yr_node_number(yr_host_node(h), &online);
+            if (num && online) { fprintf(stderr, "lab host: on the platform as %llu\n", (unsigned long long)num); break; }
+            yr_sleep_us(100000);
+        }
+    } else fprintf(stderr, "lab host: %s %dx%d @%d, listening on udp %d\n", c.source->start ? o->src : "", o->w, o->h, o->fps, o->port);
+    uint64_t t0 = yr_now_us(), last = t0, lb = 0, lf = 0;
+    for (;;) {
+        yr_sleep_us(250000);
+        uint64_t now = yr_now_us();
+        if (now - last >= 2000000u) {
+            yr_host_stats s;
+            yr_host_stats_get(h, &s);
+            double dt = (double)(now - last) / 1e6;
+            if (s.viewers)
+                printf("host %5.1fs %-9s rtt %3d %-8s %5.1f fps %6.2f Mbit/s  enc %5u kbps (target %5u) fps<=%u cap %uK  "
+                       "one-way p50 %5.1f max %5.1f  encode %4.1f  keys %llu refresh %llu  losses %llu busy %llu "
+                       "dropped %u fec %u\n",
+                       (double)(now - t0) / 1e6, path_name(s.path), s.rtt_ms, tier_name(s.tier), (double)(s.frames - lf) / dt,
+                       (double)(s.bytes - lb) * 8 / dt / 1e6, s.kbps, s.target_kbps, s.fps_cap, s.frame_cap / 1024,
+                       s.oneway_p50, s.oneway_max, s.encode_p50, (unsigned long long)s.keys, (unsigned long long)s.refreshes,
+                       (unsigned long long)s.losses_told, (unsigned long long)s.busy, s.libnpf_dropped, s.fec_recovered);
+            fflush(stdout);
+            last = now;
+            lb = s.bytes;
+            lf = s.frames;
+        }
+        if (o->seconds && now - t0 > (uint64_t)o->seconds * 1000000u) break;
+    }
+    yr_host_close(h);
+    free(platform);
+    return 0;
+}
+
+/* ---- view ---- */
+
+#define SAMPLES 200000
+typedef struct {
+    float *total, *decode;
+    int n;
+    uv_mutex_t lock;
+    bool same_clock;
+} vstats;
+static vstats VS;
+
+static void on_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
+    (void)u;
+    uv_mutex_lock(&VS.lock);
+    if (VS.n < SAMPLES) {
+        VS.decode[VS.n] = (float)((double)(m->t_decoded - m->t_recv) / 1000.0);
+        VS.total[VS.n] = VS.same_clock ? (float)((double)(m->t_decoded - m->t_capture_host) / 1000.0) : 0;
+        VS.n++;
+    }
+    uv_mutex_unlock(&VS.lock);
+    yr_vdec_release(pic);
+}
+
+static void on_state(void *u, int st, const char *why) {
+    (void)u;
+    fprintf(stderr, "lab view: state %d %s\n", st, why ? why : "");
+}
+
+static int cmpf(const void *a, const void *b) {
+    float x = *(const float *)a, y = *(const float *)b;
+    return x < y ? -1 : x > y;
+}
+
+static void print_pct(const char *name, float *v, int from, int n) {
+    int k = n - from;
+    if (k <= 0) return;
+    float *t = yr_malloc(sizeof(float) * (size_t)k);
+    memcpy(t, v + from, sizeof(float) * (size_t)k);
+    qsort(t, (size_t)k, sizeof t[0], cmpf);
+    printf("  %-20s n=%-6d p50 %7.2f  p95 %7.2f  p99 %7.2f  max %7.2f ms\n", name, k, t[k / 2], t[(int)(k * 0.95)],
+           t[(int)(k * 0.99)], t[k - 1]);
+    free(t);
+}
+
+int lab_view(const lab_opts *o) {
+    yr_viewer_cfg c;
+    memset(&c, 0, sizeof c);
+    uint8_t psk[32];
+    char *platform;
+    size_t plen = 0;
+    node_common(o, &c.node, psk, &platform, &plen);
+    c.direct_host = o->host;
+    c.direct_port = (uint16_t)o->port;
+    c.psk = psk;
+    c.number = o->number;
+    c.password = o->code;
+    c.name = "lab viewer";
+    c.want = YR_PERM_VIEW | YR_PERM_CONTROL;
+    c.hooks.picture = on_picture;
+    c.hooks.state = on_state;
+    VS.total = yr_calloc(SAMPLES, sizeof(float));
+    VS.decode = yr_calloc(SAMPLES, sizeof(float));
+    VS.same_clock = o->same_clock;
+    uv_mutex_init(&VS.lock);
+    char err[256] = "";
+    yr_viewer *v = yr_viewer_open(&c, err, sizeof err);
+    if (!v) { fprintf(stderr, "lab view: %s\n", err); return 2; }
+    uint64_t t0 = yr_now_us(), last = t0, t_live = 0;
+    int warm = 0;
+    uint64_t lb = 0, ld = 0;
+    for (;;) {
+        yr_sleep_us(250000);
+        uint64_t now = yr_now_us();
+        if (!t_live && yr_viewer_state(v) == YR_VS_LIVE) t_live = now;
+        if (t_live && !warm && now - t_live > 2000000u) {   /* (the first 2 s: set-up, ramp) */
+            uv_mutex_lock(&VS.lock);
+            warm = VS.n ? VS.n : 1;
+            uv_mutex_unlock(&VS.lock);
+        }
+        if (now - last >= 2000000u) {
+            yr_viewer_stats s;
+            yr_viewer_stats_get(v, &s);
+            double dt = (double)(now - last) / 1e6;
+            printf("view %5.1fs %-9s rtt %3d  %5.1f fps %6.2f Mbit/s  decoded %llu failed %llu skipped %llu losses %llu "
+                   "qdrop %llu acks %llu  decode p50 %.1f\n",
+                   (double)(now - t0) / 1e6, path_name(s.path), s.rtt_ms, (double)(s.decoded - ld) / dt,
+                   (double)(s.bytes_in - lb) * 8 / dt / 1e6, (unsigned long long)s.decoded, (unsigned long long)s.decode_failed,
+                   (unsigned long long)s.skipped, (unsigned long long)s.losses_told, (unsigned long long)s.queue_dropped,
+                   (unsigned long long)s.ltr_acks, s.decode_p50);
+            fflush(stdout);
+            last = now;
+            lb = s.bytes_in;
+            ld = s.decoded;
+        }
+        if (o->seconds && t_live && now - t_live > (uint64_t)o->seconds * 1000000u) break;
+        if (!t_live && now - t0 > 60000000u) { fprintf(stderr, "lab view: not live after 60 s\n"); break; }
+    }
+    yr_viewer_stats s;
+    yr_viewer_stats_get(v, &s);
+    yr_viewer_close(v);
+    uv_mutex_lock(&VS.lock);
+    printf("\n=== view summary: %s, %llu frames in, %llu decoded, %llu failed, %llu skipped, %llu losses told ===\n",
+           path_name(s.path), (unsigned long long)s.frames_in, (unsigned long long)s.decoded,
+           (unsigned long long)s.decode_failed, (unsigned long long)s.skipped, (unsigned long long)s.losses_told);
+    print_pct("received->decoded", VS.decode, warm, VS.n);
+    if (VS.same_clock) print_pct("captured->decoded", VS.total, warm, VS.n);
+    uv_mutex_unlock(&VS.lock);
+    free(platform);
+    return 0;
+}
+
+/* ---- main ---- */
+
+static void usage(void) {
+    fprintf(stderr, "usage: yremote-lab host|view|netem [options] (see tools/lab/lab.c)\n");
+    exit(2);
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) usage();
+    static char hostbuf[256];
+    lab_opts o = { .mode = argv[1], .dir = "/tmp/yremote-lab", .host = "127.0.0.1", .port = 7200, .key = "yremote-lab",
+                   .src = "synth", .w = 1920, .h = 1080, .fps = 60, .motion = 1, .fec = 1 };
+    for (int i = 2; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+#define ARG(name) (!strcmp(a, name) && v && (i++, 1))
+        if (ARG("--port")) o.port = atoi(v);
+        else if (ARG("--connect")) {
+            yr_snprintf(hostbuf, sizeof hostbuf, "%s", v);
+            char *colon = strrchr(hostbuf, ':');
+            if (colon) { *colon = 0; o.port = atoi(colon + 1); }
+            o.host = hostbuf;
+        }
+        else if (ARG("--key")) o.key = v;
+        else if (ARG("--dir")) o.dir = v;
+        else if (ARG("--platform")) o.platform = v;
+        else if (ARG("--number")) o.number = strtoull(v, NULL, 10);
+        else if (ARG("--code")) o.code = v;
+        else if (ARG("--src")) o.src = v;
+        else if (ARG("--size")) { if (sscanf(v, "%dx%d", &o.w, &o.h) != 2) usage(); }
+        else if (ARG("--fps")) o.fps = atoi(v);
+        else if (ARG("--motion")) o.motion = atoi(v);
+        else if (ARG("--fec")) o.fec = atoi(v);
+        else if (ARG("--seconds")) o.seconds = atoi(v);
+        else if (ARG("--listen")) o.listen = atoi(v);
+        else if (ARG("--to")) o.to_port = atoi(v);
+        else if (ARG("--loss")) o.loss = atof(v);
+        else if (ARG("--delay")) o.delay_ms = atof(v);
+        else if (ARG("--jitter")) o.jitter_ms = atof(v);
+        else if (ARG("--rate")) o.rate_mbit = atof(v);
+        else if (!strcmp(a, "--relays-only")) o.relays_only = true;
+        else if (!strcmp(a, "--same-clock")) o.same_clock = true;
+        else usage();
+#undef ARG
+    }
+    if (!strcmp(o.mode, "host")) return lab_host(&o);
+    if (!strcmp(o.mode, "view")) return lab_view(&o);
+    if (!strcmp(o.mode, "netem")) return lab_netem(&o);
+    usage();
+    return 2;
+}

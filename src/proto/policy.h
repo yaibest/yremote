@@ -69,6 +69,9 @@ void yr_ltr_reset(yr_ltr *l);                  /* a new stream (size, codec, dis
 yr_enc_plan yr_ltr_plan(yr_ltr *l, uint64_t now_us);
 void yr_ltr_encoded(yr_ltr *l, uint32_t frame, const yr_enc_plan *p, uint64_t now_us);   /* the frame went out as planned */
 void yr_ltr_acked(yr_ltr *l, uint32_t token);                           /* the viewer decoded this LTR */
+/* an encoder that picks its LTRs itself (VideoToolbox): this frame went out as an LTR with the encoder's token. Such
+ * an encoder's plans are used without their marks (plan.mark ignored, yr_ltr_encoded given mark = false) */
+void yr_ltr_seen(yr_ltr *l, uint32_t frame, uint32_t token);
 void yr_ltr_frame_acked(yr_ltr *l, uint32_t frame);                     /* the viewer got this frame */
 /* the viewer lost frames, or frames were dropped here (too old, queue full): a recovery, rate limited */
 void yr_ltr_lost(yr_ltr *l, uint64_t now_us);

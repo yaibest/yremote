@@ -1,0 +1,29 @@
+/* Screen capture (docs/design/video.md "截屏"): a display's pictures as the system's images, only when something
+ * changed, without the pointer (input.md: the viewer draws it). capture_sck.m (ScreenCaptureKit); later capture_wgc.c. */
+#ifndef YR_OS_CAPTURE_H
+#define YR_OS_CAPTURE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define YR_CAPTURE_DISPLAYS 8
+
+typedef struct {
+    uint32_t id;                 /* the system's */
+    int32_t x, y;                /* points, in the desktop */
+    uint16_t w, h;               /* pixels */
+    float scale;
+    bool main;
+} yr_capture_display;
+
+/* the displays (at most max): their count, -1 when capturing is not allowed (Screen Recording off) */
+int yr_capture_displays(yr_capture_display *out, int max);
+
+typedef void (*yr_capture_fn)(void *u, void *image, uint64_t t_capture);   /* image lent for the call */
+typedef struct yr_capture yr_capture;
+/* index into yr_capture_displays' list; the pictures at most max_h tall (the aspect kept); NULL and why in err */
+yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture_fn fn, void *u, uint16_t *w, uint16_t *h,
+                             char *err, size_t errcap);
+void yr_capture_stop(yr_capture *c);
+
+#endif

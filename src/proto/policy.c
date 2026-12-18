@@ -114,6 +114,18 @@ void yr_ltr_encoded(yr_ltr *l, uint32_t frame, const yr_enc_plan *p, uint64_t no
     }
 }
 
+void yr_ltr_seen(yr_ltr *l, uint32_t frame, uint32_t token) {
+    for (int i = 0; i < YR_LTR_KEPT; i++) if (l->slot[i].used && l->slot[i].token == token) return;
+    int keep = newest_acked(l), s = -1;
+    for (int i = 0; i < YR_LTR_KEPT && s < 0; i++) if (!l->slot[i].used) s = i;
+    for (int i = 0; i < YR_LTR_KEPT && s < 0; i++) if (i != keep) s = i;
+    if (s < 0) s = 0;
+    l->slot[s].token = token;
+    l->slot[s].frame = frame;
+    l->slot[s].used = true;
+    l->slot[s].acked = false;
+}
+
 void yr_ltr_acked(yr_ltr *l, uint32_t token) {
     for (int i = 0; i < YR_LTR_KEPT; i++)
         if (l->slot[i].used && l->slot[i].token == token) l->slot[i].acked = true;
@@ -156,6 +168,9 @@ yr_vdecision yr_vstate_frame(yr_vstate *v, uint32_t frame, uint16_t flags, uint3
         return d;
     }
     d.decode = true;
+    /* a standalone frame on its way to the decoder: the frames after it are decodable from it now, not only once the
+     * (asynchronous) decode is done; a failed decode puts the state back to waiting */
+    if (flags & YR_FF_STANDALONE) { v->waiting = false; v->started = true; }
     return d;
 }
 

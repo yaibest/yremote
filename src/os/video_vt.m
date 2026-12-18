@@ -354,6 +354,17 @@ void *yr_image_from_bgra(const uint8_t *bgra, int w, int h, int stride) {
     return pb;
 }
 
+bool yr_image_write(void *image, const uint8_t *bgra, int stride) {
+    CVPixelBufferRef pb = image;
+    if (!pb || CVPixelBufferGetPixelFormatType(pb) != kCVPixelFormatType_32BGRA) return false;
+    CVPixelBufferLockBaseAddress(pb, 0);
+    uint8_t *dst = CVPixelBufferGetBaseAddress(pb);
+    size_t ds = CVPixelBufferGetBytesPerRow(pb), w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb);
+    for (size_t y = 0; y < h; y++) memcpy(dst + y * ds, bgra + y * (size_t)stride, w * 4);
+    CVPixelBufferUnlockBaseAddress(pb, 0);
+    return true;
+}
+
 void yr_image_release(void *image) {
     if (image) CVPixelBufferRelease((CVPixelBufferRef)image);
 }

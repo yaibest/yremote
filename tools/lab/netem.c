@@ -1,0 +1,115 @@
+/* A UDP forwarder that impairs the path, for tests on one machine (from the P0 spike, ycode branch ycode/desk-p0):
+ *   viewer -> 127.0.0.1:listen -> (loss, delay, jitter, a bottleneck rate with a router's queue) -> 127.0.0.1:to_port
+ * and back. One viewer (the first address that sends). */
+#include "lab.h"
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#define NQ 8192                   /* datagrams held per direction; full: dropped (counted) */
+#define QBYTES (384 * 1024)       /* the bottleneck's queue in bytes (a home router's); past it: tail drop */
+#define PMAX 1500
+
+typedef struct pkt { uint64_t at; int len; uint8_t d[PMAX]; } pkt;
+typedef struct dirq {
+    pkt *q;
+    int h, n;
+    int bytes;
+    uint64_t link_free;           /* when the bottleneck finishes the last packet put on it */
+    uint64_t in, out, lost, tail;
+} dirq;
+
+static double frand(void) { return (double)rand() / RAND_MAX; }
+
+static void enq(dirq *d, const lab_opts *o, const uint8_t *b, int len) {
+    d->in++;
+    if (frand() * 100 < o->loss) { d->lost++; return; }
+    if (d->n == NQ || d->bytes + len > QBYTES) { d->tail++; return; }
+    uint64_t now = (yr_now_us() * 1000);
+    /* the bottleneck: one packet at a time at rate; then the propagation delay and jitter */
+    uint64_t start = d->link_free > now ? d->link_free : now;
+    uint64_t tx = o->rate_mbit > 0 ? (uint64_t)(len * 8 / (o->rate_mbit * 1e6) * 1e9) : 0;
+    d->link_free = start + tx;
+    double j = o->jitter_ms > 0 ? (frand() * 2 - 1) * o->jitter_ms : 0;
+    double delay = o->delay_ms + j;
+    if (delay < 0) delay = 0;
+    pkt *p = &d->q[(d->h + d->n) % NQ];
+    p->at = d->link_free + (uint64_t)(delay * 1e6);
+    /* (FIFO: a packet never leaves before the one ahead of it) */
+    if (d->n) { pkt *prev = &d->q[(d->h + d->n - 1) % NQ]; if (p->at < prev->at) p->at = prev->at; }
+    p->len = len;
+    memcpy(p->d, b, (size_t)len);
+    d->n++;
+    d->bytes += len;
+}
+
+static void flush(dirq *d, int fd, const struct sockaddr_in *to) {
+    uint64_t now = (yr_now_us() * 1000);
+    while (d->n && d->q[d->h].at <= now) {
+        pkt *p = &d->q[d->h];
+        sendto(fd, p->d, (size_t)p->len, 0, (const struct sockaddr *)to, sizeof *to);
+        d->bytes -= p->len;
+        d->h = (d->h + 1) % NQ;
+        d->n--;
+        d->out++;
+    }
+}
+
+int lab_netem(const lab_opts *o) {
+    int lfd = socket(AF_INET, SOCK_DGRAM, 0), ufd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in la = { .sin_family = AF_INET, .sin_port = htons((uint16_t)o->listen) };
+    la.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(lfd, (struct sockaddr *)&la, sizeof la)) { perror("netem: bind"); return 2; }
+    struct sockaddr_in host = { .sin_family = AF_INET, .sin_port = htons((uint16_t)o->to_port) };
+    host.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int big = 4 << 20;
+    setsockopt(lfd, SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
+    setsockopt(ufd, SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
+    setsockopt(lfd, SOL_SOCKET, SO_SNDBUF, &big, sizeof big);
+    setsockopt(ufd, SOL_SOCKET, SO_SNDBUF, &big, sizeof big);
+    struct sockaddr_in client;
+    bool have_client = false;
+    dirq up = { 0 }, down = { 0 };
+    up.q = malloc(sizeof(pkt) * NQ);
+    down.q = malloc(sizeof(pkt) * NQ);
+    if (!up.q || !down.q) abort();
+    fprintf(stderr, "netem: udp %d -> %d, loss %.1f%%, delay %.0f±%.0f ms, rate %.1f Mbit/s\n", o->listen, o->to_port, o->loss,
+            o->delay_ms, o->jitter_ms, o->rate_mbit);
+    uint64_t last = (yr_now_us() * 1000);
+    uint8_t b[2048];
+    for (;;) {
+        struct pollfd pf[2] = { { lfd, POLLIN, 0 }, { ufd, POLLIN, 0 } };
+        poll(pf, 2, 1);
+        if (pf[0].revents & POLLIN) {
+            struct sockaddr_in from;
+            socklen_t fl = sizeof from;
+            ssize_t n;
+            while ((n = recvfrom(lfd, b, sizeof b, MSG_DONTWAIT, (struct sockaddr *)&from, &fl)) > 0) {
+                if (!have_client) { client = from; have_client = true; }
+                if (n <= PMAX) enq(&up, o, b, (int)n);
+                fl = sizeof from;
+            }
+        }
+        if (pf[1].revents & POLLIN) {
+            ssize_t n;
+            while ((n = recv(ufd, b, sizeof b, MSG_DONTWAIT)) > 0)
+                if (n <= PMAX) enq(&down, o, b, (int)n);
+        }
+        flush(&up, ufd, &host);
+        if (have_client) flush(&down, lfd, &client);
+        uint64_t now = (yr_now_us() * 1000);
+        if (now - last > 5000000000ull) {
+            fprintf(stderr, "netem: down in %llu out %llu lost %llu tail %llu queued %d B | up in %llu lost %llu tail %llu\n",
+                    (unsigned long long)down.in, (unsigned long long)down.out, (unsigned long long)down.lost,
+                    (unsigned long long)down.tail, down.bytes, (unsigned long long)up.in, (unsigned long long)up.lost,
+                    (unsigned long long)up.tail);
+            last = now;
+        }
+    }
+}

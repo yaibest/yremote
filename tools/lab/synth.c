@@ -1,0 +1,180 @@
+/* The lab's synthetic source: an editor-like desktop (from the P0 spike) painted at the frame rate on a thread of its
+ * own, handed to the host engine as system images. motion 0: a little (cursor, a small window), 1: the editor scrolls
+ * three pixels a frame (every frame changes), 2: everything moves. */
+#include "lab.h"
+#include "base/util.h"
+#include "os/video.h"
+
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include <uv.h>
+
+/* ---- synthetic desktop ---- */
+
+#define GW 9
+#define GH 18
+static uint8_t glyphs[64][GH][GW];
+static int glyphs_ready;
+
+static uint32_t hash32(uint32_t x) {
+    x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16;
+    return x;
+}
+
+static void make_glyphs(void) {
+    for (int g = 0; g < 64; g++)
+        for (int y = 0; y < GH; y++)
+            for (int x = 0; x < GW; x++) {
+                /* a glyph-ish blob: strokes in the middle rows, nothing at the edges */
+                bool in = y >= 4 && y < 15 && x >= 1 && x < 8;
+                uint32_t h = hash32((uint32_t)(g * 977 + y * 31 + x));
+                glyphs[g][y][x] = in && (h & 3) == 0 ? (uint8_t)(160 + (h >> 8) % 96) : 0;
+            }
+    glyphs_ready = 1;
+}
+
+static inline void put(uint8_t *p, uint8_t r, uint8_t g, uint8_t b) { p[0] = b; p[1] = g; p[2] = r; p[3] = 255; }
+
+/* motion 0: an editor and a sidebar, a blinking cursor, a small window moving; 1: the editor scrolls a line every
+ * frame; 2: everything moves (a video) */
+static void synth_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion) {
+    if (!glyphs_ready) make_glyphs();
+    int side = w / 6, top = 40;
+    int scroll = motion >= 1 ? (int)(seq * 3) : 0;
+    for (int y = 0; y < h; y++) {
+        uint8_t *row = px + (size_t)y * stride;
+        if (y < top) {   /* title bar */
+            for (int x = 0; x < w; x++) put(row + x * 4, 38, 40, 46);
+            continue;
+        }
+        int ly = y - top + scroll, line = ly / GH, gy = ly % GH;
+        uint32_t lh = hash32((uint32_t)line);
+        int indent = (int)(lh % 6) * 2, len = 10 + (int)((lh >> 4) % 70);
+        for (int x = 0; x < w; x++) {
+            uint8_t *p = row + x * 4;
+            if (motion == 2) {
+                int v = (x + y + (int)seq * 4) & 255;
+                put(p, (uint8_t)v, (uint8_t)((x * 3 + seq * 2) & 255), (uint8_t)((y * 2 - seq * 3) & 255));
+                continue;
+            }
+            if (x < side) {   /* sidebar: a file list, never scrolls */
+                int sl = (y - top) / 24, col = x / GW;
+                uint32_t sh = hash32((uint32_t)sl * 131u);
+                bool txt = col >= 2 && col < 4 + (int)(sh % 18);
+                uint8_t gl = txt ? glyphs[hash32((uint32_t)(sl * 64 + col)) & 63][(y - top) % 24 < GH ? (y - top) % 24 : 0][x % GW] : 0;
+                if (gl) put(p, gl, gl, gl); else put(p, 30, 32, 38);
+                continue;
+            }
+            int col = (x - side) / GW - 5;   /* (a gutter of five cells: line numbers) */
+            uint8_t gl = 0;
+            if (col < 0) {
+                if (col >= -4 && col <= -2) gl = glyphs[hash32((uint32_t)(line * 7 + col)) & 63][gy][(x - side) % GW] / 2;
+            } else if (col >= indent && col < indent + len) {
+                uint32_t ch = hash32((uint32_t)(line * 4096 + col));
+                if ((ch & 7) != 0) gl = glyphs[ch & 63][gy][(x - side) % GW];
+            }
+            if (gl) {
+                uint32_t hue = hash32((uint32_t)(line * 4096 + col / 6)) % 4;
+                static const uint8_t pal[4][3] = { { 220, 220, 220 }, { 120, 180, 250 }, { 230, 160, 90 }, { 150, 210, 120 } };
+                put(p, (uint8_t)(pal[hue][0] * gl / 255), (uint8_t)(pal[hue][1] * gl / 255), (uint8_t)(pal[hue][2] * gl / 255));
+            } else put(p, 24, 25, 30);
+        }
+    }
+    if (motion == 2) return;
+    /* the cursor blinks every 30 frames */
+    if ((seq / 30) % 2 == 0) {
+        int cx = side + 20 * GW, cy = top + 12 * GH;
+        for (int y = cy; y < cy + GH && y < h; y++)
+            for (int x = cx; x < cx + 2 && x < w; x++) put(px + (size_t)y * stride + x * 4, 240, 240, 240);
+    }
+    /* a small window wanders (a dialog, a preview) */
+    int ww = w / 8, wh = h / 8;
+    int wx = side + (int)((seq * 4) % (unsigned)(w - side - ww)), wy = top + 100 + (int)(40 * ((seq / 60) % 4));
+    for (int y = wy; y < wy + wh && y < h; y++)
+        for (int x = wx; x < wx + ww && x < w; x++) {
+            bool edge = y == wy || x == wx || y == wy + wh - 1 || x == wx + ww - 1;
+            put(px + (size_t)y * stride + x * 4, edge ? 90 : 52, edge ? 140 : 56, edge ? 220 : 66);
+        }
+}
+
+typedef struct {
+    int w, h, motion;
+    uv_thread_t t;
+    uv_mutex_t lock;
+    bool run;
+    uint16_t fps;
+    yr_source_fn fn;
+    void *u;
+} synth;
+
+static void synth_run(void *arg) {
+    synth *s = arg;
+    uint8_t *px = yr_malloc((size_t)s->w * s->h * 4);
+    /* four images in turn: the encoder may still hold the last one or two (a new IOSurface a frame costs ~10 ms) */
+    void *imgs[4];
+    synth_paint(px, s->w, s->h, s->w * 4, 0, s->motion);
+    for (int i = 0; i < 4; i++) imgs[i] = yr_image_from_bgra(px, s->w, s->h, s->w * 4);
+    uint64_t period = 1000000u / (s->fps ? s->fps : 60), next = yr_now_us();
+    for (uint32_t seq = 1;; seq++) {
+        uv_mutex_lock(&s->lock);
+        bool run = s->run;
+        uv_mutex_unlock(&s->lock);
+        if (!run) break;
+        next += period;
+        uint64_t now = yr_now_us();
+        if (next > now) yr_sleep_us(next - now);
+        else next = now;
+        synth_paint(px, s->w, s->h, s->w * 4, seq, s->motion);
+        void *img = imgs[seq % 4];
+        if (img && yr_image_write(img, px, s->w * 4)) s->fn(s->u, img, yr_now_us());
+    }
+    for (int i = 0; i < 4; i++) yr_image_release(imgs[i]);
+    free(px);
+}
+
+static int y_start(yr_source *src, int display, uint16_t max_h, uint16_t fps, yr_source_fn fn, void *u, char *err, size_t cap) {
+    synth *s = src->impl;
+    (void)display; (void)max_h; (void)err; (void)cap;
+    s->fn = fn;
+    s->u = u;
+    s->fps = fps;
+    s->run = true;
+    return uv_thread_create(&s->t, synth_run, s);
+}
+
+static void y_stop(yr_source *src) {
+    synth *s = src->impl;
+    uv_mutex_lock(&s->lock);
+    s->run = false;
+    uv_mutex_unlock(&s->lock);
+    uv_thread_join(&s->t);
+}
+
+static int y_displays(yr_source *src, yr_display *out, int max) {
+    synth *s = src->impl;
+    if (max < 1) return 0;
+    out[0] = (yr_display){ 0, 0, 0, (uint16_t)s->w, (uint16_t)s->h, 1, true };
+    return 1;
+}
+
+static void y_size(yr_source *src, uint16_t *w, uint16_t *h) {
+    synth *s = src->impl;
+    *w = (uint16_t)s->w;
+    *h = (uint16_t)s->h;
+}
+
+yr_source *lab_synth_source(int w, int h, int motion) {
+    yr_source *src = yr_calloc(1, sizeof *src);
+    synth *s = yr_calloc(1, sizeof *s);
+    s->w = w;
+    s->h = h;
+    s->motion = motion;
+    uv_mutex_init(&s->lock);
+    src->impl = s;
+    src->start = y_start;
+    src->stop = y_stop;
+    src->displays = y_displays;
+    src->size = y_size;
+    return src;
+}

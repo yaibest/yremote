@@ -1,0 +1,64 @@
+/* The screen as the host engine's source (host.h's yr_source over os/capture.h). */
+#include "host/source.h"
+#include "base/util.h"
+#include "os/capture.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    yr_capture *cap;
+    uint16_t w, h;
+} screen;
+
+static int s_start(yr_source *s, int display, uint16_t max_h, uint16_t fps, yr_source_fn fn, void *u, char *err, size_t cap) {
+    screen *x = s->impl;
+    x->cap = yr_capture_start(display, max_h, fps, (yr_capture_fn)fn, u, &x->w, &x->h, err, cap);
+    return x->cap ? 0 : -1;
+}
+
+static void s_stop(yr_source *s) {
+    screen *x = s->impl;
+    yr_capture_stop(x->cap);
+    x->cap = NULL;
+}
+
+static int s_displays(yr_source *s, yr_display *out, int max) {
+    (void)s;
+    yr_capture_display d[YR_CAPTURE_DISPLAYS];
+    int n = yr_capture_displays(d, YR_CAPTURE_DISPLAYS);
+    int k = 0;
+    for (int i = 0; i < n && k < max; i++) {
+        out[k].id = (uint8_t)i;
+        out[k].x = d[i].x;
+        out[k].y = d[i].y;
+        out[k].w = d[i].w;
+        out[k].h = d[i].h;
+        out[k].scale = d[i].scale;
+        out[k].main = d[i].main;
+        k++;
+    }
+    return k;
+}
+
+static void s_size(yr_source *s, uint16_t *w, uint16_t *h) {
+    screen *x = s->impl;
+    *w = x->w;
+    *h = x->h;
+}
+
+yr_source *yr_source_screen(void) {
+    yr_source *s = yr_calloc(1, sizeof *s);
+    s->impl = yr_calloc(1, sizeof(screen));
+    s->start = s_start;
+    s->stop = s_stop;
+    s->displays = s_displays;
+    s->size = s_size;
+    return s;
+}
+
+void yr_source_free(yr_source *s) {
+    if (!s) return;
+    free(s->impl);
+    free(s);
+}

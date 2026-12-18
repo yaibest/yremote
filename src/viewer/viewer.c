@@ -1,0 +1,365 @@
+#include "viewer/viewer.h"
+#include "base/ring.h"
+#include "base/util.h"
+#include "os/time.h"
+#include "proto/frame.h"
+#include "proto/msg.h"
+#include "proto/policy.h"
+
+#include <npf.h>
+#include <uv.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define DECODE_SAMPLES 128
+
+struct yr_viewer {
+    yr_viewer_cfg cfg;
+    yr_node *node;
+    uint32_t peer;
+    uv_mutex_t lock;                 /* everything below, and the queue */
+    uv_cond_t cv;
+    int state;
+    char why[96];
+    uint32_t session, service, chan, input, video, cursor;
+    yr_vstate vs;
+    yr_ring queue;
+    yr_msg_reader main_rd;
+    uint32_t seq;
+    bool stop;
+    uv_thread_t dec_thread;
+    uint64_t last_ping_us;
+    /* stats */
+    uint64_t frames_in, bytes_in, decoded, decode_failed, losses_told, ltr_acks;
+    float dec_ms[DECODE_SAMPLES];
+    int ndec;
+    int path, rtt_ms;
+};
+
+static void set_state(yr_viewer *v, int st, const char *why) {
+    v->state = st;
+    yr_snprintf(v->why, sizeof v->why, "%s", why ? why : "");
+}
+
+static void send_main(yr_viewer *v, const uint8_t *buf, size_t len) {
+    if (len && v->chan) yr_node_send(v->node, v->chan, buf, len);
+}
+
+/* on libnpf's thread (the hooks): sent at once, inline */
+static void tell_loss(yr_viewer *v, uint8_t reason) {
+    uint8_t buf[32];
+    yr_loss l = { 0, v->vs.last_decoded, reason };
+    send_main(v, buf, yr_loss_put(buf, sizeof buf, &l));
+    v->losses_told++;
+}
+
+/* on other threads: messages gathered under the lock, sent once it is let go (node.h) */
+typedef struct { uint8_t b[256]; size_t n; uint32_t chan; } outbox;
+static void out_add(outbox *o, size_t len) { o->n += len; }
+static void out_send(yr_viewer *v, outbox *o) {
+    if (o->n && o->chan) yr_node_send(v->node, o->chan, o->b, o->n);
+    o->n = 0;
+}
+
+static size_t hello_json(yr_viewer *v, char *out, size_t cap) {
+    yr_hello h;
+    memset(&h, 0, sizeof h);
+    h.v = YR_PROTO_VERSION;
+    yr_snprintf(h.app, sizeof h.app, "yremote");
+    yr_snprintf(h.name, sizeof h.name, "%s", v->cfg.name ? v->cfg.name : "");
+    h.want = v->cfg.want ? v->cfg.want : YR_PERM_VIEW;
+    h.ndecode = yr_vdec_caps(h.decode, YR_DECODE_MAX);
+    h.screen_w = v->cfg.screen_w;
+    h.screen_h = v->cfg.screen_h;
+    h.scale = v->cfg.scale > 0 ? v->cfg.scale : 1;
+    return yr_hello_json(&h, out, cap);
+}
+
+/* ---- hooks (libnpf's thread) ---- */
+
+static void hook_session(void *u, uint32_t session, bool up) {
+    yr_viewer *v = u;
+    char body[4096];
+    uv_mutex_lock(&v->lock);
+    if (up && !v->session) {
+        v->session = session;
+        size_t n = hello_json(v, body, sizeof body);
+        uint32_t svc = 0;
+        if (n && yr_node_ask(v->node, session, body, &svc) == NPF_OK) { v->service = svc; set_state(v, YR_VS_ASKING, NULL); }
+    } else if (!up && session == v->session) {
+        v->session = v->service = v->chan = v->input = v->video = v->cursor = 0;
+        yr_vstate_init(&v->vs);
+        yr_ring_clear(&v->queue);
+        yr_msg_reader_free(&v->main_rd);
+        yr_msg_reader_init(&v->main_rd);
+        if (v->state != YR_VS_REFUSED) set_state(v, YR_VS_CONNECTING, "the connection dropped");
+    }
+    uv_mutex_unlock(&v->lock);
+}
+
+static void hook_answered(void *u, uint32_t service, int rc, uint32_t channel, const char *body) {
+    yr_viewer *v = u;
+    yr_welcome w;
+    bool ok = rc == NPF_OK && channel && yr_welcome_parse(body, strlen(body), &w);
+    uv_mutex_lock(&v->lock);
+    if (service == v->service) {
+        if (ok) { v->chan = channel; set_state(v, YR_VS_LIVE, NULL); }
+        else {
+            char why[96] = "refused";
+            const char *p = body ? strstr(body, "\"why\":\"") : NULL;
+            if (p) { p += 7; const char *e = strchr(p, '"'); if (e) yr_snprintf(why, sizeof why, "%.*s", (int)(e - p), p); }
+            set_state(v, YR_VS_REFUSED, why);
+        }
+    }
+    int st = v->state;
+    char why2[96];
+    yr_snprintf(why2, sizeof why2, "%s", v->why);
+    uv_mutex_unlock(&v->lock);
+    if (ok && v->cfg.hooks.welcome) v->cfg.hooks.welcome(v->cfg.hooks.u, &w);
+    if (v->cfg.hooks.state) v->cfg.hooks.state(v->cfg.hooks.u, st, why2);
+}
+
+static void hook_channel_open(void *u, uint32_t session, uint32_t service, uint32_t channel, int tag) {
+    yr_viewer *v = u;
+    uv_mutex_lock(&v->lock);
+    if (service == v->service && tag == YR_TAG_INPUT) v->input = channel;
+    uv_mutex_unlock(&v->lock);
+}
+
+static int on_main(void *u, const yr_msg *m) {
+    yr_viewer *v = u;
+    uint8_t buf[32];
+    uint64_t t;
+    if (m->type == YR_MSG_PING && yr_ping_get(m, &t)) send_main(v, buf, yr_ping_put(buf, sizeof buf, YR_MSG_PONG, t));
+    if (m->type == YR_MSG_BYE) set_state(v, YR_VS_CLOSED, "the host ended it");
+    return 0;
+}
+
+static void hook_channel_data(void *u, uint32_t channel, const void *buf, size_t len) {
+    yr_viewer *v = u;
+    uv_mutex_lock(&v->lock);
+    if (channel == v->chan && yr_msg_feed(&v->main_rd, buf, len, on_main, v) < 0) set_state(v, YR_VS_CLOSED, "bad messages");
+    uv_mutex_unlock(&v->lock);
+}
+
+static void hook_channel_closed(void *u, uint32_t channel) {
+    yr_viewer *v = u;
+    uv_mutex_lock(&v->lock);
+    if (channel == v->chan) { v->chan = 0; if (v->state == YR_VS_LIVE) set_state(v, YR_VS_CLOSED, "the host ended it"); }
+    if (channel == v->input) v->input = 0;
+    uv_mutex_unlock(&v->lock);
+}
+
+static void hook_media_open(void *u, uint32_t session, uint32_t service, uint32_t media, int tag) {
+    yr_viewer *v = u;
+    uv_mutex_lock(&v->lock);
+    if (service == v->service) {
+        if (tag == YR_TAG_VIDEO) v->video = media;
+        if (tag == YR_TAG_CURSOR) v->cursor = media;
+    }
+    uv_mutex_unlock(&v->lock);
+}
+
+static void hook_media_frame(void *u, uint32_t media, const void *buf, size_t len, uint32_t frame_no, bool key,
+                             uint32_t lost_before) {
+    yr_viewer *v = u;
+    (void)frame_no; (void)key;
+    uint64_t now = yr_now_us();
+    uv_mutex_lock(&v->lock);
+    if (media != v->video) { uv_mutex_unlock(&v->lock); return; }   /* (the cursor stream: the app's, later) */
+    v->frames_in++;
+    v->bytes_in += len;
+    yr_frame f;
+    if (!yr_frame_parse(buf, len, &f)) { uv_mutex_unlock(&v->lock); return; }   /* (a bad frame: as if lost) */
+    yr_vdecision d = yr_vstate_frame(&v->vs, f.frame, f.flags, lost_before, now);
+    if (getenv("YREMOTE_DEBUG") && (d.send_loss || lost_before || !d.decode))
+        fprintf(stderr, "viewer: frame %u flags %#x lost_before %u: %s%s\n", f.frame, f.flags, lost_before,
+                d.decode ? "decode" : "skip", d.send_loss ? ", loss told" : "");
+    if (d.send_loss) tell_loss(v, YR_LOSS_PACKETS);
+    if (d.decode) {
+        yr_blob b = { yr_malloc(len), len, now };
+        memcpy(b.p, buf, len);
+        if (yr_ring_push(&v->queue, b)) {   /* (the decoder is behind: the oldest went, the chain is broken) */
+            v->vs.waiting = true;
+            tell_loss(v, YR_LOSS_QUEUE);
+        }
+        uv_cond_signal(&v->cv);
+    }
+    uv_mutex_unlock(&v->lock);
+}
+
+/* ---- the decoder ---- */
+
+static void dec_run(void *arg) {
+    yr_viewer *v = arg;
+    char err[64];
+    yr_vdec *dec = yr_vdec_open(err, sizeof err);
+    outbox ob;
+    ob.n = 0;
+    for (;;) {
+        uv_mutex_lock(&v->lock);
+        while (!v->stop && !v->queue.n) {
+            uint64_t now = yr_now_us();
+            if (v->chan && now - v->last_ping_us >= 1000000u) {   /* (keep the host's idle timer happy when paused) */
+                ob.chan = v->chan;
+                out_add(&ob, yr_ping_put(ob.b + ob.n, sizeof ob.b - ob.n, YR_MSG_PING, now));
+                v->last_ping_us = now;
+                uv_mutex_unlock(&v->lock);
+                out_send(v, &ob);
+                uv_mutex_lock(&v->lock);
+                continue;
+            }
+            uv_cond_timedwait(&v->cv, &v->lock, 250000000ull);
+        }
+        if (v->stop) { uv_mutex_unlock(&v->lock); break; }
+        yr_blob b;
+        yr_ring_pop(&v->queue, &b);
+        uv_mutex_unlock(&v->lock);
+        yr_frame f;
+        if (!yr_frame_parse(b.p, b.len, &f)) { free(b.p); continue; }
+        yr_vpic pic;
+        int r = yr_vdec_decode(dec, f.codec, f.chroma, f.params, f.params_len, f.data, f.data_len, &pic);
+        uint64_t now = yr_now_us();
+        if (r < 0 && getenv("YREMOTE_DEBUG"))
+            fprintf(stderr, "viewer: frame %u (flags %#x, %zu B, params %zu) did not decode\n", f.frame, f.flags, f.data_len,
+                    f.params_len);
+        uv_mutex_lock(&v->lock);
+        ob.chan = v->chan;
+        bool tell = yr_vstate_decoded(&v->vs, f.frame, r >= 0, now);
+        if (r >= 0) {
+            v->decoded++;
+            v->dec_ms[v->ndec++ % DECODE_SAMPLES] = (float)((double)(now - b.tag) / 1000.0);
+            if (f.flags & YR_FF_LTR) {
+                yr_ltr_ack a = { 0, f.ltr_token };
+                out_add(&ob, yr_ltr_ack_put(ob.b + ob.n, sizeof ob.b - ob.n, &a));
+                v->ltr_acks++;
+            }
+            static yr_frame_acks fa;   /* (only this thread) */
+            fa.stream = 0;
+            fa.n = 1;
+            fa.a[0].frame = f.frame;
+            fa.a[0].ms = (uint32_t)(now / 1000);
+            out_add(&ob, yr_frame_acks_put(ob.b + ob.n, sizeof ob.b - ob.n, &fa));
+        } else {
+            v->decode_failed++;
+            if (tell) {
+                yr_loss l = { 0, v->vs.last_decoded, YR_LOSS_DECODE };
+                out_add(&ob, yr_loss_put(ob.b + ob.n, sizeof ob.b - ob.n, &l));
+                v->losses_told++;
+            }
+        }
+        uv_mutex_unlock(&v->lock);
+        out_send(v, &ob);
+        if (r == 0) {
+            yr_pic_meta m = { f.frame, f.t_capture, f.t_encoded, b.tag, now, f.input_seq };
+            if (v->cfg.hooks.picture) v->cfg.hooks.picture(v->cfg.hooks.u, &pic, &m);
+            else yr_vdec_release(&pic);
+        }
+        free(b.p);
+    }
+    yr_vdec_close(dec);
+}
+
+/* ---- open, close ---- */
+
+yr_viewer *yr_viewer_open(const yr_viewer_cfg *c, char *err, size_t errcap) {
+    yr_viewer *v = yr_calloc(1, sizeof *v);
+    v->cfg = *c;
+    uv_mutex_init(&v->lock);
+    uv_cond_init(&v->cv);
+    yr_ring_init(&v->queue, YR_DECODE_QUEUE, 32u << 20);
+    yr_msg_reader_init(&v->main_rd);
+    yr_vstate_init(&v->vs);
+    set_state(v, YR_VS_CONNECTING, NULL);
+    static const yr_node_hooks hooks = { hook_session, NULL, hook_answered, hook_channel_open, hook_channel_data, NULL,
+                                         hook_channel_closed, hook_media_open, hook_media_frame, NULL, NULL };
+    yr_node_cfg nc = c->node;
+    nc.host = false;
+    nc.hooks = &hooks;
+    nc.u = v;
+    uv_thread_create(&v->dec_thread, dec_run, v);
+    v->node = yr_node_open(&nc, err, errcap);
+    if (v->node) {
+        v->peer = c->number ? yr_node_connect_number(v->node, c->number, c->password, err, errcap)
+                            : yr_node_connect_direct(v->node, c->direct_host, c->direct_port, c->psk, err, errcap);
+    }
+    if (!v->node || !v->peer) { yr_viewer_close(v); return NULL; }
+    return v;
+}
+
+void yr_viewer_close(yr_viewer *v) {
+    if (!v) return;
+    if (v->node && v->chan) {
+        uint8_t buf[16];
+        send_main(v, buf, yr_u8_put(buf, sizeof buf, YR_MSG_BYE, YR_BYE_USER));
+    }
+    uv_mutex_lock(&v->lock);
+    v->stop = true;
+    uv_cond_signal(&v->cv);
+    uv_mutex_unlock(&v->lock);
+    uv_thread_join(&v->dec_thread);
+    if (v->node) yr_node_close(v->node);
+    yr_ring_free(&v->queue);
+    yr_msg_reader_free(&v->main_rd);
+    free(v);
+}
+
+int yr_viewer_state(yr_viewer *v) {
+    uv_mutex_lock(&v->lock);
+    int s = v->state;
+    uv_mutex_unlock(&v->lock);
+    return s;
+}
+
+void yr_viewer_input(yr_viewer *v, yr_input *e) {
+    uint8_t buf[YR_TEXT_MAX + 64];
+    uv_mutex_lock(&v->lock);
+    e->seq = ++v->seq;
+    e->ms = (uint32_t)(yr_now_us() / 1000);
+    uint32_t ch = v->input;
+    uv_mutex_unlock(&v->lock);
+    size_t n = yr_input_put(buf, sizeof buf, e);
+    if (n && ch) yr_node_send(v->node, ch, buf, n);   /* (NPF_EBUSY: this one dropped; the channel is a 2 MB window) */
+}
+
+void yr_viewer_view(yr_viewer *v, const yr_view *view) {
+    char js[512];
+    uint8_t buf[600];
+    size_t n = yr_view_json(view, js, sizeof js);
+    if (!n) return;
+    uv_mutex_lock(&v->lock);
+    uint32_t ch = v->chan;
+    uv_mutex_unlock(&v->lock);
+    size_t k = yr_msg_put(buf, sizeof buf, YR_MSG_VIEW, 0, js, n);
+    if (k && ch) yr_node_send(v->node, ch, buf, k);
+}
+
+static int cmpf(const void *x, const void *y) {
+    float a = *(const float *)x, b = *(const float *)y;
+    return a < b ? -1 : a > b;
+}
+
+void yr_viewer_stats_get(yr_viewer *v, yr_viewer_stats *s) {
+    memset(s, 0, sizeof *s);
+    uv_mutex_lock(&v->lock);
+    uint32_t session = v->session;
+    s->state = v->state;
+    s->frames_in = v->frames_in;
+    s->bytes_in = v->bytes_in;
+    s->decoded = v->decoded;
+    s->decode_failed = v->decode_failed;
+    s->skipped = v->vs.skipped;
+    s->losses_told = v->losses_told;
+    s->queue_dropped = v->queue.dropped;
+    s->ltr_acks = v->ltr_acks;
+    int k = v->ndec < DECODE_SAMPLES ? v->ndec : DECODE_SAMPLES;
+    float t[DECODE_SAMPLES];
+    memcpy(t, v->dec_ms, sizeof(float) * (size_t)k);
+    uv_mutex_unlock(&v->lock);
+    if (k) { qsort(t, (size_t)k, sizeof t[0], cmpf); s->decode_p50 = t[k / 2]; }
+    yr_session_info si;
+    s->rtt_ms = -1;
+    if (session && yr_node_session(v->node, session, &si)) { s->path = si.path; s->rtt_ms = si.rtt_ms; }
+}
