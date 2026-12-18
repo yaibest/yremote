@@ -18,6 +18,12 @@ typedef struct {
     /* the UI thread's */
     cui_texture tex[3];
     int ti, w, h;
+    /* where the renderer cannot wrap the system's image (Windows: CUI's D3D12 and a D3D11 picture): one texture
+     * updated from the picture's RGBA (a copy and an upload a frame; docs/blockers.md 4 / 5) */
+    cui_texture soft;
+    int soft_w, soft_h;
+    uint8_t *rgba;
+    size_t rgba_cap;
     bool fit;                 /* fit the page (else 1:1, scrolled) */
     uint64_t shown;
     double last_total_ms;     /* the newest shown: host capture -> decoded (same clock only) */

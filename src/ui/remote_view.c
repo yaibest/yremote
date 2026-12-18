@@ -2,6 +2,9 @@
 #include "base/keys.h"
 #include "os/wake.h"
 
+#include "base/util.h"
+
+#include <stdlib.h>
 #include <string.h>
 
 void yr_remote_view_init(yr_remote_view *v) {
@@ -16,6 +19,8 @@ void yr_remote_view_free(yr_remote_view *v, cui_ctx *ui) {
     uv_mutex_unlock(&v->lock);
     if (ui)
         for (int i = 0; i < 3; i++) if (v->tex[i]) cui_image_destroy(ui, v->tex[i]);
+    if (ui && v->soft) cui_image_destroy(ui, v->soft);
+    free(v->rgba);
     uv_mutex_destroy(&v->lock);
 }
 
@@ -38,8 +43,27 @@ static void take(cui_ctx *ui, yr_remote_view *v) {
     if (!pic.image) return;
     int w = 0, h = 0;
     cui_texture t = cui_image_wrap(ui, pic.image, &w, &h);
+    if (!t) {   /* (the renderer cannot wrap it: the pixels, uploaded into one texture) */
+        size_t need = (size_t)pic.w * pic.h * 4;
+        if (need > v->rgba_cap) { free(v->rgba); v->rgba = yr_malloc(need); v->rgba_cap = need; }
+        bool ok = need && yr_vpic_rgba(&pic, v->rgba, v->rgba_cap);
+        yr_vdec_release(&pic);
+        if (!ok) return;
+        if (v->soft && (v->soft_w != pic.w || v->soft_h != pic.h)) { cui_image_destroy(ui, v->soft); v->soft = 0; }
+        if (!v->soft) {
+            v->soft = cui_image_create(ui, pic.w, pic.h, v->rgba);
+            v->soft_w = pic.w;
+            v->soft_h = pic.h;
+        } else cui_image_update(ui, v->soft, 0, 0, pic.w, pic.h, v->rgba, pic.w * 4);
+        if (!v->soft) return;
+        for (int i = 0; i < 3; i++) if (v->tex[i]) { cui_image_destroy(ui, v->tex[i]); v->tex[i] = 0; }
+        v->w = pic.w;
+        v->h = pic.h;
+        v->shown++;
+        v->last_total_ms = m.t_decoded > m.t_capture_host ? (double)(m.t_decoded - m.t_capture_host) / 1000.0 : 0;
+        return;
+    }
     yr_vdec_release(&pic);   /* (the texture keeps the image) */
-    if (!t) return;
     v->ti = (v->ti + 1) % 3;
     if (v->tex[v->ti]) cui_image_destroy(ui, v->tex[v->ti]);   /* (two newer ones shown since) */
     v->tex[v->ti] = t;
@@ -51,7 +75,7 @@ static void take(cui_ctx *ui, yr_remote_view *v) {
 
 void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float height) {
     take(ui, v);
-    cui_texture t = v->tex[v->ti];
+    cui_texture t = v->tex[v->ti] ? v->tex[v->ti] : v->soft;
     if (!t || !v->w || !v->h) {
         cui_skeleton(ui, CUI_PX(width), height);   /* (no picture yet: a placeholder, never a blank frame) */
         return;

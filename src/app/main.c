@@ -97,7 +97,7 @@ static struct {
 static void data_dir(void) {
     const char *d = getenv("YREMOTE_DATA_DIR");
     if (d && *d) yr_snprintf(A.dir, sizeof A.dir, "%s", d);
-    else yr_snprintf(A.dir, sizeof A.dir, "%s/.yremote", getenv("HOME") ? getenv("HOME") : ".");
+    else yr_snprintf(A.dir, sizeof A.dir, "%s/.yremote", getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE") ? getenv("USERPROFILE") : ".");
     yr_mkdir(A.dir);
     char p[1100];
     yr_snprintf(p, sizeof p, "%s/platform.json", A.dir);
@@ -512,6 +512,7 @@ int main(void) {
     cui_app *app = cui_app_create(&(cui_app_desc){ .title = S(STR_APP), .width = 1280, .height = 800, .min_width = 900,
                                                    .min_height = 560, .renderer = CUI_RENDERER_GPU, .follow_system_theme = true });
     if (!app) return 1;
+    yr_wake_window(cui_app_native_window(app));   /* (Windows: where the wake message goes) */
     {   /* the characters CUI's fonts lack (Chinese): the system's font behind every role */
         cui_ctx *ui = cui_app_ui(app);
         yr_font_file reg, med;

@@ -1,0 +1,806 @@
+/* Media Foundation (Windows): the hardware H.264 / HEVC encoder MFT (Intel QSV, AMD AMF, NVIDIA NVENC behind it), low
+ * latency, fed NV12 made from BGRA by the D3D11 video processor; and the decoder MFT (low latency), its NV12 turned
+ * into RGBA on the CPU (CUI's D3D12 renderer does not take a D3D11 texture yet: docs/blockers.md).
+ *
+ * An image on Windows is a yr_win_image: a BGRA D3D11 texture on this file's one device (capture_dxgi.c and the lab's
+ * synthetic source make them). Recovery after a loss is a key frame here for now (LTR through ICodecAPI's
+ * AVEncVideoLTRBufferControl varies by encoder: tried later). The wire is AVCC with parameter sets apart (os/video.h):
+ * the encoder's Annex B is split here, the decoder's input joined back. */
+#define COBJMACROS
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <initguid.h>
+#include <d3d11.h>
+#include <d3d10.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mftransform.h>
+#include <mferror.h>
+#include <codecapi.h>
+#include <strmif.h>
+#include <mmsystem.h>
+
+#include "os/video.h"
+#include "os/video_win.h"
+#include "base/util.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* YR_MF_DEBUG=1: what failed, on stderr */
+static void mf_log(const char *what) {
+    static int on = -1;
+    if (on < 0) on = getenv("YR_MF_DEBUG") != NULL;
+    if (on) fprintf(stderr, "mf: %s\n", what);
+}
+
+static void mf_hr(const char *what, HRESULT hr) {
+    char b[160];
+    yr_snprintf(b, sizeof b, "%s: %#lx", what, (unsigned long)hr);
+    mf_log(b);
+}
+
+/* ---- the device ---- */
+
+static INIT_ONCE dev_once = INIT_ONCE_STATIC_INIT;
+static ID3D11Device *g_dev;
+static ID3D11DeviceContext *g_ctx;
+static IMFDXGIDeviceManager *g_mgr;
+static CRITICAL_SECTION g_ctx_lock;   /* the immediate context's calls (capture, conversions, writes) */
+
+static BOOL CALLBACK dev_init(PINIT_ONCE o, PVOID p, PVOID *c) {
+    (void)o; (void)p; (void)c;
+    InitializeCriticalSection(&g_ctx_lock);
+    timeBeginPeriod(1);   /* (Sleep(1) is 1 ms, not 15: the encoder's short waits) */
+    MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET);
+    D3D_FEATURE_LEVEL fl;
+    if (FAILED(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL,
+                                 D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
+                                 D3D11_SDK_VERSION, &g_dev, &fl, &g_ctx))) return TRUE;
+    ID3D10Multithread *mt = NULL;
+    if (SUCCEEDED(ID3D11Device_QueryInterface(g_dev, &IID_ID3D10Multithread, (void **)&mt))) {
+        ID3D10Multithread_SetMultithreadProtected(mt, TRUE);
+        ID3D10Multithread_Release(mt);
+    }
+    UINT token = 0;
+    if (SUCCEEDED(MFCreateDXGIDeviceManager(&token, &g_mgr))) IMFDXGIDeviceManager_ResetDevice(g_mgr, (IUnknown *)g_dev, token);
+    return TRUE;
+}
+
+ID3D11Device *yr_win_device(void) {
+    InitOnceExecuteOnce(&dev_once, dev_init, NULL, NULL);
+    return g_dev;
+}
+
+void yr_win_lock(void) { yr_win_device(); EnterCriticalSection(&g_ctx_lock); }
+void yr_win_unlock(void) { LeaveCriticalSection(&g_ctx_lock); }
+ID3D11DeviceContext *yr_win_context(void) { yr_win_device(); return g_ctx; }
+
+/* ---- images ---- */
+
+static ID3D11Texture2D *bgra_texture(int w, int h, const void *px, int stride) {
+    D3D11_TEXTURE2D_DESC d;
+    memset(&d, 0, sizeof d);
+    d.Width = (UINT)w;
+    d.Height = (UINT)h;
+    d.MipLevels = 1;
+    d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init = { px, (UINT)stride, 0 };
+    ID3D11Texture2D *t = NULL;
+    if (!yr_win_device() || FAILED(ID3D11Device_CreateTexture2D(g_dev, &d, px ? &init : NULL, &t))) return NULL;
+    return t;
+}
+
+void *yr_image_from_bgra(const uint8_t *bgra, int w, int h, int stride) {
+    ID3D11Texture2D *t = bgra_texture(w, h, bgra, stride);
+    if (!t) return NULL;
+    yr_win_image *im = yr_calloc(1, sizeof *im);
+    im->tex = t;
+    im->w = w;
+    im->h = h;
+    return im;
+}
+
+bool yr_image_write(void *image, const uint8_t *bgra, int stride) {
+    yr_win_image *im = image;
+    if (!im || !im->tex) return false;
+    yr_win_lock();
+    ID3D11DeviceContext_UpdateSubresource(g_ctx, (ID3D11Resource *)im->tex, 0, NULL, bgra, (UINT)stride, 0);
+    yr_win_unlock();
+    return true;
+}
+
+void yr_image_release(void *image) {
+    yr_win_image *im = image;
+    if (!im) return;
+    if (im->tex) ID3D11Texture2D_Release(im->tex);
+    free(im->rgba);
+    free(im);
+}
+
+/* ---- BGRA -> NV12 on the GPU (the video processor) ---- */
+
+typedef struct {
+    ID3D11VideoDevice *vdev;
+    ID3D11VideoContext *vctx;
+    ID3D11VideoProcessorEnumerator *en;
+    ID3D11VideoProcessor *vp;
+    int w, h;
+} vproc;
+
+static bool vproc_open(vproc *p, int w, int h) {
+    memset(p, 0, sizeof *p);
+    if (FAILED(ID3D11Device_QueryInterface(g_dev, &IID_ID3D11VideoDevice, (void **)&p->vdev))) return false;
+    if (FAILED(ID3D11DeviceContext_QueryInterface(g_ctx, &IID_ID3D11VideoContext, (void **)&p->vctx))) return false;
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd;
+    memset(&cd, 0, sizeof cd);
+    cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+    cd.InputWidth = cd.OutputWidth = (UINT)w;
+    cd.InputHeight = cd.OutputHeight = (UINT)h;
+    cd.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
+    if (FAILED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(p->vdev, &cd, &p->en))) return false;
+    if (FAILED(ID3D11VideoDevice_CreateVideoProcessor(p->vdev, p->en, 0, &p->vp))) return false;
+    p->w = w;
+    p->h = h;
+    return true;
+}
+
+static void vproc_close(vproc *p) {
+    if (p->vp) ID3D11VideoProcessor_Release(p->vp);
+    if (p->en) ID3D11VideoProcessorEnumerator_Release(p->en);
+    if (p->vctx) ID3D11VideoContext_Release(p->vctx);
+    if (p->vdev) ID3D11VideoDevice_Release(p->vdev);
+    memset(p, 0, sizeof *p);
+}
+
+static bool vproc_blt(vproc *p, ID3D11Texture2D *in, ID3D11Texture2D *out) {
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC ivd;
+    memset(&ivd, 0, sizeof ivd);
+    ivd.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ovd;
+    memset(&ovd, 0, sizeof ovd);
+    ovd.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+    ID3D11VideoProcessorInputView *iv = NULL;
+    ID3D11VideoProcessorOutputView *ov = NULL;
+    bool ok = SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorInputView(p->vdev, (ID3D11Resource *)in, p->en, &ivd, &iv)) &&
+              SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorOutputView(p->vdev, (ID3D11Resource *)out, p->en, &ovd, &ov));
+    if (ok) {
+        D3D11_VIDEO_PROCESSOR_STREAM st;
+        memset(&st, 0, sizeof st);
+        st.Enable = TRUE;
+        st.pInputSurface = iv;
+        ok = SUCCEEDED(ID3D11VideoContext_VideoProcessorBlt(p->vctx, p->vp, ov, 0, 1, &st));
+    }
+    if (iv) ID3D11VideoProcessorInputView_Release(iv);
+    if (ov) ID3D11VideoProcessorOutputView_Release(ov);
+    return ok;
+}
+
+static ID3D11Texture2D *nv12_texture(int w, int h) {
+    D3D11_TEXTURE2D_DESC d;
+    memset(&d, 0, sizeof d);
+    d.Width = (UINT)w;
+    d.Height = (UINT)h;
+    d.MipLevels = 1;
+    d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_NV12;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_VIDEO_ENCODER;
+    ID3D11Texture2D *t = NULL;
+    if (FAILED(ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &t))) {
+        d.BindFlags = D3D11_BIND_RENDER_TARGET;   /* (some drivers refuse the encoder bind) */
+        if (FAILED(ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &t))) return NULL;
+    }
+    return t;
+}
+
+/* ---- Annex B <-> AVCC ---- */
+
+/* the NAL units of an Annex B stream: fn for each (start code left out) */
+static void annexb_each(const uint8_t *p, size_t n, void (*fn)(void *u, const uint8_t *nal, size_t len), void *u) {
+    size_t i = 0, start = (size_t)-1;
+    while (i + 3 <= n) {
+        if (p[i] == 0 && p[i + 1] == 0 && (p[i + 2] == 1 || (i + 3 < n && p[i + 2] == 0 && p[i + 3] == 1))) {
+            size_t sc = p[i + 2] == 1 ? 3 : 4;
+            if (start != (size_t)-1) {
+                size_t end = i;
+                while (end > start && p[end - 1] == 0) end--;   /* (trailing zero bytes belong to the next start code) */
+                if (end > start) fn(u, p + start, end - start);
+            }
+            i += sc;
+            start = i;
+        } else i++;
+    }
+    if (start != (size_t)-1 && start < n) fn(u, p + start, n - start);
+}
+
+typedef struct {
+    bool hevc, key;
+    uint8_t *au;
+    size_t au_len, au_cap;
+    uint8_t params[1024];
+    size_t params_len;
+    uint8_t last[1024];             /* the parameter sets last sent */
+    size_t last_len;
+} split_ctx;
+
+/* is every parameter set of this frame already among those last sent? (encoders repeat the PPS on every frame) */
+static bool params_known(const split_ctx *s) {
+    for (size_t p = 0; p + 2 <= s->params_len;) {
+        size_t l = (size_t)(s->params[p] | s->params[p + 1] << 8);
+        bool found = false;
+        for (size_t q = 0; q + 2 <= s->last_len && !found;) {
+            size_t m = (size_t)(s->last[q] | s->last[q + 1] << 8);
+            found = m == l && !memcmp(s->last + q + 2, s->params + p + 2, l);
+            q += 2 + m;
+        }
+        if (!found) return false;
+        p += 2 + l;
+    }
+    return true;
+}
+
+static void split_nal(void *u, const uint8_t *nal, size_t len) {
+    split_ctx *s = u;
+    if (!len) return;
+    int t = s->hevc ? (nal[0] >> 1) & 0x3f : nal[0] & 0x1f;
+    bool param = s->hevc ? (t >= 32 && t <= 34) : (t == 7 || t == 8);
+    bool aud = s->hevc ? t == 35 : t == 9;
+    if (s->hevc ? (t >= 16 && t <= 21) : t == 5) s->key = true;
+    if (aud) return;
+    if (param) {
+        if (s->params_len + 2 + len <= sizeof s->params && len <= 0xffff) {
+            s->params[s->params_len] = (uint8_t)len;
+            s->params[s->params_len + 1] = (uint8_t)(len >> 8);
+            memcpy(s->params + s->params_len + 2, nal, len);
+            s->params_len += 2 + len;
+        }
+        return;
+    }
+    if (s->au_len + 4 + len > s->au_cap) {
+        size_t c = s->au_cap ? s->au_cap * 2 : 65536;
+        while (c < s->au_len + 4 + len) c *= 2;
+        s->au = yr_realloc(s->au, c);
+        s->au_cap = c;
+    }
+    s->au[s->au_len] = (uint8_t)(len >> 24);
+    s->au[s->au_len + 1] = (uint8_t)(len >> 16);
+    s->au[s->au_len + 2] = (uint8_t)(len >> 8);
+    s->au[s->au_len + 3] = (uint8_t)len;
+    memcpy(s->au + s->au_len + 4, nal, len);
+    s->au_len += 4 + len;
+}
+
+/* ---- the encoder ---- */
+
+#define ENC_RING 64
+
+struct yr_venc {
+    IMFTransform *mft;
+    IMFMediaEventGenerator *ev;
+    ICodecAPI *api;
+    yr_venc_cfg cfg;
+    yr_venc_fn fn;
+    void *u;
+    DWORD in_id, out_id;
+    vproc vp;
+    ID3D11Texture2D *nv12[4];
+    int ni;
+    int need;                       /* input requests not answered yet */
+    struct { uint64_t t; uint32_t seq; } ring[ENC_RING];
+    uint32_t n_in, n_out;
+    split_ctx sp;
+};
+
+static bool set_ui4(ICodecAPI *api, const GUID *g, ULONG v) {
+    VARIANT var;
+    VariantInit(&var);
+    var.vt = VT_UI4;
+    var.ulVal = v;
+    return SUCCEEDED(ICodecAPI_SetValue(api, g, &var));
+}
+
+static bool set_bool(ICodecAPI *api, const GUID *g, bool v) {
+    VARIANT var;
+    VariantInit(&var);
+    var.vt = VT_BOOL;
+    var.boolVal = v ? VARIANT_TRUE : VARIANT_FALSE;
+    return SUCCEEDED(ICodecAPI_SetValue(api, g, &var));
+}
+
+int yr_venc_caps(yr_codec_cap *out, int max) {
+    int n = 0;
+    if (!yr_win_device()) return 0;
+    static const GUID *subs[2] = { &MFVideoFormat_HEVC, &MFVideoFormat_H264 };
+    static const uint8_t codecs[2] = { YR_CODEC_HEVC, YR_CODEC_H264 };
+    for (int i = 0; i < 2 && n < max; i++) {
+        MFT_REGISTER_TYPE_INFO in = { MFMediaType_Video, MFVideoFormat_NV12 }, o = { MFMediaType_Video, *subs[i] };
+        IMFActivate **acts = NULL;
+        UINT32 cnt = 0;
+        if (SUCCEEDED(MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, &in, &o, &acts, &cnt)) && cnt)
+            out[n++] = (yr_codec_cap){ codecs[i], YR_CHROMA_420, 4096, 2304, 60, true };
+        for (UINT32 k = 0; k < cnt; k++) IMFActivate_Release(acts[k]);
+        CoTaskMemFree(acts);
+    }
+    return n;
+}
+
+static IMFMediaType *video_type(const GUID *sub, int w, int h, int fps, uint32_t kbps, UINT32 profile) {
+    IMFMediaType *t = NULL;
+    if (FAILED(MFCreateMediaType(&t))) return NULL;
+    IMFMediaType_SetGUID(t, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
+    IMFMediaType_SetGUID(t, &MF_MT_SUBTYPE, sub);
+    IMFMediaType_SetUINT64(t, &MF_MT_FRAME_SIZE, ((UINT64)w << 32) | (UINT32)h);
+    IMFMediaType_SetUINT64(t, &MF_MT_FRAME_RATE, ((UINT64)(fps ? fps : 60) << 32) | 1);
+    IMFMediaType_SetUINT64(t, &MF_MT_PIXEL_ASPECT_RATIO, ((UINT64)1 << 32) | 1);
+    IMFMediaType_SetUINT32(t, &MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+    if (kbps) IMFMediaType_SetUINT32(t, &MF_MT_AVG_BITRATE, kbps * 1000);
+    if (profile) IMFMediaType_SetUINT32(t, &MF_MT_MPEG2_PROFILE, profile);
+    return t;
+}
+
+yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, size_t errcap) {
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (!yr_win_device() || !g_mgr) { yr_snprintf(err, errcap, "no D3D11 device"); return NULL; }
+    if (c->codec != YR_CODEC_H264 && c->codec != YR_CODEC_HEVC) { yr_snprintf(err, errcap, "codec %d not here", c->codec); return NULL; }
+    bool hevc = c->codec == YR_CODEC_HEVC;
+    MFT_REGISTER_TYPE_INFO in = { MFMediaType_Video, MFVideoFormat_NV12 }, o = { MFMediaType_Video, hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264 };
+    IMFActivate **acts = NULL;
+    UINT32 cnt = 0;
+    if (FAILED(MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, &in, &o, &acts, &cnt)) || !cnt) {
+        yr_snprintf(err, errcap, "no hardware %s encoder", hevc ? "HEVC" : "H.264");
+        return NULL;
+    }
+    yr_venc *e = yr_calloc(1, sizeof *e);
+    e->cfg = *c;
+    e->fn = fn;
+    e->u = u;
+    e->sp.hevc = hevc;
+    HRESULT hr = IMFActivate_ActivateObject(acts[0], &IID_IMFTransform, (void **)&e->mft);
+    for (UINT32 k = 0; k < cnt; k++) IMFActivate_Release(acts[k]);
+    CoTaskMemFree(acts);
+    if (FAILED(hr)) { yr_snprintf(err, errcap, "ActivateObject: %#lx", (unsigned long)hr); free(e); return NULL; }
+    IMFAttributes *at = NULL;
+    if (SUCCEEDED(IMFTransform_GetAttributes(e->mft, &at))) {
+        IMFAttributes_SetUINT32(at, &MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
+        IMFAttributes_SetUINT32(at, &MF_LOW_LATENCY, TRUE);
+        IMFAttributes_Release(at);
+    }
+    hr = IMFTransform_ProcessMessage(e->mft, MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)g_mgr);
+    if (FAILED(hr)) mf_hr("SET_D3D_MANAGER", hr);
+    if (IMFTransform_GetStreamIDs(e->mft, 1, &e->in_id, 1, &e->out_id) == E_NOTIMPL) e->in_id = e->out_id = 0;
+    UINT32 profile = hevc ? eAVEncH265VProfile_Main_420_8 : eAVEncH264VProfile_High;
+    IMFMediaType *ot = video_type(hevc ? &MFVideoFormat_HEVC : &MFVideoFormat_H264, c->w, c->h, c->fps, c->kbps, profile);
+    IMFMediaType *it = video_type(&MFVideoFormat_NV12, c->w, c->h, c->fps, 0, 0);
+    hr = ot ? IMFTransform_SetOutputType(e->mft, e->out_id, ot, 0) : E_FAIL;
+    if (SUCCEEDED(hr)) hr = it ? IMFTransform_SetInputType(e->mft, e->in_id, it, 0) : E_FAIL;
+    if (ot) IMFMediaType_Release(ot);
+    if (it) IMFMediaType_Release(it);
+    if (FAILED(hr)) { yr_snprintf(err, errcap, "the encoder's types: %#lx", (unsigned long)hr); yr_venc_close(e); return NULL; }
+    if (SUCCEEDED(IMFTransform_QueryInterface(e->mft, &IID_ICodecAPI, (void **)&e->api))) {
+        set_bool(e->api, &CODECAPI_AVLowLatencyMode, true);
+        set_ui4(e->api, &CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR);
+        set_ui4(e->api, &CODECAPI_AVEncCommonMeanBitRate, c->kbps * 1000);
+        set_ui4(e->api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
+        set_ui4(e->api, &CODECAPI_AVEncMPVGOPSize, (ULONG)(c->fps ? c->fps : 60) * 3600);   /* (key frames when asked) */
+    }
+    if (FAILED(IMFTransform_QueryInterface(e->mft, &IID_IMFMediaEventGenerator, (void **)&e->ev))) {
+        yr_snprintf(err, errcap, "the encoder is not asynchronous");
+        yr_venc_close(e);
+        return NULL;
+    }
+    IMFTransform_ProcessMessage(e->mft, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+    IMFTransform_ProcessMessage(e->mft, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+    yr_win_lock();
+    bool vp = vproc_open(&e->vp, c->w, c->h);
+    for (int i = 0; i < 4 && vp; i++) vp = (e->nv12[i] = nv12_texture(c->w, c->h)) != NULL;
+    yr_win_unlock();
+    if (!vp) { yr_snprintf(err, errcap, "no video processor for NV12"); yr_venc_close(e); return NULL; }
+    return e;
+}
+
+bool yr_venc_has_ltr(const yr_venc *e) { (void)e; return false; }
+
+void yr_venc_rate(yr_venc *e, uint32_t kbps, uint32_t frame_cap, uint16_t fps) {
+    (void)frame_cap; (void)fps;
+    if (e->api) set_ui4(e->api, &CODECAPI_AVEncCommonMeanBitRate, kbps * 1000);
+    e->cfg.kbps = kbps;
+}
+
+void yr_venc_ack(yr_venc *e, uint32_t token) { (void)e; (void)token; }
+
+/* one output of the encoder: split into the wire's form, to fn */
+static void enc_output(yr_venc *e) {
+    MFT_OUTPUT_STREAM_INFO si;
+    memset(&si, 0, sizeof si);
+    IMFTransform_GetOutputStreamInfo(e->mft, e->out_id, &si);
+    MFT_OUTPUT_DATA_BUFFER ob;
+    memset(&ob, 0, sizeof ob);
+    ob.dwStreamID = e->out_id;
+    if (!(si.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES))) {
+        IMFMediaBuffer *mb = NULL;
+        if (SUCCEEDED(MFCreateSample(&ob.pSample)) &&
+            SUCCEEDED(MFCreateMemoryBuffer(si.cbSize ? si.cbSize : (DWORD)e->cfg.w * e->cfg.h * 2, &mb))) {
+            IMFSample_AddBuffer(ob.pSample, mb);
+            IMFMediaBuffer_Release(mb);
+        }
+    }
+    DWORD status = 0;
+    HRESULT hr = IMFTransform_ProcessOutput(e->mft, 0, 1, &ob, &status);
+    if (ob.pEvents) IMFCollection_Release(ob.pEvents);
+    if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
+        /* (the encoder settled its output type: take the one it offers now) */
+        IMFMediaType *t = NULL;
+        if (SUCCEEDED(IMFTransform_GetOutputAvailableType(e->mft, e->out_id, 0, &t))) {
+            IMFTransform_SetOutputType(e->mft, e->out_id, t, 0);
+            IMFMediaType_Release(t);
+        }
+        if (ob.pSample) IMFSample_Release(ob.pSample);
+        return;
+    }
+    if (FAILED(hr) || !ob.pSample) { mf_hr("encoder ProcessOutput", hr); if (ob.pSample) IMFSample_Release(ob.pSample); return; }
+    IMFMediaBuffer *buf = NULL;
+    BYTE *p = NULL;
+    DWORD len = 0;
+    LONGLONG ts = 0;
+    IMFSample_GetSampleTime(ob.pSample, &ts);
+    if (SUCCEEDED(IMFSample_ConvertToContiguousBuffer(ob.pSample, &buf)) && SUCCEEDED(IMFMediaBuffer_Lock(buf, &p, NULL, &len))) {
+        e->sp.key = false;
+        e->sp.au_len = 0;
+        e->sp.params_len = 0;
+        annexb_each(p, len, split_nal, &e->sp);
+        IMFMediaBuffer_Unlock(buf);
+        if (e->sp.au_len) {
+            uint32_t k = (uint32_t)((uint64_t)ts / 10) % ENC_RING;   /* (the sample time was the capture time in 100 ns) */
+            yr_venc_out o;
+            memset(&o, 0, sizeof o);
+            o.data = e->sp.au;
+            o.len = e->sp.au_len;
+            o.key = o.refresh = e->sp.key;
+            bool send = e->sp.params_len && (e->sp.key || !params_known(&e->sp));
+            if (send && e->sp.key) { memcpy(e->sp.last, e->sp.params, e->sp.params_len); e->sp.last_len = e->sp.params_len; }
+            o.params = send ? e->sp.params : NULL;
+            o.params_len = send ? e->sp.params_len : 0;
+            o.t_capture = (uint64_t)ts / 10;
+            o.input_seq = e->ring[k].t == o.t_capture ? e->ring[k].seq : 0;
+            e->n_out++;
+            e->fn(e->u, &o);
+        }
+    }
+    if (buf) IMFMediaBuffer_Release(buf);
+    IMFSample_Release(ob.pSample);
+}
+
+/* the encoder's events: input wanted, output ready. wait: block for the next one */
+static bool enc_pump(yr_venc *e, bool wait) {
+    IMFMediaEvent *ev = NULL;
+    HRESULT hr = IMFMediaEventGenerator_GetEvent(e->ev, wait ? 0 : MF_EVENT_FLAG_NO_WAIT, &ev);
+    if (FAILED(hr) || !ev) return false;
+    MediaEventType t = MEUnknown;
+    IMFMediaEvent_GetType(ev, &t);
+    IMFMediaEvent_Release(ev);
+    if (t == METransformNeedInput) e->need++;
+    else if (t == METransformHaveOutput) enc_output(e);
+    return true;
+}
+
+int yr_venc_encode(yr_venc *e, void *image, uint64_t t_capture, uint32_t input_seq, int mode) {
+    yr_win_image *im = image;
+    if (!im || !im->tex || im->w != e->cfg.w || im->h != e->cfg.h) return -1;
+    /* (an async MFT takes input only when it asks: 200 ms at most) */
+    for (int i = 0; e->need == 0; i++) {
+        if (i >= 200) { mf_log("no input request from the encoder"); return -1; }
+        if (!enc_pump(e, false)) Sleep(1);
+    }
+    ID3D11Texture2D *nv = e->nv12[e->ni];
+    e->ni = (e->ni + 1) % 4;
+    yr_win_lock();
+    bool ok = vproc_blt(&e->vp, im->tex, nv);
+    yr_win_unlock();
+    if (!ok) return -1;
+    IMFMediaBuffer *buf = NULL;
+    IMFSample *s = NULL;
+    if (FAILED(MFCreateDXGISurfaceBuffer(&IID_ID3D11Texture2D, (IUnknown *)nv, 0, FALSE, &buf)) || FAILED(MFCreateSample(&s))) {
+        if (buf) IMFMediaBuffer_Release(buf);
+        return -1;
+    }
+    IMFSample_AddBuffer(s, buf);
+    IMFSample_SetSampleTime(s, (LONGLONG)t_capture * 10);
+    IMFSample_SetSampleDuration(s, 10000000 / (e->cfg.fps ? e->cfg.fps : 60));
+    e->ring[t_capture % ENC_RING].t = t_capture;
+    e->ring[t_capture % ENC_RING].seq = input_seq;
+    if (mode != YR_ENC_NORMAL && e->api) set_ui4(e->api, &CODECAPI_AVEncVideoForceKeyFrame, 1);
+    HRESULT hr = IMFTransform_ProcessInput(e->mft, e->in_id, s, 0);
+    IMFSample_Release(s);
+    IMFMediaBuffer_Release(buf);
+    if (FAILED(hr)) { mf_hr("encoder ProcessInput", hr); return -1; }
+    e->need--;
+    e->n_in++;
+    /* low latency: this frame's output comes right after; take what is there without waiting long (30 ms at most) */
+    uint32_t want = e->n_out + 1;
+    for (int i = 0; i < 60 && e->n_out < want; i++) if (!enc_pump(e, false)) Sleep(0 == i % 4 ? 0 : 1);
+    return 0;
+}
+
+void yr_venc_flush(yr_venc *e) {
+    for (int i = 0; i < 100 && e->n_out < e->n_in; i++) if (!enc_pump(e, false)) Sleep(1);
+}
+
+void yr_venc_close(yr_venc *e) {
+    if (!e) return;
+    if (e->mft) {
+        IMFTransform_ProcessMessage(e->mft, MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+        IMFTransform_ProcessMessage(e->mft, MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+    }
+    if (e->ev) IMFMediaEventGenerator_Release(e->ev);
+    if (e->api) ICodecAPI_Release(e->api);
+    if (e->mft) IMFTransform_Release(e->mft);
+    yr_win_lock();
+    for (int i = 0; i < 4; i++) if (e->nv12[i]) ID3D11Texture2D_Release(e->nv12[i]);
+    vproc_close(&e->vp);
+    yr_win_unlock();
+    free(e->sp.au);
+    free(e);
+}
+
+/* ---- the decoder ---- */
+
+struct yr_vdec {
+    IMFTransform *mft;
+    uint8_t codec;
+    int w, h;                       /* the picture (the display aperture) */
+    int aw, ah;                     /* the frame as allocated (rows to 16) */
+    DWORD in_id, out_id;
+    bool typed;
+    uint8_t params[1024];
+    size_t params_len;
+    uint8_t *annexb;
+    size_t cap;
+    uint64_t n;
+};
+
+int yr_vdec_caps(yr_codec_cap *out, int max) {
+    int n = 0;
+    if (!yr_win_device()) return 0;
+    static const GUID *subs[2] = { &MFVideoFormat_HEVC, &MFVideoFormat_H264 };
+    static const uint8_t codecs[2] = { YR_CODEC_HEVC, YR_CODEC_H264 };
+    for (int i = 0; i < 2 && n < max; i++) {
+        MFT_REGISTER_TYPE_INFO in = { MFMediaType_Video, *subs[i] };
+        IMFActivate **acts = NULL;
+        UINT32 cnt = 0;
+        /* (the system's HEVC decoder, HEVCVideoExtension, has no low-latency switch and holds every picture back a
+         * frame: listed as not for live viewing (hw false), so a Windows viewer is sent H.264. docs/blockers.md) */
+        if (SUCCEEDED(MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, &in, NULL, &acts, &cnt)) && cnt)
+            out[n++] = (yr_codec_cap){ codecs[i], YR_CHROMA_420, 4096, 2304, 60, codecs[i] != YR_CODEC_HEVC };
+        for (UINT32 k = 0; k < cnt; k++) IMFActivate_Release(acts[k]);
+        CoTaskMemFree(acts);
+    }
+    return n;
+}
+
+yr_vdec *yr_vdec_open(char *err, size_t errcap) {
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (!yr_win_device()) { yr_snprintf(err, errcap, "no D3D11 device"); return NULL; }
+    return yr_calloc(1, sizeof(yr_vdec));
+}
+
+static void dec_drop(yr_vdec *d) {
+    if (d->mft) IMFTransform_Release(d->mft);
+    d->mft = NULL;
+    d->typed = false;
+}
+
+static bool dec_make(yr_vdec *d, uint8_t codec, int w, int h) {
+    MFT_REGISTER_TYPE_INFO in = { MFMediaType_Video, codec == YR_CODEC_HEVC ? MFVideoFormat_HEVC : MFVideoFormat_H264 };
+    IMFActivate **acts = NULL;
+    UINT32 cnt = 0;
+    if (FAILED(MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, &in, NULL, &acts, &cnt)) || !cnt)
+        return false;
+    HRESULT hr = IMFActivate_ActivateObject(acts[0], &IID_IMFTransform, (void **)&d->mft);
+    for (UINT32 k = 0; k < cnt; k++) IMFActivate_Release(acts[k]);
+    CoTaskMemFree(acts);
+    if (FAILED(hr)) return false;
+    IMFAttributes *at = NULL;
+    if (SUCCEEDED(IMFTransform_GetAttributes(d->mft, &at))) {
+        IMFAttributes_SetUINT32(at, &MF_LOW_LATENCY, TRUE);
+        IMFAttributes_Release(at);
+    }
+    ICodecAPI *api = NULL;
+    if (SUCCEEDED(IMFTransform_QueryInterface(d->mft, &IID_ICodecAPI, (void **)&api))) {
+        /* (the system's H.264 decoder takes it as VT_UI4, others as VT_BOOL) */
+        if (!set_ui4(api, &CODECAPI_AVLowLatencyMode, 1) && !set_bool(api, &CODECAPI_AVLowLatencyMode, true))
+            mf_log("decoder: low latency refused");
+        ICodecAPI_Release(api);
+    }
+    if (IMFTransform_GetStreamIDs(d->mft, 1, &d->in_id, 1, &d->out_id) == E_NOTIMPL) d->in_id = d->out_id = 0;
+    IMFMediaType *it = video_type(codec == YR_CODEC_HEVC ? &MFVideoFormat_HEVC : &MFVideoFormat_H264, w, h, 60, 0, 0);
+    hr = it ? IMFTransform_SetInputType(d->mft, d->in_id, it, 0) : E_FAIL;
+    if (it) IMFMediaType_Release(it);
+    if (FAILED(hr)) { mf_hr("decoder SetInputType", hr); dec_drop(d); return false; }
+    d->codec = codec;
+    d->w = w;
+    d->h = h;
+    return true;
+}
+
+static bool dec_out_type(yr_vdec *d);
+
+/* the output type: NV12 among what the decoder offers */
+static bool dec_out_type(yr_vdec *d) {
+    for (DWORD i = 0;; i++) {
+        IMFMediaType *t = NULL;
+        if (FAILED(IMFTransform_GetOutputAvailableType(d->mft, d->out_id, i, &t))) return false;
+        GUID sub;
+        bool nv = SUCCEEDED(IMFMediaType_GetGUID(t, &MF_MT_SUBTYPE, &sub)) && IsEqualGUID(&sub, &MFVideoFormat_NV12);
+        if (nv && SUCCEEDED(IMFTransform_SetOutputType(d->mft, d->out_id, t, 0))) {
+            UINT64 fs = 0;
+            if (SUCCEEDED(IMFMediaType_GetUINT64(t, &MF_MT_FRAME_SIZE, &fs))) { d->w = d->aw = (int)(fs >> 32); d->h = d->ah = (int)(UINT32)fs; }
+            /* (the frame is coded in 16-row blocks: 1080 is 1088; the picture is the display aperture) */
+            MFVideoArea area;
+            UINT32 al = 0;
+            if (SUCCEEDED(IMFMediaType_GetBlob(t, &MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8 *)&area, sizeof area, &al)) && al == sizeof area &&
+                area.Area.cx > 0 && area.Area.cy > 0 && area.Area.cx <= d->aw && area.Area.cy <= d->ah) {
+                d->w = area.Area.cx;
+                d->h = area.Area.cy;
+            }
+            IMFMediaType_Release(t);
+            d->typed = true;
+            return true;
+        }
+        IMFMediaType_Release(t);
+    }
+}
+
+static uint8_t clamp8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+
+/* NV12 (BT.709, video range) to RGBA */
+static void nv12_rgba(const uint8_t *y, const uint8_t *uv, int pitch, int w, int h, uint8_t *out) {
+    for (int j = 0; j < h; j++) {
+        const uint8_t *yr = y + (size_t)j * pitch, *cr = uv + (size_t)(j / 2) * pitch;
+        uint8_t *o = out + (size_t)j * w * 4;
+        for (int i = 0; i < w; i++) {
+            int c = (yr[i] - 16) * 298, dU = cr[(i & ~1)] - 128, dV = cr[(i & ~1) + 1] - 128;
+            o[0] = clamp8((c + 459 * dV + 128) >> 8);
+            o[1] = clamp8((c - 55 * dU - 136 * dV + 128) >> 8);
+            o[2] = clamp8((c + 541 * dU + 128) >> 8);
+            o[3] = 255;
+            o += 4;
+        }
+    }
+}
+
+int yr_vdec_decode(yr_vdec *d, uint8_t codec, uint8_t chroma, const uint8_t *params, size_t params_len, const uint8_t *data,
+                   size_t len, yr_vpic *out) {
+    (void)chroma;
+    memset(out, 0, sizeof *out);
+    if (codec != YR_CODEC_H264 && codec != YR_CODEC_HEVC) return -1;
+    if (params_len && (params_len != d->params_len || memcmp(params, d->params, params_len) || codec != d->codec)) {
+        if (params_len > sizeof d->params) return -1;
+        memcpy(d->params, params, params_len);
+        d->params_len = params_len;
+        dec_drop(d);
+    }
+    if (!d->mft && (!d->params_len || !dec_make(d, codec, 1920, 1080))) return -1;
+    if (!d->typed && !dec_out_type(d)) { mf_log("decoder: no NV12 output"); return -1; }
+    /* the access unit back to Annex B, the parameter sets first when they came */
+    size_t need = len + params_len * 2 + 64;
+    if (need > d->cap) { d->annexb = yr_realloc(d->annexb, need); d->cap = need; }
+    size_t at = 0;
+    for (size_t p = 0; p + 2 <= params_len;) {
+        size_t l = (size_t)(params[p] | params[p + 1] << 8);
+        if (p + 2 + l > params_len) return -1;
+        memcpy(d->annexb + at, "\0\0\0\1", 4);
+        memcpy(d->annexb + at + 4, params + p + 2, l);
+        at += 4 + l;
+        p += 2 + l;
+    }
+    for (size_t p = 0; p + 4 <= len;) {
+        size_t l = (size_t)data[p] << 24 | (size_t)data[p + 1] << 16 | (size_t)data[p + 2] << 8 | data[p + 3];
+        if (l > len - p - 4) return -1;
+        memcpy(d->annexb + at, "\0\0\0\1", 4);
+        memcpy(d->annexb + at + 4, data + p + 4, l);
+        at += 4 + l;
+        p += 4 + l;
+    }
+    IMFMediaBuffer *buf = NULL;
+    IMFSample *s = NULL;
+    BYTE *bp = NULL;
+    if (FAILED(MFCreateMemoryBuffer((DWORD)at, &buf)) || FAILED(MFCreateSample(&s))) { if (buf) IMFMediaBuffer_Release(buf); return -1; }
+    IMFMediaBuffer_Lock(buf, &bp, NULL, NULL);
+    memcpy(bp, d->annexb, at);
+    IMFMediaBuffer_Unlock(buf);
+    IMFMediaBuffer_SetCurrentLength(buf, (DWORD)at);
+    IMFSample_AddBuffer(s, buf);
+    IMFSample_SetSampleTime(s, (LONGLONG)d->n * 166667);   /* (some decoders hold samples without times) */
+    IMFSample_SetSampleDuration(s, 166667);
+    d->n++;
+    HRESULT hr = IMFTransform_ProcessInput(d->mft, d->in_id, s, 0);
+    IMFSample_Release(s);
+    IMFMediaBuffer_Release(buf);
+    if (FAILED(hr) && hr != MF_E_NOTACCEPTING) { mf_hr("decoder ProcessInput", hr); return -1; }
+    /* every output waiting (a decoder may hold one back): the newest is the picture */
+    IMFSample *last = NULL;
+    for (int tries = 0; tries < 8; tries++) {
+        if (!d->typed && !dec_out_type(d)) break;
+        MFT_OUTPUT_STREAM_INFO si;
+        memset(&si, 0, sizeof si);
+        IMFTransform_GetOutputStreamInfo(d->mft, d->out_id, &si);
+        MFT_OUTPUT_DATA_BUFFER ob;
+        memset(&ob, 0, sizeof ob);
+        ob.dwStreamID = d->out_id;
+        if (!(si.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES))) {
+            IMFMediaBuffer *obuf = NULL;
+            if (SUCCEEDED(MFCreateSample(&ob.pSample)) &&
+                SUCCEEDED(MFCreateMemoryBuffer(si.cbSize ? si.cbSize : (DWORD)(d->w * d->h * 3 / 2 + 4096), &obuf))) {
+                IMFSample_AddBuffer(ob.pSample, obuf);
+                IMFMediaBuffer_Release(obuf);
+            }
+        }
+        DWORD status = 0;
+        hr = IMFTransform_ProcessOutput(d->mft, 0, 1, &ob, &status);
+        if (ob.pEvents) IMFCollection_Release(ob.pEvents);
+        if (hr == MF_E_TRANSFORM_STREAM_CHANGE) { if (ob.pSample) IMFSample_Release(ob.pSample); d->typed = false; continue; }
+        if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) { if (ob.pSample) IMFSample_Release(ob.pSample); break; }
+        if (FAILED(hr) || !ob.pSample) {
+            mf_hr("decoder ProcessOutput", hr);
+            if (ob.pSample) IMFSample_Release(ob.pSample);
+            if (last) IMFSample_Release(last);
+            return -1;
+        }
+        if (last) IMFSample_Release(last);
+        last = ob.pSample;
+    }
+    if (!last) return 1;
+    IMFMediaBuffer *mb = NULL;
+    BYTE *p = NULL;
+    DWORD plen = 0;
+    int r = -1;
+    if (SUCCEEDED(IMFSample_ConvertToContiguousBuffer(last, &mb)) && SUCCEEDED(IMFMediaBuffer_Lock(mb, &p, NULL, &plen))) {
+        /* (the decoder's NV12: rows padded to 16, the pitch what the buffer's size gives) */
+        int ah = d->ah > d->h ? d->ah : (d->h + 15) & ~15;
+        int pitch = (int)(plen * 2 / 3) / (ah ? ah : 1);
+        if (pitch < d->w) pitch = d->w;
+        int rows = (int)(plen * 2 / 3) / pitch;
+        if ((size_t)pitch * rows * 3 / 2 <= plen && rows >= d->h) {
+            yr_win_image *im = yr_calloc(1, sizeof *im);
+            im->w = d->w;
+            im->h = d->h;
+            im->rgba = yr_malloc((size_t)d->w * d->h * 4);
+            nv12_rgba(p, p + (size_t)pitch * rows, pitch, d->w, d->h, im->rgba);
+            out->image = im;
+            out->w = (uint16_t)d->w;
+            out->h = (uint16_t)d->h;
+            r = 0;
+        }
+        IMFMediaBuffer_Unlock(mb);
+    }
+    if (mb) IMFMediaBuffer_Release(mb);
+    IMFSample_Release(last);
+    return r;
+}
+
+void yr_vdec_release(yr_vpic *p) {
+    if (p && p->image) { yr_image_release(p->image); p->image = NULL; }
+}
+
+bool yr_vpic_rgba(const yr_vpic *p, uint8_t *out, size_t cap) {
+    yr_win_image *im = p->image;
+    if (!im || !im->rgba || cap < (size_t)im->w * im->h * 4) return false;
+    memcpy(out, im->rgba, (size_t)im->w * im->h * 4);
+    return true;
+}
+
+void yr_vdec_close(yr_vdec *d) {
+    if (!d) return;
+    dec_drop(d);
+    free(d->annexb);
+    free(d);
+}

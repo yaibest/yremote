@@ -2,7 +2,7 @@
 
 [计划总览](README.md) · 设计：[画面](../design/video.md)、[被控端](../design/host.md)、[输入](../design/input.md)
 
-**状态**：未开始。前置：第 3 批。实机：102windev（`ssh 102windev`）；还要一台 AMD 或 Intel 显卡的 Windows（向用户要）。
+**状态**：进行中（2026-12-19）：步 1 完成；步 2 做了 Desktop Duplication；步 3 做了 Media Foundation（Intel）；步 4 编译过、没在真实输入上验；步 5 界面能跑（RGBA 上传）。没做的和卡住的见 `docs/blockers.md` 的 4 / *。前置：第 3 批。实机：102windev（`ssh 102windev`）；还要一台 AMD 或 Intel 显卡的 Windows（向用户要）。
 
 ## 目标
 

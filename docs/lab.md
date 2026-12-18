@@ -82,9 +82,26 @@
 - **E4、E6**：VideoToolbox 的低延迟模式下 `MaxAllowedFrameQP` 和 `DataRateLimits` 都不起作用（QP 封顶只多丢几帧，字照样糊；单帧上限被无视）。
 - **帧率是唯一管用的杠杆**：1080p60 在 4–8 Mbit/s 之间有一个悬崖（21 dB → 45 dB）；同样 4 Mbit/s 降到 30 fps 就是 44 dB。`policy.h` 的每像素比特数门限改成 0.05（画质优先）/ 0.03（流畅），主机按它降到 30 为止，再往下只在 libnpf 报 `capacity_short` 时。
 
+## Windows（102windev，Intel UHD，2026-12-19）
+
+Media Foundation 的硬件编码器（Intel 的 QSV 在它后面）、系统的解码器、DXGI Desktop Duplication。都在本机回环上测（Mac 和 102windev 之间不通 UDP，见 `docs/blockers.md`）。
+
+| 项 | 结果 |
+|---|---|
+| 单元测试（17 项，含 `video_codec`） | 全过。H.264：90 帧编出 90，解出 85（丢 5 帧之后的补帧是 IDR）；HEVC 同样能解，但慢一帧（见下） |
+| 合成画面 1080p，回环 10 s | 431 / 432 解码，截屏到解码完 p50 25 ms、p95 31 ms；收到到解码完 p50 16 ms（软件解码 + NV12 转 RGBA） |
+| 真实截屏（DXGI，控制台会话里起），静止的桌面 | 20 帧全解，截屏到解码完 p50 25 ms；第一帧在不动的屏幕上也到（打开后第一次取到的那帧算变化） |
+| 界面（`YRemote.exe`，回环连实验台） | 画面、中文（微软雅黑）、状态条 16 ms；`cui_image_wrap` 在 D3D12 上返回 0，走 RGBA 上传 |
+
+- **Intel 的编码器每帧都带一遍 PPS**：原样当“参数集”发出去，解码器每帧都以为参数变了、重建一次，只能解出关键帧。编码端只在关键帧或参数真的变了时才发。
+- **系统的 HEVC 解码器（HEVCVideoExtension）没有低延迟开关**（没有 `ICodecAPI`），每张图都晚一帧出来；H.264 的解码器设了 `CODECAPI_AVLowLatencyMode` 就一帧一出。所以 Windows 控制端的能力里 HEVC 标成“不适合实时看”，挑编码时选 H.264。硬件解码（DXVA）留到第 4 批步 5 的后半。
+- 解码器输出的高度按 16 行对齐（1080 → 1088），按 `MF_MT_MINIMUM_DISPLAY_APERTURE` 裁掉，不然底下有一条绿边。
+- 合成画面只到 42 fps：编码一帧 8.6 ms，加上合成画面自己的绘制；真实截屏只在变化时出帧，不受影响。没再往下查。
+- Media Foundation 这层没做 LTR：恢复一律用关键帧（48–100 KB），E1 的小补帧要 NVENC / AMF 自己的接口或 `CODECAPI_AVEncVideoLTRBufferControl`，要 NVIDIA 或 AMD 的机器（`docs/blockers.md`）。
+
 ## 还没做的实验
 
 - **E3（4:4:4）**：ScreenCaptureKit 不出 4:4:4，这个 SDK 里也没有 HEVC 4:4:4 的 profile 常量；要先把 BGRA 转成 4:4:4 的 YUV（`VTPixelTransferSession`）再喂编码器，并从 SPS 读出 chroma_format_idc 确认。放到第 2 批做画质时再试；在那之前只报 4:2:0。
 - **E5（停下补清晰）**：截屏只在变化时出帧已经有了；“停下 100 ms 后补一帧低 QP 的”要 QP 可控，而 E4 说明低延迟模式下 QP 控制不起作用：改用“停下后用更高码率补一帧”的办法，第 2 批做。
 - **E9（FEC 比例）**：P0 已经比过“自动”和“强制开”（强制开明显好）；比例 10 / 20% 按档位定；按实测丢包率动态调要 libnpf 在流开着时改比例（现在只在开流时定），留到需要时再看。
-- **E8**：要 Windows、iOS、Android 的机器（第 4 批起）。
+- **E8**：Windows（Intel 核显）的部分见上：H.264 硬件编、系统解码，HEVC 能编能解但解码慢一帧；iOS、Android 要那两种机器。
