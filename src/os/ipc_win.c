@@ -23,6 +23,7 @@ struct yr_ipc {
 
 struct yr_ipc_listener {
     char name[256];
+    bool first_made;             /* the first instance was made with FILE_FLAG_FIRST_PIPE_INSTANCE */
     SECURITY_ATTRIBUTES sa;
     PSECURITY_DESCRIPTOR sd;
     HANDLE stop;
@@ -75,10 +76,17 @@ static yr_ipc *wrap(HANDLE h, bool server) {
 yr_ipc *yr_ipc_accept(yr_ipc_listener *l) {
     for (;;) {
         if (WaitForSingleObject(l->stop, 0) == WAIT_OBJECT_0) return NULL;
-        HANDLE h = CreateNamedPipeA(l->name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+        /* (the first instance must be ours: a pipe of this name made before, by anyone, fails it: no squatting) */
+        DWORD first = l->first_made ? 0 : FILE_FLAG_FIRST_PIPE_INSTANCE;
+        HANDLE h = CreateNamedPipeA(l->name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | first,
                                     PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                                     PIPE_UNLIMITED_INSTANCES, PIPE_BUF_BYTES, PIPE_BUF_BYTES, 0, &l->sa);
-        if (h == INVALID_HANDLE_VALUE) { Sleep(100); continue; }
+        if (h == INVALID_HANDLE_VALUE) {
+            if (!l->first_made) return NULL;   /* (someone holds the name: refuse to serve on it) */
+            Sleep(100);
+            continue;
+        }
+        l->first_made = true;
         OVERLAPPED ov;
         memset(&ov, 0, sizeof ov);
         ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
@@ -176,3 +184,5 @@ void yr_ipc_close(yr_ipc *p) {
     CloseHandle(p->wev);
     free(p);
 }
+
+bool yr_ipc_peer_is_console_agent(yr_ipc *p) { return yr_ipc_peer_ok(p); }   /* (the session process is SYSTEM here) */

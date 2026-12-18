@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 int yr_mkdir(const char *path) { return mkdir(path, 0700) == 0 || errno == EEXIST ? 0 : -1; }
 FILE *yr_fopen(const char *path, const char *mode) { return fopen(path, mode); }
@@ -53,4 +54,10 @@ int yr_copy_tree(const char *from, const char *to, int overwrite) {
     }
     closedir(d);
     return rc;
+}
+
+int yr_dir_lock_system(const char *path) {
+    if (yr_mkdir(path) != 0) return -1;
+    if (geteuid() == 0 && chown(path, 0, 0) != 0) return -1;
+    return chmod(path, 0700);
 }

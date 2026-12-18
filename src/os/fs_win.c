@@ -4,6 +4,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
 #include "base/util.h"
 #include <stdlib.h>
 #include <wchar.h>
@@ -77,4 +79,21 @@ int yr_copy_tree(const char *from, const char *to, int overwrite) {
     } while (FindNextFileW(h, &fd));
     FindClose(h);
     return rc;
+}
+
+int yr_dir_lock_system(const char *path) {
+    if (yr_mkdir(path) != 0) return -1;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorA("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", SDDL_REVISION_1, &sd, NULL))
+        return -1;
+    PACL dacl = NULL;
+    BOOL present = FALSE, def = FALSE;
+    GetSecurityDescriptorDacl(sd, &present, &dacl, &def);
+    wchar_t *w = wide(path);
+    DWORD rc = w ? SetNamedSecurityInfoW(w, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, NULL,
+                                         NULL, dacl, NULL)
+                 : ERROR_INVALID_PARAMETER;
+    free(w);
+    LocalFree(sd);
+    return rc == ERROR_SUCCESS ? 0 : -1;
 }

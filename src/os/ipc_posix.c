@@ -11,6 +11,11 @@
 #include <sys/types.h>
 #include <sys/un.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <libproc.h>
+#include <mach-o/dyld.h>
+#include <sys/ucred.h>
+#endif
 
 struct yr_ipc { int fd; };
 struct yr_ipc_listener { int fd, wake[2]; char path[108]; };   /* wake: a self-pipe that ends poll */
@@ -24,7 +29,6 @@ static bool addr_of(const char *name, struct sockaddr_un *a, char *err, size_t e
 }
 
 yr_ipc_listener *yr_ipc_listen(const char *name, bool system_only, char *err, size_t errcap) {
-    (void)system_only;   /* (the file's mode and yr_ipc_peer_ok: root or this user) */
     struct sockaddr_un a;
     if (!addr_of(name, &a, err, errcap)) return NULL;
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -34,7 +38,7 @@ yr_ipc_listener *yr_ipc_listen(const char *name, bool system_only, char *err, si
     int r = bind(fd, (struct sockaddr *)&a, sizeof a);
     umask(old);
     if (r < 0 || listen(fd, 4) < 0) { yr_snprintf(err, errcap, "bind %s: %s", name, strerror(errno)); close(fd); return NULL; }
-    chmod(name, 0600);
+    chmod(name, system_only ? 0666 : 0600);   /* (system_only: every peer checked by who and what it is) */
     yr_ipc_listener *l = yr_calloc(1, sizeof *l);
     l->fd = fd;
     if (pipe(l->wake) < 0) { yr_snprintf(err, errcap, "pipe: %s", strerror(errno)); close(fd); free(l); return NULL; }
@@ -139,4 +143,22 @@ void yr_ipc_close(yr_ipc *p) {
     if (!p) return;
     close(p->fd);
     free(p);
+}
+
+bool yr_ipc_peer_is_console_agent(yr_ipc *p) {
+#ifdef __APPLE__
+    uid_t uid;
+    gid_t gid;
+    if (getpeereid(p->fd, &uid, &gid) < 0) return false;
+    struct stat st;
+    if (stat("/dev/console", &st) != 0 || st.st_uid != uid) return false;   /* (the person at the console) */
+    pid_t pid = 0;
+    socklen_t pl = sizeof pid;
+    if (getsockopt(p->fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pl) != 0 || pid <= 0) return false;
+    char theirs[PROC_PIDPATHINFO_MAXSIZE], mine[PROC_PIDPATHINFO_MAXSIZE];
+    if (proc_pidpath(pid, theirs, sizeof theirs) <= 0 || proc_pidpath(getpid(), mine, sizeof mine) <= 0) return false;
+    return strcmp(theirs, mine) == 0;   /* (this same program: a LaunchAgent of ours, not any process of the person) */
+#else
+    return yr_ipc_peer_ok(p);
+#endif
 }

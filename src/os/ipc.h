@@ -13,7 +13,9 @@
 typedef struct yr_ipc yr_ipc;
 typedef struct yr_ipc_listener yr_ipc_listener;
 
-/* system_only: only root / SYSTEM may connect (the service's pipe for its session process) */
+/* system_only: only root / SYSTEM may connect (the service's pipe for its session process). POSIX: the socket is
+ * 0600 when system_only is false (this user); 0666 when it is true and the peer is checked instead
+ * (yr_ipc_peer_is_console_agent: launchd's agents run as the person, not root) */
 yr_ipc_listener *yr_ipc_listen(const char *name, bool system_only, char *err, size_t errcap);
 /* the next peer (blocks), NULL when the listener was closed */
 yr_ipc *yr_ipc_accept(yr_ipc_listener *l);
@@ -26,6 +28,9 @@ int yr_ipc_read(yr_ipc *p, void *buf, size_t len);
 int yr_ipc_write(yr_ipc *p, const void *buf, size_t len);
 /* the peer is root / SYSTEM, or the same user as this process */
 bool yr_ipc_peer_ok(yr_ipc *p);
+/* POSIX: the peer runs as the user logged in at the console and is this same program (a LaunchAgent of ours in the
+ * person's session, host.md); Windows: as yr_ipc_peer_ok */
+bool yr_ipc_peer_is_console_agent(yr_ipc *p);
 void yr_ipc_shutdown(yr_ipc *p);   /* ends blocked reads and writes (any thread); yr_ipc_close after */
 void yr_ipc_close(yr_ipc *p);
 

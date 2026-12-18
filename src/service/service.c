@@ -1,6 +1,7 @@
 #include "service/service.h"
 #include "service/conf.h"
 #include "base/util.h"
+#include "os/fs.h"
 #include "os/ipc.h"
 #include "os/proc.h"
 #include "os/time.h"
@@ -56,6 +57,7 @@ void yr_service_stop(void) {
 typedef struct {
     yr_relay *relay;
     yr_ipc_listener *l;
+    bool console_agents;          /* (macOS as root: the person's LaunchAgent connects) */
 } acceptor;
 
 static void accept_run(void *arg) {
@@ -63,7 +65,8 @@ static void accept_run(void *arg) {
     for (;;) {
         yr_ipc *p = yr_ipc_accept(a->l);
         if (!p) break;
-        if (!yr_ipc_peer_ok(p)) { yr_ipc_close(p); continue; }   /* (not SYSTEM / root, not this user) */
+        bool ok = yr_ipc_peer_ok(p) || (a->console_agents && yr_ipc_peer_is_console_agent(p));
+        if (!ok) { yr_ipc_close(p); continue; }   /* (not SYSTEM / root, not this user, not our agent at the console) */
         yr_relay_attach(a->relay, p);
     }
 }
@@ -80,6 +83,7 @@ static void slog(const char *fmt, ...) {
 
 int yr_service_run(const yr_service_opts *o) {
     uv_once(&S.once, s_init);
+    if (o->system_only && yr_dir_lock_system(o->dir) != 0) { slog("cannot lock the folder %s to the system", o->dir); return 1; }
     yr_conf c;
     if (!yr_conf_load(o->dir, &c)) { slog("cannot use the folder %s", o->dir); return 1; }
     uint8_t psk[32];
@@ -99,7 +103,10 @@ int yr_service_run(const yr_service_opts *o) {
     yr_conf_agent_pipe(c.dir, pipe, sizeof pipe);
     yr_ipc_listener *l = yr_ipc_listen(pipe, o->system_only, err, sizeof err);
     if (!l) { slog("the pipe: %s", err); yr_relay_close(relay); yr_conf_free(&c); return 1; }
-    acceptor a = { relay, l };
+    acceptor a = { relay, l, false };
+#ifdef __APPLE__
+    a.console_agents = o->system_only;
+#endif
     uv_thread_t at;
     uv_thread_create(&at, accept_run, &a);
     if (o->verbose) slog("up: %s, direct port %d", pipe, nc.direct_port);

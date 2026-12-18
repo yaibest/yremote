@@ -25,4 +25,4 @@
 | 5 / 4 | 切换用户、注销、RDP、重启后的自动恢复：代码按控制台会话的变化重起会话进程，但每一种都没实测（要在 102windev 上切换用户、重启） | 用户同意重启 102windev，或一台虚拟机 | 服务开机自启（延迟启动）、崩溃后由服务管理器重起 |
 | 5 / 5 | macOS 的 LaunchDaemon / LaunchAgent：plist 写了、没装过（要 root）；登录窗口（LoginWindow）的会话进程没做 | 用户：`sudo YRemote --install-service` 一次，并给屏幕录制、辅助功能权限 | `yremote-lab service` 在本机跑通了同一套服务和管道 |
 | 5 / 6 | 安装包（Windows 的安装程序装服务、macOS 的 pkg 装 plist） | 第 6 批的打包一起做（照 ycode 的打包） | 命令行 `--install-service` / `--uninstall-service` |
-| 5 / 7 | 安全审查：没做正式的审查记录 | 见下一次提交的 `docs/security-review.md` | — |
+| 5 / 7 | 安全审查做了（`docs/security-review.md`），修了 3 个问题；留下的：会话进程是 SYSTEM 又解析网络输入、macOS 会话进程读不到服务目录的设置、管道没有一次性令牌、临时码的防社工文案、`SendSAS` | 前两项是下一步的工作量；文案等平台型号 | 解析都有上限和 fuzz；服务模式没有访问密码就拒绝 |

@@ -572,7 +572,18 @@ static int service_command(int argc, char **argv) {
         char user[1100], self[1024];
         const char *home = getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE");
         yr_snprintf(user, sizeof user, "%s/.yremote", home ? home : ".");
-        if (yr_exists(user) && yr_copy_tree(user, dir, 0) != 0) fprintf(stderr, "yremote: some of %s was not copied to %s\n", user, dir);
+        /* a folder already there with no service: anyone may have made it (ProgramData lets users): set aside, never
+         * read (a planted access password or key would let them in) */
+        if (yr_exists(dir) && !yr_svc_installed(SVC_NAME)) {
+            char aside[1200];
+            uint8_t r[4];
+            yr_random(r, sizeof r);
+            yr_snprintf(aside, sizeof aside, "%s.old-%02x%02x%02x%02x", dir, r[0], r[1], r[2], r[3]);
+            if (yr_rename(dir, aside) != 0) { fprintf(stderr, "yremote: %s is there and cannot be set aside\n", dir); return 1; }
+            fprintf(stderr, "yremote: the folder that was there is now %s\n", aside);
+        }
+        if (yr_dir_lock_system(dir) != 0) { fprintf(stderr, "yremote: cannot make %s for the system only\n", dir); return 1; }
+        if (yr_exists(user) && yr_copy_tree(user, dir, 1) != 0) fprintf(stderr, "yremote: some of %s was not copied to %s\n", user, dir);
         if (!yr_self_path(self, sizeof self) || !yr_svc_install(SVC_NAME, "YRemote", self, err, sizeof err)) {
             fprintf(stderr, "yremote: cannot install the service: %s\n", err);
             return 1;
