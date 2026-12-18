@@ -1,0 +1,192 @@
+#include "unit.h"
+#include "proto/caps.h"
+#include "proto/frame.h"
+#include "proto/input.h"
+#include "proto/msg.h"
+
+#include <stdlib.h>
+
+typedef struct { int n; uint16_t types[16]; size_t lens[16]; } got;
+
+static int on_msg(void *u, const yr_msg *m) {
+    got *g = u;
+    if (g->n < 16) { g->types[g->n] = m->type; g->lens[g->n] = m->len; }
+    g->n++;
+    return 0;
+}
+
+void test_proto_msg_reader(void) {
+    uint8_t buf[256];
+    size_t a = yr_ping_put(buf, sizeof buf, YR_MSG_PING, 42);
+    size_t b = yr_u8_put(buf + a, sizeof buf - a, YR_MSG_KEY_REQ, 3);
+    CHECK(a == 16 && b == 9);
+    /* byte by byte: two messages, in order */
+    yr_msg_reader r;
+    yr_msg_reader_init(&r);
+    got g = { 0 };
+    for (size_t i = 0; i < a + b; i++) CHECK_EQ(yr_msg_feed(&r, buf + i, 1, on_msg, &g), 0);
+    CHECK(g.n == 2 && g.types[0] == YR_MSG_PING && g.types[1] == YR_MSG_KEY_REQ && g.lens[1] == 1);
+    /* a length out of range: the reader fails and stays failed */
+    uint8_t bad[8] = { 0xff, 0xff, 0xff, 0x7f, 1, 0, 0, 0 };
+    CHECK_EQ(yr_msg_feed(&r, bad, 8, on_msg, &g), -1);
+    CHECK_EQ(yr_msg_feed(&r, buf, a, on_msg, &g), -1);
+    yr_msg_reader_free(&r);
+    /* the largest message passes, one byte more does not fit in put */
+    uint8_t *big = calloc(1, YR_MSG_MAX + 16), *body = calloc(1, YR_MSG_MAX);
+    CHECK(yr_msg_put(big, YR_MSG_MAX + 16, YR_MSG_HELLO, 0, body, YR_MSG_MAX - 4) == YR_MSG_MAX + 4);
+    CHECK(yr_msg_put(big, YR_MSG_MAX + 16, YR_MSG_HELLO, 0, body, YR_MSG_MAX - 3) == 0);
+    yr_msg_reader_init(&r);
+    g.n = 0;
+    CHECK_EQ(yr_msg_feed(&r, big, YR_MSG_MAX + 4, on_msg, &g), 0);
+    CHECK_EQ(g.n, 1);
+    yr_msg_reader_free(&r);
+    free(big);
+    free(body);
+}
+
+static bool one(const uint8_t *buf, size_t n, yr_msg *m) {
+    /* the single message in buf, parsed by hand */
+    if (n < YR_MSG_HEAD) return false;
+    m->type = (uint16_t)(buf[4] | buf[5] << 8);
+    m->flags = 0;
+    m->body = buf + YR_MSG_HEAD;
+    m->len = n - YR_MSG_HEAD;
+    return true;
+}
+
+void test_proto_msg_bodies(void) {
+    uint8_t buf[4096];
+    yr_msg m;
+    yr_ltr_ack a = { 2, 0xdeadbeef }, a2;
+    CHECK(one(buf, yr_ltr_ack_put(buf, sizeof buf, &a), &m) && yr_ltr_ack_get(&m, &a2));
+    CHECK(a2.stream == 2 && a2.token == 0xdeadbeef);
+    yr_loss l = { 1, 77, YR_LOSS_DECODE }, l2;
+    CHECK(one(buf, yr_loss_put(buf, sizeof buf, &l), &m) && yr_loss_get(&m, &l2));
+    CHECK(l2.last == 77 && l2.reason == YR_LOSS_DECODE);
+    CHECK(!yr_ltr_ack_get(&m, &a2));   /* (wrong type) */
+    static yr_frame_acks fa, fb;
+    fa.stream = 1; fa.n = 3;
+    for (int i = 0; i < 3; i++) { fa.a[i].frame = (uint32_t)(10 + i); fa.a[i].ms = (uint32_t)(1000 + i); }
+    CHECK(one(buf, yr_frame_acks_put(buf, sizeof buf, &fa), &m) && yr_frame_acks_get(&m, &fb));
+    CHECK(fb.n == 3 && fb.a[2].frame == 12 && fb.a[2].ms == 1002);
+    m.len -= 1;   /* truncated */
+    CHECK(!yr_frame_acks_get(&m, &fb));
+}
+
+void test_proto_frame(void) {
+    uint8_t buf[256];
+    static const uint8_t ps[] = { 0, 0, 0, 1, 0x67, 1, 2 };
+    yr_frame f = { 0 };
+    f.frame = 9; f.t_capture = 1000; f.t_encoded = 7000; f.w = 1920; f.h = 1080;
+    f.codec = YR_CODEC_HEVC; f.chroma = YR_CHROMA_444;
+    f.flags = YR_FF_KEY | YR_FF_STANDALONE | YR_FF_LTR | YR_FF_PARAMS | YR_FF_INPUT;
+    f.ltr_token = 5; f.input_seq = 33; f.params = ps; f.params_len = sizeof ps;
+    size_t h = yr_frame_head_put(buf, sizeof buf, &f);
+    CHECK(h == YR_FRAME_HEAD_MIN + 4 + 4 + 2 + sizeof ps);
+    memcpy(buf + h, "BITS", 4);
+    yr_frame g;
+    CHECK(yr_frame_parse(buf, h + 4, &g));
+    CHECK(g.frame == 9 && g.t_encoded == 7000 && g.w == 1920 && g.ltr_token == 5 && g.input_seq == 33);
+    CHECK(g.params_len == sizeof ps && !memcmp(g.params, ps, sizeof ps) && g.data_len == 4 && !memcmp(g.data, "BITS", 4));
+    CHECK(!yr_frame_parse(buf, h, &g));            /* no bitstream */
+    for (size_t cut = 0; cut < h; cut++) CHECK(!yr_frame_parse(buf, cut, &g));
+    buf[0] ^= 1;
+    CHECK(!yr_frame_parse(buf, h + 4, &g));        /* magic */
+    buf[0] ^= 1;
+    yr_frame bad = f;
+    bad.flags = YR_FF_KEY;                          /* a key frame not standalone */
+    CHECK(yr_frame_head_put(buf, sizeof buf, &bad) == 0);
+    bad = f; bad.flags |= YR_FF_REF_LTR;            /* LTR and REF_LTR */
+    CHECK(yr_frame_head_put(buf, sizeof buf, &bad) == 0);
+    bad = f; bad.w = 0;
+    CHECK(yr_frame_head_put(buf, sizeof buf, &bad) == 0);
+}
+
+void test_proto_cursor(void) {
+    uint8_t px[4 * 4 * 4] = { 0 }, buf[256];
+    yr_cursor c = { YR_CUR_SHAPE, 7, 4, 4, 1, 2, px, 0, 0, 0 }, d;
+    size_t n = yr_cursor_put(buf, sizeof buf, &c);
+    CHECK(n == 1 + 12 + sizeof px);
+    CHECK(yr_cursor_parse(buf, n, &d) && d.id == 7 && d.w == 4 && d.hot_y == 2 && d.rgba);
+    CHECK(!yr_cursor_parse(buf, n - 1, &d));
+    buf[n] = 0;
+    CHECK(!yr_cursor_parse(buf, n + 1, &d));        /* (a byte too many) */
+    c.hot_x = 4;                                    /* (outside) */
+    n = yr_cursor_put(buf, sizeof buf, &c);
+    CHECK(!yr_cursor_parse(buf, n, &d));
+    yr_cursor p = { YR_CUR_POS, 0, 0, 0, 0, 0, NULL, 1, 30000, 40000 };
+    n = yr_cursor_put(buf, sizeof buf, &p);
+    CHECK(yr_cursor_parse(buf, n, &d) && d.display == 1 && d.y == 40000);
+}
+
+void test_proto_input(void) {
+    uint8_t buf[2048];
+    yr_msg m;
+    yr_input e = { 0 }, g;
+    e.type = YR_IN_KEY; e.seq = 5; e.ms = 99; e.usage = 0x04; e.down = 1;
+    CHECK(one(buf, yr_input_put(buf, sizeof buf, &e), &m) && yr_input_get(&m, &g));
+    CHECK(g.usage == 4 && g.down == 1 && g.seq == 5);
+    e.type = YR_IN_TEXT; e.text = "\xe4\xbd\xa0\xe5\xa5\xbd"; e.text_len = 6;
+    CHECK(one(buf, yr_input_put(buf, sizeof buf, &e), &m) && yr_input_get(&m, &g));
+    CHECK(g.text_len == 6 && !memcmp(g.text, e.text, 6));
+    e.text_len = 5;                                 /* (cut inside 好) */
+    CHECK(yr_input_put(buf, sizeof buf, &e) == 0);
+    e.type = YR_IN_WHEEL; e.dx = 0; e.dy = -240; e.precise = 0;
+    CHECK(one(buf, yr_input_put(buf, sizeof buf, &e), &m) && yr_input_get(&m, &g) && g.dy == -240);
+    e.type = YR_IN_BUTTON; e.button = 9;
+    CHECK(yr_input_put(buf, sizeof buf, &e) == 0);
+    m.type = YR_MSG_INPUT_LAST;                     /* unknown */
+    CHECK(!yr_input_get(&m, &g));
+}
+
+void test_proto_caps(void) {
+    char js[4096];
+    yr_hello h = { 0 }, h2;
+    h.v = 1;
+    strcpy(h.app, "yremote 0.1");
+    strcpy(h.name, "\xe5\xae\xb6\xe9\x87\x8c\xe7\x9a\x84 Mac");   /* "家里的 Mac" */
+    h.want = YR_PERM_VIEW | YR_PERM_CONTROL;
+    h.decode[0] = (yr_codec_cap){ YR_CODEC_HEVC, YR_CHROMA_444, 3840, 2160, 60, true };
+    h.decode[1] = (yr_codec_cap){ YR_CODEC_H264, YR_CHROMA_420, 4096, 2160, 60, true };
+    h.ndecode = 2;
+    h.screen_w = 2560; h.screen_h = 1600; h.scale = 2;
+    h.auth = YR_AUTH_PASSWORD;
+    strcpy(h.proof, "abc");
+    CHECK(yr_hello_json(&h, js, sizeof js) > 0);
+    CHECK(yr_hello_parse(js, strlen(js), &h2));
+    CHECK(h2.v == 1 && !strcmp(h2.name, h.name) && h2.want == h.want && h2.ndecode == 2);
+    CHECK(h2.decode[0].chroma == YR_CHROMA_444 && h2.decode[1].codec == YR_CODEC_H264 && h2.auth == YR_AUTH_PASSWORD);
+    CHECK(!yr_hello_parse("{}", 2, &h2));           /* (no version) */
+    CHECK(!yr_hello_parse("[1]", 3, &h2));
+    const char *odd = "{\"v\":1,\"decode\":[{\"c\":\"mpeg2\"},{\"c\":\"hevc\",\"ch\":422},{\"c\":\"h264\",\"w\":99999}],\"want\":[\"view\",7,\"x\"]}";
+    CHECK(yr_hello_parse(odd, strlen(odd), &h2));
+    CHECK(h2.ndecode == 1 && h2.decode[0].w == 1920 && h2.want == YR_PERM_VIEW);   /* (bad ones dropped, sizes defaulted) */
+    yr_welcome w = { 0 }, w2;
+    w.v = 1; w.grant = YR_PERM_VIEW; w.codec = YR_CODEC_HEVC; w.chroma = YR_CHROMA_420;
+    w.displays[0] = (yr_display){ 0, 0, 0, 2560, 1600, 2, true };
+    w.displays[1] = (yr_display){ 1, 2560, 0, 1920, 1080, 1, false };
+    w.ndisplays = 2;
+    CHECK(yr_welcome_json(&w, js, sizeof js) > 0 && yr_welcome_parse(js, strlen(js), &w2));
+    CHECK(w2.ndisplays == 2 && w2.displays[1].x == 2560 && w2.displays[0].main && w2.codec == YR_CODEC_HEVC);
+    yr_view v = { 1, 1280, 720, true, true }, v2;
+    CHECK(yr_view_json(&v, js, sizeof js) > 0 && yr_view_parse(js, strlen(js), &v2));
+    CHECK(v2.display == 1 && v2.w == 1280 && v2.pause && v2.quality);
+    CHECK(!yr_view_parse("{\"display\":99}", 14, &v2));
+}
+
+void test_proto_codec_pick(void) {
+    yr_codec_cap enc[] = { { YR_CODEC_H264, YR_CHROMA_420, 4096, 2304, 60, true },
+                           { YR_CODEC_HEVC, YR_CHROMA_420, 4096, 2304, 60, true },
+                           { YR_CODEC_HEVC, YR_CHROMA_444, 4096, 2304, 60, true },
+                           { YR_CODEC_VP9, YR_CHROMA_420, 1920, 1080, 30, false } };
+    yr_codec_cap mac[] = { { YR_CODEC_HEVC, YR_CHROMA_444, 3840, 2160, 60, true }, { YR_CODEC_H264, YR_CHROMA_420, 4096, 2304, 60, true } };
+    yr_codec_cap amd[] = { { YR_CODEC_HEVC, YR_CHROMA_420, 3840, 2160, 120, true }, { YR_CODEC_H264, YR_CHROMA_420, 4096, 2304, 60, true } };
+    yr_codec_cap soft[] = { { YR_CODEC_VP9, YR_CHROMA_420, 1920, 1080, 60, false }, { YR_CODEC_H264, YR_CHROMA_420, 1920, 1080, 60, false } };
+    uint16_t w, h, fps;
+    CHECK_EQ(yr_codec_pick(enc, 4, mac, 2, &w, &h, &fps), 2);   /* HEVC 4:4:4 */
+    CHECK(w == 3840 && h == 2160 && fps == 60);
+    CHECK_EQ(yr_codec_pick(enc, 4, amd, 2, &w, &h, &fps), 1);   /* HEVC 4:2:0 */
+    CHECK_EQ(yr_codec_pick(enc, 4, soft, 2, &w, &h, &fps), 3);  /* VP9 in software: no software H.264 decoder */
+    CHECK(fps == 30);
+    CHECK_EQ(yr_codec_pick(enc, 2, soft, 2, &w, &h, &fps), -1);
+}

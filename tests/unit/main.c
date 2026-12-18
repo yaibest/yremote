@@ -1,0 +1,44 @@
+/* yremote_unit [name ...]: runs every test, or the ones named. Exits 1 when a check failed. */
+#include "unit.h"
+
+#include <stdbool.h>
+
+int unit_failures, unit_checks;
+
+#define TESTS(X)          \
+    X(base_utf8)          \
+    X(base_buf)           \
+    X(base_ring)          \
+    X(proto_msg_reader)   \
+    X(proto_msg_bodies)   \
+    X(proto_frame)        \
+    X(proto_cursor)       \
+    X(proto_input)        \
+    X(proto_caps)         \
+    X(proto_codec_pick)   \
+    X(policy_tier)        \
+    X(policy_rate)        \
+    X(policy_ltr)         \
+    X(policy_vstate)
+
+#define DECL(n) void test_##n(void);
+TESTS(DECL)
+
+int main(int argc, char **argv) {
+    struct { const char *name; void (*fn)(void); } all[] = {
+#define ROW(n) { #n, test_##n },
+        TESTS(ROW)
+    };
+    int ran = 0;
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
+        bool want = argc < 2;
+        for (int k = 1; k < argc; k++) want |= !strcmp(argv[k], all[i].name);
+        if (!want) continue;
+        int before = unit_failures;
+        all[i].fn();
+        printf("%-22s %s\n", all[i].name, unit_failures == before ? "ok" : "FAILED");
+        ran++;
+    }
+    printf("%d tests, %d checks, %d failures\n", ran, unit_checks, unit_failures);
+    return unit_failures ? 1 : 0;
+}

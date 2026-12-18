@@ -1,0 +1,23 @@
+/* The message reader and every fixed body (proto/msg.h, input.h): bytes as a channel would bring them, in pieces. */
+#include "proto/input.h"
+#include "proto/msg.h"
+
+static int each(void *u, const yr_msg *m) {
+    (void)u;
+    yr_ltr_ack a; yr_loss l; uint64_t t; uint8_t b; uint32_t w; yr_input e;
+    static yr_frame_acks fa;
+    yr_ltr_ack_get(m, &a); yr_loss_get(m, &l); yr_frame_acks_get(m, &fa); yr_ping_get(m, &t);
+    yr_u8_get(m, &b); yr_u32_get(m, &w); yr_input_get(m, &e);
+    return m->type == 0xffff ? -1 : 0;
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
+    yr_msg_reader r;
+    yr_msg_reader_init(&r);
+    size_t step = n ? (size_t)d[0] % 7 + 1 : 1;   /* (pieces of 1..7 bytes, then the rest at once) */
+    size_t at = 0;
+    for (int i = 0; i < 8 && at < n; i++) { size_t k = n - at < step ? n - at : step; yr_msg_feed(&r, d + at, k, each, NULL); at += k; }
+    if (at < n) yr_msg_feed(&r, d + at, n - at, each, NULL);
+    yr_msg_reader_free(&r);
+    return 0;
+}

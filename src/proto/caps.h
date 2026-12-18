@@ -1,0 +1,84 @@
+/* The JSON messages: hello (viewer -> host, also the service request's body), welcome, displays, view, tier
+ * (docs/design/transport.md). Parsing trusts nothing: sizes, counts and strings are bounded, unknown fields ignored. */
+#ifndef YR_CAPS_H
+#define YR_CAPS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define YR_PROTO "yremote/1"
+#define YR_PROTO_VERSION 1
+#define YR_DECODE_MAX 16      /* decode abilities in a hello; more are ignored */
+#define YR_DISPLAYS_MAX 8     /* displays in a welcome / displays; more are ignored */
+#define YR_APP_MAX 64
+#define YR_NAME_MAX 128
+#define YR_PROOF_MAX 256
+
+enum {
+    YR_PERM_VIEW = 1, YR_PERM_CONTROL = 2, YR_PERM_CLIP = 4, YR_PERM_FILE = 8, YR_PERM_AUDIO = 16, YR_PERM_LOGIN = 32,
+    YR_PERM_ALL = 63
+};
+enum { YR_AUTH_NONE = 0, YR_AUTH_CODE = 1, YR_AUTH_ACCOUNT = 2, YR_AUTH_PASSWORD = 3 };
+
+typedef struct {
+    uint8_t codec, chroma;    /* frame.h's YR_CODEC_*, YR_CHROMA_* */
+    uint16_t w, h, fps;       /* the most it does */
+    bool hw;
+} yr_codec_cap;
+
+typedef struct {
+    int v;
+    char app[YR_APP_MAX];
+    char name[YR_NAME_MAX];   /* the viewer's device name, shown in the host's prompt */
+    unsigned want;            /* YR_PERM_* */
+    yr_codec_cap decode[YR_DECODE_MAX];
+    int ndecode;
+    uint16_t screen_w, screen_h;
+    float scale;
+    int auth;                 /* YR_AUTH_* */
+    char proof[YR_PROOF_MAX]; /* base64url: the password challenge's answer (security.md) */
+} yr_hello;
+
+typedef struct {
+    uint8_t id;
+    int32_t x, y;             /* in the host's desktop, pixels */
+    uint16_t w, h;
+    float scale;
+    bool main;
+} yr_display;
+
+typedef struct {
+    int v;
+    char app[YR_APP_MAX];
+    char name[YR_NAME_MAX];   /* the host's name */
+    unsigned grant;
+    uint8_t codec, chroma;
+    yr_display displays[YR_DISPLAYS_MAX];
+    int ndisplays;
+} yr_welcome;
+
+typedef struct {
+    uint8_t display;
+    uint16_t w, h;            /* 0: the display's own size */
+    bool quality;             /* quality first (lower frame rate) rather than smoothness */
+    bool pause;               /* not in front: no video, cursor, audio (app.md "同时连多台") */
+} yr_view;
+
+/* the JSON text into out (NUL ended): its length, 0 when it does not fit */
+size_t yr_hello_json(const yr_hello *h, char *out, size_t cap);
+bool yr_hello_parse(const char *json, size_t len, yr_hello *h);
+size_t yr_welcome_json(const yr_welcome *w, char *out, size_t cap);
+bool yr_welcome_parse(const char *json, size_t len, yr_welcome *w);
+size_t yr_displays_json(const yr_display *d, int n, char *out, size_t cap);
+bool yr_displays_parse(const char *json, size_t len, yr_display *d, int *n);
+size_t yr_view_json(const yr_view *v, char *out, size_t cap);
+bool yr_view_parse(const char *json, size_t len, yr_view *v);
+
+/* The codec both sides do best (video.md "能力协商"): HEVC 4:4:4, HEVC 4:2:0, H.264, VP9; hardware before software at the
+ * same rank. enc: what the host can encode. Returns the index into enc, or -1 when nothing is shared; *w, *h, *fps get
+ * the smaller of the two sides' limits */
+int yr_codec_pick(const yr_codec_cap *enc, int nenc, const yr_codec_cap *dec, int ndec, uint16_t *w, uint16_t *h,
+                  uint16_t *fps);
+
+#endif
