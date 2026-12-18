@@ -18,5 +18,5 @@
 | 4 / 6 | Mac ↔ 102windev 跨机器测试：两台机器之间 UDP 不通（Mac ping 不到 192.168.1.33，ssh 走的是代理），直连的实验台两个方向都连不上 | 用户：让两台在同一个能直通的网络里，或者给平台的 `yremote` 型号（3 / 1）走中转 | Windows 上回环测了被控端和控制端全程（`docs/lab.md` 的“Windows”） |
 | 4 / 3 | NVENC、AMF 自己的接口（超低延迟、LTR / RFI、HEVC 4:4:4）：102windev 只有 Intel 核显 | 一台 NVIDIA、一台 AMD 显卡的 Windows | Media Foundation 的硬件编码器（三家都在它后面）；恢复用关键帧 |
 | 4 / 5 | Windows 控制端：CUI 的 D3D12 不能直接用 D3D11 的纹理（`cui_image_wrap` 返回 0）；系统 HEVC 解码器慢一帧 | 在 ycode 的 CUI 里加 D3D11 → D3D12 的共享纹理（`cui_image_wrap` 的 Windows 实现）；DXVA 硬件解码 | 解码出 NV12，CPU 转 RGBA，`cui_image_update` 上传（1080p 每帧约 8 MB）；HEVC 标成不适合实时，选 H.264 |
-| 4 / 4 | Windows 上的注入、剪贴板、光标种类只编译过：要一个人在 102windev 前面，或者 4 / 6 通了以后从 Mac 控它 | 同 4 / 6 | 单元测试覆盖键码表；`SendInput` 用扫描码 |
+| 4 / 4 | Windows 上的按键注入没在真机上验（会往前台窗口里打字）：要一个人在 102windev 前面，或者 4 / 6 通了以后从 Mac 控它 | 同 4 / 6 | `yremote-lab oscheck` 在控制台会话里验过：鼠标移动落点准确（1/4、3/4 处误差 0）、剪贴板中文来回一致、光标种类能读；键码表有单元测试，`SendInput` 用扫描码 |
 | 4 / 2 | WGC（Windows.Graphics.Capture）没做：它是 WinRT 接口，C 里要手写 COM 的 vtable；Desktop Duplication 够用（不带光标、只在变化时出帧） | — | Desktop Duplication；按 `max_h` 缩小没做（编码器按原尺寸编） |

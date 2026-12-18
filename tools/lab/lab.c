@@ -16,6 +16,16 @@
 #include "os/net.h"
 #include "os/fs.h"
 #include "viewer/viewer.h"
+#include "os/inject.h"
+#include "os/clipboard.h"
+#include "os/cursor.h"
+#include "os/time.h"
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -260,8 +270,50 @@ int lab_view(const lab_opts *o) {
 
 /* ---- main ---- */
 
+/* yremote-lab oscheck: this machine's injection, clipboard and pointer kind, in the person's own session (moves the
+ * pointer twice and puts it back; sets the clipboard's text and puts it back). 0 when all worked */
+static int lab_oscheck(void) {
+    int bad = 0;
+#ifdef _WIN32
+    POINT was;
+    GetCursorPos(&was);
+    for (int i = 0; i < 2; i++) {
+        yr_inj e;
+        memset(&e, 0, sizeof e);
+        e.kind = YR_INJ_MOVE;
+        e.x = e.y = i ? 49152 : 16384;
+        int r = yr_inject(&e);
+        yr_sleep_us(100000);
+        POINT p;
+        GetCursorPos(&p);
+        HMONITOR m = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
+        MONITORINFO mi = { sizeof mi };
+        GetMonitorInfo(m, &mi);
+        long wx = mi.rcMonitor.left + (long)((mi.rcMonitor.right - mi.rcMonitor.left) * (i ? 0.75 : 0.25));
+        long wy = mi.rcMonitor.top + (long)((mi.rcMonitor.bottom - mi.rcMonitor.top) * (i ? 0.75 : 0.25));
+        bool ok = r == 0 && labs(p.x - wx) <= 2 && labs(p.y - wy) <= 2;
+        printf("oscheck: move to %s: %ld,%ld (wanted %ld,%ld) %s\n", i ? "3/4" : "1/4", p.x, p.y, wx, wy, ok ? "ok" : "FAIL");
+        bad += !ok;
+    }
+    SetCursorPos(was.x, was.y);
+#endif
+    char old[4096];
+    int ol = yr_clip_text(old, sizeof old);
+    int64_t c0 = yr_clip_count();
+    const char *t = "yremote \xe4\xb8\xad\xe6\x96\x87 check";
+    int64_t c1 = yr_clip_set_text(t, strlen(t));
+    char back[256];
+    int bl = yr_clip_text(back, sizeof back);
+    bool cok = c1 != c0 && bl == (int)strlen(t) && !memcmp(back, t, strlen(t));
+    printf("oscheck: clipboard round trip %s (count %lld -> %lld)\n", cok ? "ok" : "FAIL", (long long)c0, (long long)c1);
+    bad += !cok;
+    if (ol >= 0) yr_clip_set_text(old, (size_t)ol);
+    printf("oscheck: pointer kind %d\n", yr_cursor_kind());
+    return bad ? 1 : 0;
+}
+
 static void usage(void) {
-    fprintf(stderr, "usage: yremote-lab host|view|netem [options] (see tools/lab/lab.c)\n");
+    fprintf(stderr, "usage: yremote-lab host|view|netem|bench|oscheck [options] (see tools/lab/lab.c)\n");
     exit(2);
 }
 
@@ -314,6 +366,7 @@ int main(int argc, char **argv) {
     if (!strcmp(o.mode, "view")) return lab_view(&o);
     if (!strcmp(o.mode, "netem")) return lab_netem(&o);
     if (!strcmp(o.mode, "bench")) return lab_bench(&o);
+    if (!strcmp(o.mode, "oscheck")) return lab_oscheck();
     usage();
     return 2;
 }
