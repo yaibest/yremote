@@ -131,8 +131,13 @@ int lab_host(const lab_opts *o) {
         }
     } else fprintf(stderr, "lab host: %s %dx%d @%d, listening on udp %d\n", c.source->start ? o->src : "", o->w, o->h, o->fps, o->port);
     uint64_t t0 = yr_now_us(), last = t0, lb = 0, lf = 0;
+    uint32_t sent_id = 0;
     for (;;) {
         yr_sleep_us(250000);
+        if (o->send && !sent_id) {   /* (a file to the first viewer with files granted, once there is one) */
+            sent_id = yr_host_send_file(h, o->send);
+            if (sent_id) fprintf(stderr, "lab host: sending %s\n", o->send);
+        }
         uint64_t now = yr_now_us();
         if (now - last >= 2000000u) {
             yr_host_stats s;
@@ -217,7 +222,7 @@ int lab_view(const lab_opts *o) {
     c.password = o->code;
     c.name = "lab viewer";
     c.access_password = o->password;
-    c.want = YR_PERM_VIEW | YR_PERM_CONTROL | (o->send ? YR_PERM_FILE : 0);
+    c.want = YR_PERM_VIEW | YR_PERM_CONTROL | (o->send || o->files_dir ? YR_PERM_FILE : 0);
     c.files_dir = o->files_dir;
     if (o->audio) c.want |= YR_PERM_AUDIO;
     c.play_audio = o->play;

@@ -421,6 +421,7 @@ static void sidebar(cui_ctx *ui) {
             yr_snprintf(fl, sizeof fl, "%s", A.host_file);
             uv_mutex_unlock(&A.prompt_lock);
             if (fl[0]) cui_secondary(ui, fl);
+            if (n && A.front < 0) cui_secondary(ui, S(STR_DROP_TO_VIEWER));
         } else if (A.host_err[0]) cui_secondary(ui, A.host_err);
         cui_text(ui, S(STR_ACCESS_PW));
         if (A.has_pw) {
@@ -487,6 +488,8 @@ static void content(cui_ctx *ui, float w, float h) {
             cui_heading(ui, S(STR_EMPTY_TITLE), 2);
             cui_secondary(ui, S(STR_EMPTY_BODY));
         }
+        /* (nobody in front, someone watching this computer: files dropped go to them, files.md) */
+        for (int i = 0; A.host && i < cui_dropped_file_count(ui); i++) yr_host_send_file(A.host, cui_dropped_file(ui, i));
         return;
     }
     yr_viewer_stats st;
@@ -722,6 +725,9 @@ int main(int argc, char **argv) {
             }
         }
         static uint64_t last_cursor;
+        static bool host_sent;   /* (tests: a file to the viewer watching here once it is there) */
+        if (!host_sent && getenv("YREMOTE_HOST_SEND_FILE") && A.host && A.viewers > 0)
+            host_sent = yr_host_send_file(A.host, getenv("YREMOTE_HOST_SEND_FILE")) != 0;
         static bool test_sent;   /* (tests: a file to the computer in front once it is live) */
         if (!test_sent && getenv("YREMOTE_SEND_FILE") && A.front >= 0 && A.conns[A.front].used && A.conns[A.front].state == YR_VS_LIVE)
             test_sent = yr_viewer_send_file(A.conns[A.front].v, getenv("YREMOTE_SEND_FILE")) != 0;

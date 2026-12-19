@@ -52,6 +52,7 @@ static const char *const en[STR_COUNT] = {
     [STR_FILE_SENT] = "Sent %s",
     [STR_FILE_RECEIVED] = "Received %s (in Downloads)",
     [STR_FILE_FAILED] = "%s did not finish: %s",
+    [STR_DROP_TO_VIEWER] = "Drop files on the window to send them to who is watching",
     [STR_BY_SERVICE] = "The YRemote service takes connections to this computer (installed: it runs with nobody logged in)",
 };
 
@@ -104,6 +105,7 @@ static const char *const zh[STR_COUNT] = {
     [STR_FILE_SENT] = "已发送 %s",
     [STR_FILE_RECEIVED] = "收到 %s（在“下载”里）",
     [STR_FILE_FAILED] = "%s 没传完：%s",
+    [STR_DROP_TO_VIEWER] = "把文件拖进窗口，就发给正在看的人",
     [STR_BY_SERVICE] = "这台电脑由 YRemote 服务接受连接（已安装：没人登录时也能连）",
 };
 
