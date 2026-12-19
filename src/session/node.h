@@ -90,6 +90,10 @@ typedef struct {
     uint32_t target_bytes_s;       /* what the congestion control lets the session send */
     uint32_t srtt_ms, frames_dropped, fec_recovered, peer_delay_avg_ms, peer_jitter_ms;
     bool capacity_short;
+    /* the path's bottleneck as the congestion control measured it (wire bytes/s, 0 none): kept while this side sends
+     * less (app_limited), what a burst after a still screen can start at (the host's rate: capacity_kbps) */
+    uint32_t bw_bytes_s, bw_age_ms;
+    bool app_limited;
 } yr_media_stats;
 bool yr_node_media_stats(yr_node *n, uint32_t media, yr_media_stats *s);
 

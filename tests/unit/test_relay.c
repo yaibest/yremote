@@ -27,7 +27,25 @@ static void put(yr_ipc *p, uint8_t op, uint32_t id, uint32_t a) {
 typedef struct { yr_ipc_listener *l; yr_ipc *p; } acc;
 static void accept_one(void *u) { acc *a = u; a->p = yr_ipc_accept(a->l); }
 
+/* the media stats over the service's pipe: the new length both ways, the old (25 bytes) still read */
+static void stats_lengths(void) {
+    const uint32_t v[8] = { 125000, 12, 3, 4, 20, 2, 4000000, 1500 };
+    uint8_t d[YR_NP_STATS_LEN];
+    yr_np_stats_put(d, v, 3);
+    uint32_t got[8];
+    unsigned fl = 0;
+    CHECK(yr_np_stats_get(d, sizeof d, got, &fl));
+    CHECK(!memcmp(got, v, sizeof v));
+    CHECK_EQ(fl, 3);
+    CHECK(yr_np_stats_get(d, YR_NP_STATS_LEN_V1, got, &fl));   /* (an older service: its 25 bytes) */
+    CHECK_EQ(got[0], 125000);
+    CHECK_EQ(got[6], 0);
+    CHECK_EQ(fl, 1);
+    CHECK(!yr_np_stats_get(d, 30, got, &fl));
+}
+
 void test_session_relay(void) {
+    stats_lengths();
     char root[512], dir[600], sock[700];
     const char *tmp = getenv("TMPDIR") ? getenv("TMPDIR") : getenv("TEMP") ? getenv("TEMP") : "/tmp";
     yr_snprintf(root, sizeof root, "%s/yremote-relay-%d", tmp, (int)(yr_now_us() % 100000));

@@ -354,6 +354,9 @@ bool yr_node_media_stats(yr_node *n, uint32_t media, yr_media_stats *s) {
     s->peer_delay_avg_ms = ms.peer_frame_delay_avg_ms;
     s->peer_jitter_ms = ms.peer_jitter_ms;
     s->capacity_short = ms.capacity_short != 0;
+    s->bw_bytes_s = ms.bw_estimate;
+    s->bw_age_ms = ms.bw_estimate_age_ms;
+    s->app_limited = ms.bw_app_limited != 0;
     return true;
 }
 

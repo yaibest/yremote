@@ -374,17 +374,21 @@ bool yr_npipe_media_stats(yr_npipe *n, uint32_t media, yr_media_stats *s) {
     m.op = YR_NP_MEDIA_STATS;
     m.a = media;
     if (!call(n, &m, &r)) return false;
-    uint32_t v[6];
-    bool sh = false, ok = r.rc == 1 && yr_np_stats_get(r.data, r.len, v, &sh);
+    uint32_t v[8];
+    unsigned fl = 0;
+    bool ok = r.rc == 1 && yr_np_stats_get(r.data, r.len, v, &fl);
     free((void *)r.data);
     if (!ok) return false;
+    s->bw_bytes_s = v[6];
+    s->bw_age_ms = v[7];
+    s->app_limited = (fl & 2) != 0;
     s->target_bytes_s = v[0];
     s->srtt_ms = v[1];
     s->frames_dropped = v[2];
     s->fec_recovered = v[3];
     s->peer_delay_avg_ms = v[4];
     s->peer_jitter_ms = v[5];
-    s->capacity_short = sh;
+    s->capacity_short = (fl & 1) != 0;
     return true;
 }
 

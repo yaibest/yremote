@@ -149,3 +149,15 @@ Media Foundation 的硬件编码器（Intel 的 QSV 在它后面）、系统的�
 用户的 PC（YUXPC）连这台 Mac 一直走中转（后来还落到 WebSocket 中转），被控端日志每次都是 `punching failed after 8001 ms (140 probes sent, 0 received)`；同一对机器上 ycode 能直连。实验台复现不出：102windev（和 Mac 同一局域网）的 `yremote-lab view` 连 Mac 上的 `yremote-lab host`、经 102windev 服务的管道（`--via service`）、连 Mac 上的 YRemote 窗口当被控端，三种都是 `S1 easy` 一轮打通，P2P 15–70 ms。
 找到的一处缺陷：`session/node.c` 打开一个**没有平台**的节点（只直连：没有平台凭证时的被控、按“地址:端口”连）时，把进程级的 UDP 钩子设成“走系统路由、不绕 VPN”，之后同一进程里的平台节点（窗口的连接、被控）也都不再绕过 VPN / 代理的 TUN，探测包进了隧道，一个也到不了对方，只能中转；ycode 不设这个钩子（libnpf 默认绕过）。改成一个一直装着的钩子，每次问当前开着几个平台节点：有就用 libnpf 的 `npf_vpn_bypass`，没有才走系统路由。没在 PC 上验证：要那台 PC 的 `%USERPROFILE%\.yremote\yremote.log`（看 `udp: a VPN (...) has the default route` 和 punching 的行）。
 中转上糊：Free 档中转限 3 Mbit/s，1080p 30 帧只有约 0.04 bit/像素；试过“爬坡 8 s 后按 libnpf 的目标降帧”，静止画面时目标长不上去，帧率掉到 5 帧，撤回了。真正的办法是先让它走 P2P。
+
+## 码率按路径的能力（P0，2026-12-20）
+
+`research/yremote-画质优化分析.html` 的 P0。静止 10 s 后滚动（`YREMOTE_LAB_STILL_S=10`，合成画面每帧滚 3 行，1080p，Mac → 102windev 局域网直连，Release）：
+
+| | 滚动开始的 2 s | 之后 |
+|---|---|---|
+| 以前（码率 = libnpf 目标 × 85 %） | 0.47 Mbit/s、30 fps | 18 s 才到 20 Mbit/s |
+| 现在（目标和 BBR 瓶颈带宽 × 5/6 取大，拥塞时只跟目标 4 s） | 61.8 fps、24 Mbit/s、0 丢失 | 32–40 Mbit/s、60 fps |
+| 现在，经 netem 限速 5 Mbit/s、延迟 15 ms | 31 fps、编码 4.2 Mbit/s、0 丢失、0 丢帧 | 不超过瓶颈 |
+
+libnpf 的 `npf_media_stats` 多交出 `bw_estimate`、`bw_estimate_age_ms`、`bw_app_limited`（fork 的 0010）；libnpf 偶尔给“没有估计”（age 0xffffffff），被控端记住上一个、按自己的钟老化（60 s 内全信、10 min 内 3/4、之后一半）。`YREMOTE_LAB_RATE_LOG=1` 每个 tick 打出码率的输入。

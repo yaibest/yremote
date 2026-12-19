@@ -58,6 +58,11 @@ typedef struct conn {
     uint8_t display_id;             /* that display's id, to find it again when the list changes */
     yr_tier_params tier;
     uint32_t kbps, frame_cap, target_kbps;
+    uint32_t libnpf_dropped_seen;   /* frames_dropped at the last tick (a new drop: congestion) */
+    uint32_t cap_kbps;              /* the rate the path's measured capacity allows (capacity_kbps), 0 not known */
+    uint32_t cap_seen;              /* the last one libnpf gave (kept when it gives none for a while) */
+    uint64_t cap_seen_us;
+    uint64_t cong_until;            /* congestion seen: libnpf's target only, until then (CONG_HOLD_US) */
     uint16_t fps;
     uint64_t last_enc_us, next_enc_us, last_rx_us, last_ping_us;
     int path, rtt_ms;
@@ -932,6 +937,19 @@ static void conn_free(yr_host *h, conn *c) {
     if (h->cfg.hooks.viewers) h->cfg.hooks.viewers(h->cfg.hooks.u, n);
 }
 
+#define CONG_HOLD_US 4000000u   /* after a sign of congestion: the encoder follows libnpf's target this long */
+
+/* the encoder's rate (kbit/s) the path's measured capacity allows: BBR's bottleneck (wire bytes/s) less a sixth for
+ * headers, FEC and a margin; an old measurement (the screen still for minutes: no samples) trusted less: full up to
+ * 60 s, three quarters to 10 min, half after. 0: none */
+static uint32_t capacity_kbps(const yr_media_stats *ms) {
+    if (!ms->bw_bytes_s || ms->bw_age_ms == 0xffffffffu) return 0;
+    uint64_t k = (uint64_t)ms->bw_bytes_s * 8 / 1000 * 5 / 6;
+    if (ms->bw_age_ms > 600000u) k /= 2;
+    else if (ms->bw_age_ms > 60000u) k = k * 3 / 4;
+    return k > 0xffffffffu ? 0xffffffffu : (uint32_t)k;
+}
+
 /* with the engine's lock held, libnpf's answers got before it was taken (node.h: no libnpf call under a lock a hook
  * takes): true when the encoder's rate is to change (set by the caller once the lock is let go: the encoder's callback
  * takes the engine's lock, and may run inside an encode that holds the encoder's lock) */
@@ -950,6 +968,32 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
      * fell to 5 fps and the target never grew past 3 Mbit/s on a 30 Mbit/s path) */
     yr_tier_params t = yr_tier_pick(c->path, c->rtt_ms, 0);
     uint32_t k = yr_rate_kbps(ms.target_bytes_s, &t);
+    /* P0 (research/yremote-画质优化分析.html): a still screen sends almost nothing, and libnpf's target follows what was
+     * sent (at most 1.25 x, growing 25 %/s): after 10 s still it was 0.4 Mbit/s and a scroll started at that, blocks for
+     * 10-18 s. The congestion control still knows what the path carries (BBR's bottleneck, kept while app-limited): the
+     * encoder may use that, and only spends it when the picture changes. Congestion (the path slower than the media,
+     * frames dropped as too old): the target alone for CONG_HOLD_US */
+    bool dropped_now = ms.frames_dropped != c->libnpf_dropped_seen;
+    c->libnpf_dropped_seen = ms.frames_dropped;
+    if ((ms.capacity_short || dropped_now) && now >= c->cong_until)
+        fprintf(stderr, "yremote host: congestion (%s): the encoder follows libnpf's target (%u kbit/s) for %u s\n",
+                ms.capacity_short ? "the path slower than the media" : "frames dropped as too old", ms.target_bytes_s / 125,
+                CONG_HOLD_US / 1000000u);
+    if (ms.capacity_short || dropped_now) c->cong_until = now + CONG_HOLD_US;
+    /* (libnpf's estimate comes and goes: none now and then, a round of BBR starting again; the last one kept and aged
+     * by this side's clock, not dropped to the target for a tick: the encoder's rate swung 35 -> 3 -> 35 Mbit/s) */
+    uint32_t capk = capacity_kbps(&ms);
+    if (capk) { c->cap_seen = capk; c->cap_seen_us = now; }
+    else if (c->cap_seen) {
+        uint64_t age = now - c->cap_seen_us;
+        capk = age <= 60000000u ? c->cap_seen : age <= 600000000u ? c->cap_seen / 4 * 3 : c->cap_seen / 2;
+    }
+    c->cap_kbps = capk;
+    if (now >= c->cong_until && c->cap_kbps > k) k = c->cap_kbps > t.max_kbps ? t.max_kbps : c->cap_kbps;
+    if (getenv("YREMOTE_LAB_RATE_LOG"))   /* (the lab: the rate's inputs each tick) */
+        fprintf(stderr, "rate: target %u bw %u age %u%s short %d dropped %u cap %u -> %u kbit/s\n", ms.target_bytes_s / 125,
+                ms.bw_bytes_s / 125, ms.bw_age_ms, ms.app_limited ? " app-limited" : "", ms.capacity_short, ms.frames_dropped,
+                c->cap_kbps, k);
     if (getenv("YREMOTE_LAB_RATE_FLOOR")) {   /* (experiment, research/: the encoder's rate held up while the screen is still) */
         uint32_t f = (uint32_t)atoi(getenv("YREMOTE_LAB_RATE_FLOOR"));
         if (k < f) k = f > t.max_kbps ? t.max_kbps : f;

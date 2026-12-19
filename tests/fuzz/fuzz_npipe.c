@@ -17,9 +17,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
             size_t w = out ? yr_np_write(&m, out, cap) : 0;
             if (out && (w != 4 + (size_t)len || memcmp(out, d + at, w))) abort();
             free(out);
-            uint32_t v[6];
-            bool sh;
-            yr_np_stats_get(m.data, m.len, v, &sh);
+            uint32_t v[8];
+            unsigned fl;
+            if (yr_np_stats_get(m.data, m.len, v, &fl)) {   /* (both lengths: written again, read back the same) */
+                uint8_t d2[YR_NP_STATS_LEN];
+                yr_np_stats_put(d2, v, fl);
+                uint32_t v2[8];
+                unsigned f2;
+                if (!yr_np_stats_get(d2, sizeof d2, v2, &f2) || memcmp(v, v2, sizeof v) || f2 != fl) abort();
+            }
         }
         at += 4 + len;
     }
