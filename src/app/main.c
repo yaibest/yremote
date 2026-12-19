@@ -829,6 +829,15 @@ int main(int argc, char **argv) {
         bool video = A.front >= 0 && A.conns[A.front].used && A.conns[A.front].state == YR_VS_LIVE;
         cui_app_set_low_latency(app, video);   /* (a video in front: frames out as soon as drawn) */
         cui_vec2 sz = cui_app_size(app);
+        static int test_step;   /* (tests: YREMOTE_TEST_CLICK: a move and a click in the middle of the picture once live) */
+        if (getenv("YREMOTE_TEST_CLICK") && video && test_step < 200) {
+            test_step++;
+            float cx = (sz.x + 280) / 2, cy = sz.y / 2;
+            if (test_step == 60) cui_input_mouse_move(ui, cx, cy);
+            if (test_step == 70) cui_input_mouse_move(ui, cx + 40, cy + 20);
+            if (test_step == 80) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+            if (test_step == 84) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+        }
         cui_row(ui, .width = CUI_FILL, .height = CUI_FILL) {
             if (A.sidebar) {
                 sidebar(ui);

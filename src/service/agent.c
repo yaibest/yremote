@@ -48,7 +48,12 @@ static void agent_inject(void *u, const yr_input *e) {
     case YR_IN_RELEASE_ALL: yr_inject_release_all(); return;
     default: return;
     }
-    yr_inject(&j);
+    int r = yr_inject(&j);
+    static int told;   /* (the first few, and every failure up to a limit: the log of a service has nothing else) */
+    if (told < 6 || (r != 0 && told < 40)) {
+        told++;
+        fprintf(stderr, "yremote agent: input %d (%u,%u) -> %s\n", e->type, e->x, e->y, r == 0 ? "injected" : "FAILED");
+    }
 }
 
 static void agent_viewers(void *u, int n) {

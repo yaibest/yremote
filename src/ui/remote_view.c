@@ -80,6 +80,13 @@ static void take(cui_ctx *ui, yr_remote_view *v) {
     v->last_total_ms = m.t_decoded > m.t_capture_host ? (double)(m.t_decoded - m.t_capture_host) / 1000.0 : 0;
 }
 
+typedef struct { cui_texture t; cui_color tint; } pic_paint;
+
+static void paint_pic(cui_ctx *ui, cui_rect rect, void *user) {
+    pic_paint *p = user;
+    cui_draw_image(ui, p->t, rect, (cui_rect){ 0, 0, 1, 1 }, CUI_CORNERS(0), p->tint);
+}
+
 void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float height) {
     take(ui, v);
     cui_texture t = v->tex[v->ti] ? v->tex[v->ti] : v->soft;
@@ -95,11 +102,13 @@ void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float hei
         iw *= k;
         ih *= k;
     }
+    /* (a canvas: its own rectangle, for the pointer; cui_last_rect after an image gave the widget before it, the
+     * Disconnect button, so no click ever landed on the picture: 2026-12-19) */
+    pic_paint pp = { t, v->dim ? CUI_RGBA(0x8a8a8aff) : CUI_RGBA(0xffffffff) };
     cui_rect r = { 0, 0, 0, 0 };
     cui_box(ui, .width = CUI_PX(width), .height = CUI_PX(height), .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER) {
-        if (v->dim) cui_image(ui, t, .width = CUI_PX(iw), .height = CUI_PX(ih), .tint = CUI_RGBA(0x8a8a8aff));
-        else cui_image(ui, t, .width = CUI_PX(iw), .height = CUI_PX(ih));
-        r = cui_last_rect(ui);
+        cui_canvas_result cr = cui_canvas(ui, "remote-picture", CUI_PX(iw), CUI_PX(ih), paint_pic, &pp, sizeof pp);
+        r = cr.rect;
     }
     if (!v->v || !v->control || r.w <= 0 || r.h <= 0) return;
     /* the pointer over the picture: 0..65535 over the other display; moves once a frame */
