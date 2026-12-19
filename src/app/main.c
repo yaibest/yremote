@@ -192,6 +192,14 @@ static bool file_put(const char *name, const char *text, bool secret);
 static void plat_meta(void) {
     A.plat_name[0] = A.plat_id[0] = 0;
     A.plat_has_cred = false;
+    uv_mutex_lock(&A.prompt_lock);   /* (the worker's account node: its own copy of the config) */
+    free(A.W.plat_copy);
+    A.W.plat_copy = A.platform && A.platform_len ? yr_strndup(A.platform, A.platform_len) : NULL;
+    A.W.plat_gen++;
+    A.W.acct = 0;
+    A.W.ndevices = 0;
+    A.W.acct_login[0] = 0;
+    uv_mutex_unlock(&A.prompt_lock);
     if (!A.platform || !A.platform_len) return;
     yr_platform p;
     const char *why = NULL;
@@ -682,10 +690,269 @@ static void random_code(char *out) {   /* CODE_LEN of a plain alphabet (no 0 O 1
     out[CODE_LEN] = 0;
 }
 
+/* ---- the account (plans/08 Y3, Y4): the window's own platform node, no number, logged in to list the account's
+ * computers; a login also makes this computer's host (or the service's) the account's (its owner) ---- */
+
+#define LIST_EVERY_US (30u * 1000000u)
+#define LOGIN_WAIT_US (60u * 1000000u)   /* a login waits this long for the node to reach the platform, then fails */
+
+static yr_node *ACCT;   /* (the worker's) */
+
+static void json_str(char *out, size_t cap, const char *s) {   /* a JSON string's inside: quotes, backslashes, controls */
+    size_t o = 0;
+    for (; *s && o + 7 < cap; s++) {
+        unsigned char ch = (unsigned char)*s;
+        if (ch == '"' || ch == '\\') { out[o++] = '\\'; out[o++] = (char)ch; }
+        else if (ch < 0x20) o += (size_t)yr_snprintf(out + o, cap - o, "\\u%04x", ch);
+        else out[o++] = (char)ch;
+    }
+    out[o] = 0;
+}
+
+static void on_login(void *u, bool ok, const char *reply) {
+    bool mine = u == NULL;   /* (NULL: the window's node; else this computer's, whose answer is only logged) */
+    char err[200] = "";
+    if (!ok) {
+        if (!reply || !yr_reply_error(reply, strlen(reply), err, sizeof err)) yr_snprintf(err, sizeof err, "%s", S(STR_LOGIN_FAILED));
+    }
+    if (!mine) { if (!ok) fprintf(stderr, "yremote: this computer's login: %s\n", err); return; }
+    uv_mutex_lock(&A.prompt_lock);
+    A.W.logging_in = false;
+    yr_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", err);
+    A.W.list_now = ok;
+    uv_cond_signal(&WK.cv);
+    uv_mutex_unlock(&A.prompt_lock);
+    yr_wake_ui();
+}
+
+static void on_account(void *u, bool ok, const char *reply) {
+    (void)u;
+    char login[128] = "";
+    if (ok && reply) yr_account_parse(reply, strlen(reply), login, sizeof login);
+    uv_mutex_lock(&A.prompt_lock);
+    yr_snprintf(A.W.acct_login, sizeof A.W.acct_login, "%s", login);
+    uv_mutex_unlock(&A.prompt_lock);
+    yr_wake_ui();
+}
+
+static void on_devices(void *u, bool ok, const char *reply) {
+    (void)u;
+    static yr_device d[50];   /* (libnpf's thread: one reply at a time) */
+    int n = 0;
+    bool complete = true;
+    if (!ok || !reply || !yr_devices_parse(reply, strlen(reply), d, 50, &n, &complete)) return;
+    uv_mutex_lock(&A.prompt_lock);
+    memcpy(A.W.devices, d, (size_t)n * sizeof d[0]);
+    A.W.ndevices = n;
+    A.W.devices_more = !complete;
+    uv_mutex_unlock(&A.prompt_lock);
+    yr_wake_ui();
+}
+
+/* the node a login and the account's lists go on: the service's, else the window's host on the platform, else the
+ * window's own account node (ACCT, opened while neither is there). Under A.host_lock */
+static yr_node *plat_node(void) {
+    if (A.svc) return A.svc;
+    if (A.host && A.plat_has_cred) return yr_host_node(A.host);
+    return ACCT;
+}
+
+/* the platform's web address from its config (wss://h:p/sig -> https://h:p) */
+static bool web_base(const char *cfg, char *out, size_t cap) {
+    yr_platform p;
+    const char *why = NULL;
+    if (!cfg || !yr_platform_parse(cfg, strlen(cfg), &p, &why)) return false;
+    const char *u = p.server_url, *rest = strstr(u, "://");
+    bool tls = !strncmp(u, "wss://", 6);
+    bool ok = rest && (tls || !strncmp(u, "ws://", 5));
+    if (ok) {
+        rest += 3;
+        size_t n = strcspn(rest, "/?#");
+        yr_snprintf(out, cap, "%s://%.*s", tls ? "https" : "http", (int)n, rest);
+    }
+    yr_platform_free(&p);
+    return ok;
+}
+
+#define LINK_WAIT_US (10u * 60u * 1000000u)   /* a browser login is polled this long at most (the platform keeps it 10 min) */
+
+static void account_work(void) {
+    static uint32_t gen;
+    static uint64_t list_at, known_acct;
+    static char cfg_now[YR_PLATFORM_MAX + 1];
+    uv_mutex_lock(&A.prompt_lock);
+    bool changed = gen != A.W.plat_gen;
+    if (changed) yr_snprintf(cfg_now, sizeof cfg_now, "%s", A.W.plat_copy ? A.W.plat_copy : "");
+    gen = A.W.plat_gen;
+    bool login = A.W.login, logout = A.W.logout, list = A.W.list_now, link = A.W.link;
+    char name[128], pw[128];
+    yr_snprintf(name, sizeof name, "%s", A.W.login_name);
+    yr_snprintf(pw, sizeof pw, "%s", A.W.login_pw);
+    memset(A.W.login_pw, 0, sizeof A.W.login_pw);
+    A.W.login = A.W.logout = A.W.list_now = A.W.link = false;
+    uv_mutex_unlock(&A.prompt_lock);
+    uv_mutex_lock(&A.host_lock);
+    bool other = A.svc || (A.host && A.plat_has_cred);
+    uv_mutex_unlock(&A.host_lock);
+    /* the account node: only while there is a platform and no other node to log in on */
+    if (changed || (other && ACCT)) { if (ACCT) { yr_node_close(ACCT); ACCT = NULL; } known_acct = 0; }
+    if (!ACCT && !other && cfg_now[0]) {
+        yr_platform p;
+        const char *why = NULL;
+        if (yr_platform_parse(cfg_now, strlen(cfg_now), &p, &why)) {
+            char dir[1100], err[200] = "";
+            yr_snprintf(dir, sizeof dir, "%s/account-%s", A.dir, p.id);
+            yr_platform_free(&p);
+            static const yr_node_hooks none;
+            ACCT = yr_node_open(&(yr_node_cfg){ .data_dir = dir, .platform_json = cfg_now, .platform_len = strlen(cfg_now), .hooks = &none,
+                                                .app_name = "yremote" }, err, sizeof err);
+            if (!ACCT) fprintf(stderr, "yremote: the account's node: %s\n", err);
+        }
+    }
+    /* a login (a password, or a claim code from the browser) waits for the node to reach the platform: LOGIN_WAIT_US */
+    static char body[600];
+    static uint64_t body_at;
+    static bool due;
+    if (login) {
+        char n2[300], p2[300];
+        json_str(n2, sizeof n2, name);
+        json_str(p2, sizeof p2, pw);
+        yr_snprintf(body, sizeof body, "{\"login\":\"%s\",\"password\":\"%s\"}", n2, p2);
+        memset(p2, 0, sizeof p2);
+        body_at = yr_now_us();
+        due = true;
+    }
+    memset(pw, 0, sizeof pw);
+    /* the browser login: a link, its page opened by the UI thread, polled until it gives a claim code */
+    static yr_link L;
+    static uint64_t link_at, poll_at;
+    static char base[300];
+    if (link && web_base(cfg_now, base, sizeof base)) {
+        char url[400], host[128], b2[300], *out = NULL, err[160] = "";
+        size_t n = 0;
+        yr_host_name(host, sizeof host);
+        json_str(b2, sizeof b2, host);
+        char req[400];
+        yr_snprintf(req, sizeof req, "{\"name\":\"YRemote\",\"host\":\"%s\"}", b2);
+        yr_snprintf(url, sizeof url, "%s/api/link/start", base);
+        int st = yr_http(url, req, strlen(req), 20, &out, &n, err, sizeof err);
+        yr_link got;
+        bool ok = st == 200 && out && yr_link_parse(out, n, &got) && got.device_code[0] && got.url[0];
+        free(out);
+        uv_mutex_lock(&A.prompt_lock);
+        if (ok) {
+            L = got;
+            link_at = poll_at = yr_now_us();
+            yr_snprintf(A.W.link_url, sizeof A.W.link_url, "%s", got.url);
+            yr_snprintf(A.W.link_code, sizeof A.W.link_code, "%s", got.user_code);
+            A.W.link_opened = false;
+            A.W.linking = true;
+            A.W.login_err[0] = 0;
+        } else {
+            A.W.linking = false;
+            yr_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", st < 0 ? err : S(STR_LOGIN_FAILED));
+        }
+        uv_mutex_unlock(&A.prompt_lock);
+        yr_wake_ui();
+    } else if (link) {
+        uv_mutex_lock(&A.prompt_lock);
+        yr_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", S(STR_LOGIN_FAILED));
+        uv_mutex_unlock(&A.prompt_lock);
+    }
+    if (L.device_code[0] && yr_now_us() - poll_at >= (uint64_t)L.interval * 1000000u) {
+        poll_at = yr_now_us();
+        char url[400], req[200], *out = NULL, err[160] = "";
+        size_t n = 0;
+        yr_snprintf(url, sizeof url, "%s/api/link/poll", base);
+        yr_snprintf(req, sizeof req, "{\"device_code\":\"%s\"}", L.device_code);
+        int st = yr_http(url, req, strlen(req), 20, &out, &n, err, sizeof err);
+        yr_link r;
+        bool got = st == 200 && out && yr_link_parse(out, n, &r);
+        free(out);
+        bool end = yr_now_us() - link_at > LINK_WAIT_US;
+        if (got && !strcmp(r.status, "approved") && r.claim[0]) {   /* (the claim code: a login of its own) */
+            char c2[160];
+            json_str(c2, sizeof c2, r.claim);
+            yr_snprintf(body, sizeof body, "{\"login\":\"#claim\",\"password\":\"%s\"}", c2);
+            body_at = yr_now_us();
+            due = true;
+            end = true;
+        } else if (got && (!strcmp(r.status, "denied") || !strcmp(r.status, "expired"))) end = true;
+        if (end) {
+            memset(&L, 0, sizeof L);
+            uv_mutex_lock(&A.prompt_lock);
+            A.W.linking = false;
+            A.W.link_url[0] = A.W.link_code[0] = 0;
+            if (!due) yr_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", S(STR_LOGIN_FAILED));
+            else A.W.logging_in = true;
+            uv_mutex_unlock(&A.prompt_lock);
+            yr_wake_ui();
+        }
+    }
+    uv_mutex_lock(&A.host_lock);
+    yr_node *nd = plat_node();
+    if (due && nd) {
+        bool on = false;
+        yr_node_number(nd, &on);
+        if (on) {
+            due = false;
+            if (yr_node_request(nd, "account_login", body, true, on_login, NULL) != 0) on_login(NULL, false, NULL);
+        }
+    }
+    if (due && yr_now_us() - body_at > LOGIN_WAIT_US) { due = false; on_login(NULL, false, NULL); }
+    if (!due) memset(body, 0, sizeof body);
+    if (logout && nd) yr_node_request(nd, "account_logout", "{}", false, NULL, NULL);
+    uint64_t acct = nd ? yr_node_account(nd) : 0;
+    if (acct && acct != known_acct) { known_acct = acct; yr_node_request(nd, "account_get", "{}", false, on_account, NULL); list = true; }
+    if (!acct) known_acct = 0;
+    uint64_t now = yr_now_us();
+    if (acct && (list || now - list_at > LIST_EVERY_US)) {
+        list_at = now;
+        yr_node_request(nd, "device_list", "{\"model\":\"yremote\",\"limit\":50}", false, on_devices, NULL);
+    }
+    uv_mutex_unlock(&A.host_lock);
+    uv_mutex_lock(&A.prompt_lock);
+    bool newacct = A.W.acct != acct;
+    A.W.acct = acct;
+    if (!acct) { A.W.ndevices = 0; A.W.acct_login[0] = 0; }
+    uv_mutex_unlock(&A.prompt_lock);
+    if (newacct) yr_wake_ui();
+}
+
+void app_link_login(void) {
+    uv_mutex_lock(&A.prompt_lock);
+    A.W.link = true;
+    A.W.linking = true;
+    A.W.login_err[0] = 0;
+    uv_cond_signal(&WK.cv);
+    uv_mutex_unlock(&A.prompt_lock);
+}
+
+void app_login(const char *login, const char *password) {
+    uv_mutex_lock(&A.prompt_lock);
+    yr_snprintf(A.W.login_name, sizeof A.W.login_name, "%s", login);
+    yr_snprintf(A.W.login_pw, sizeof A.W.login_pw, "%s", password);
+    A.W.login = true;
+    A.W.logging_in = true;
+    A.W.login_err[0] = 0;
+    uv_cond_signal(&WK.cv);
+    uv_mutex_unlock(&A.prompt_lock);
+}
+
+void app_logout(void) {
+    uv_mutex_lock(&A.prompt_lock);
+    A.W.logout = true;
+    uv_cond_signal(&WK.cv);
+    uv_mutex_unlock(&A.prompt_lock);
+}
+
 static void work_run(void *arg) {
     (void)arg;
     uv_mutex_lock(&A.prompt_lock);
     while (!WK.stop) {
+        uv_mutex_unlock(&A.prompt_lock);
+        account_work();
+        uv_mutex_lock(&A.prompt_lock);
         bool fetch = A.W.fetch, renew = A.W.renew;
         char addr[256];
         yr_snprintf(addr, sizeof addr, "%s", A.W.fetch_addr);
@@ -730,9 +997,10 @@ static void work_run(void *arg) {
         A.W.account = acct;
         yr_snprintf(A.W.code, sizeof A.W.code, "%s", code);
         if (changed) yr_wake_ui();
-        if (!WK.stop && !A.W.fetch && !A.W.renew) uv_cond_timedwait(&WK.cv, &A.prompt_lock, (uint64_t)WORK_EVERY_MS * 1000000u);
+        if (!WK.stop && !A.W.fetch && !A.W.renew && !A.W.login && !A.W.logout && !A.W.list_now && !A.W.link) uv_cond_timedwait(&WK.cv, &A.prompt_lock, (uint64_t)WORK_EVERY_MS * 1000000u);
     }
     uv_mutex_unlock(&A.prompt_lock);
+    if (ACCT) { yr_node_close(ACCT); ACCT = NULL; }
 }
 
 static void work_poke(void) { uv_cond_signal(&WK.cv); }   /* (under A.prompt_lock) */
@@ -974,8 +1242,8 @@ int main(int argc, char **argv) {
     int sc = service_command(argc, argv);
     if (sc >= 0) return sc;
     strings_init();
+    uv_mutex_init(&A.prompt_lock);   /* (before data_dir: plat_meta takes it) */
     data_dir();
-    uv_mutex_init(&A.prompt_lock);
     uv_mutex_init(&A.host_lock);
     uv_cond_init(&WK.cv);
     uv_mutex_init(&CLIP.lock);
@@ -1029,6 +1297,15 @@ int main(int argc, char **argv) {
     }
     WK.started = uv_thread_create(&WK.t, work_run, NULL) == 0;
     if (getenv("YREMOTE_PLATFORM") && !A.platform) app_platform_fetch(getenv("YREMOTE_PLATFORM"));   /* (tests: "Use" on the page) */
+    if (getenv("YREMOTE_LINK_LOGIN")) app_link_login();   /* (tests: the page's "Log in with the browser") */
+    if (getenv("YREMOTE_LOGIN") && strchr(getenv("YREMOTE_LOGIN"), ':')) {   /* (tests: "name:password", as the page's login) */
+        char lg[300];
+        yr_snprintf(lg, sizeof lg, "%s", getenv("YREMOTE_LOGIN"));
+        char *c = strchr(lg, ':');
+        *c = 0;
+        app_login(lg, c + 1);
+        memset(lg, 0, sizeof lg);
+    }
     if (getenv("YREMOTE_HOST") && !A.by_service) app_hosting_set(true);
     if (getenv("YREMOTE_PAGE") && !strcmp(getenv("YREMOTE_PAGE"), "me")) A.page = PAGE_ME;   /* (tests: the page shown first) */
     if (getenv("YREMOTE_NO_SIDEBAR")) A.sidebar = false;   /* (tests: the sidebar folded away) */   /* (tests and demos: take connections from the start) */

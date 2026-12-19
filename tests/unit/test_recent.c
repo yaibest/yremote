@@ -40,3 +40,27 @@ void test_proto_recent(void) {
     const char *bad = "[{\"target\":\"\xff\xfe\"}]";   /* (not UTF-8: yyjson refuses the file, the list empty) */
     CHECK(!yr_recent_parse(bad, strlen(bad), &m) && m.n == 0);
 }
+
+#include "proto/lists.h"
+
+void test_proto_lists(void) {
+    /* device_list's reply: digits only for a number, no number no row, the page flag */
+    const char *j = "{\"data\":{\"devices\":[{\"device_id\":\"161762477\",\"name\":\"PC\",\"model\":\"yremote\",\"online\":true},"
+                    "{\"device_id\":\"12x\"},{\"device_id\":\"\"},7,{\"device_id\":\"730283994\"}],\"complete\":false}}";
+    yr_device d[4];
+    int n = 0;
+    bool complete = true;
+    CHECK(yr_devices_parse(j, strlen(j), d, 4, &n, &complete));
+    CHECK(n == 2 && !complete && d[0].number == 161762477u && d[0].online && !strcmp(d[0].model, "yremote") && d[1].number == 730283994u && !d[1].online);
+    CHECK(!yr_devices_parse("{}", 2, d, 4, &n, &complete) && n == 0);
+    /* trusted.json and saved.json round trips; a duplicate peer kept once */
+    yr_trust t[3] = { { "abc", "Mac", 3, 5 }, { "def", "", 1, 6 } }, t2[3];
+    static char out[4096];
+    size_t k = yr_trust_json(t, 2, out, sizeof out);
+    CHECK(k && yr_trust_parse(out, k, t2, 3, &n) && n == 2 && !strcmp(t2[0].name, "Mac") && t2[1].perms == 1);
+    const char *dup = "[{\"peer\":\"a\"},{\"peer\":\"a\"},{\"name\":\"no peer\"}]";
+    CHECK(yr_trust_parse(dup, strlen(dup), t2, 3, &n) && n == 1);
+    yr_saved s[2] = { { "161762477", "d5zuh9cpgj", 1 } }, s2[2];
+    k = yr_saved_json(s, 1, out, sizeof out);
+    CHECK(k && yr_saved_parse(out, k, s2, 2, &n) && n == 1 && !strcmp(s2[0].pw, "d5zuh9cpgj"));
+}

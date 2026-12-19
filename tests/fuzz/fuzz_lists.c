@@ -17,5 +17,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
         size_t k = yr_saved_json(s, ns, out, sizeof out);
         if (!k || !yr_saved_parse(out, k, s2, 32, &ns2) || ns2 != ns) abort();
     }
+    char e[200], lg[128];
+    yr_reply_error((const char *)d, n, e, sizeof e);
+    yr_account_parse((const char *)d, n, lg, sizeof lg);
+    yr_link lk;
+    if (yr_link_parse((const char *)d, n, &lk) && lk.url[0] && strncmp(lk.url, "http", 4)) abort();
+    static yr_device dv[50];
+    int nd;
+    bool complete;
+    if (yr_devices_parse((const char *)d, n, dv, 50, &nd, &complete))
+        for (int i = 0; i < nd; i++) if (!dv[i].number || memchr(dv[i].name, 0, sizeof dv[i].name) == NULL) abort();
     return 0;
 }

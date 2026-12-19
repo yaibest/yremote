@@ -27,6 +27,7 @@
 #include <cuikit/split.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -318,6 +319,43 @@ static void conn_row(cui_ctx *ui, int i) {
     if (row(ui, id, &w)) { app_front_set(i); A.page = PAGE_CONN; }
 }
 
+/* the account's YRemote computers (plans/08 Y4): one click connects by the number (pinned keys, or the owner's account) */
+static void my_devices(cui_ctx *ui) {
+    static yr_device d[50];
+    uv_mutex_lock(&A.prompt_lock);
+    int n = A.W.acct ? A.W.ndevices : 0;
+    memcpy(d, A.W.devices, (size_t)n * sizeof d[0]);
+    uint64_t me = A.W.number;
+    uv_mutex_unlock(&A.prompt_lock);
+    int shown = 0;
+    for (int i = 0; i < n; i++) shown += d[i].number != me;
+    if (!shown) return;
+    heading(ui, S(STR_MY_DEVICES), shown);
+    for (int i = 0; i < n; i++) {   /* (at most 50: no virtual list needed) */
+        if (d[i].number == me) continue;   /* (this computer itself) */
+        row_paint w;
+        memset(&w, 0, sizeof w);
+        char nt[32], num[48];
+        number_text(d[i].number, nt, sizeof nt);
+        yr_snprintf(num, sizeof num, S(STR_NUMBER_N), nt);
+        yr_snprintf(w.name, sizeof w.name, "%s", d[i].name[0] ? d[i].name : nt);
+        yr_snprintf(w.sub, sizeof w.sub, "%s · %s", num, d[i].online ? S(STR_ONLINE) : S(STR_OFFLINE));
+        w.icon = CUI_ICON_MONITOR;
+        w.tone = d[i].online ? 1 : 3;
+        char id[32];
+        yr_snprintf(id, sizeof id, "dev-%llu", (unsigned long long)d[i].number);
+        if (row(ui, id, &w) && d[i].online) {   /* (connected to before: its keys are pinned, the number is enough;
+                                                   * else the form with the number, the code still to type) */
+            yr_snprintf(A.target, sizeof A.target, "%llu", (unsigned long long)d[i].number);
+            A.secret[0] = 0;
+            bool before = false;
+            for (int k = 0; k < A.recent.n && !before; k++) before = !strcmp(A.recent.e[k].target, A.target);
+            if (before) app_connect();
+            else { A.page = PAGE_HOME; cui_request_component_focus(ui, cui_make_id(ui, "secret")); }
+        }
+    }
+}
+
 static void sidebar(cui_ctx *ui) {
     const yc_palette *p = ui_pal();
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad_x = 8, .pad_bottom = 8) {
@@ -340,6 +378,7 @@ static void sidebar(cui_ctx *ui) {
                 heading(ui, S(STR_CONNECTED), n);
                 for (int i = 0; i < CONNS_MAX; i++) if (A.conns[i].used) conn_row(ui, i);
             }
+            my_devices(ui);
         }
         (void)p;
     }
@@ -665,6 +704,54 @@ static void me_page(cui_ctx *ui) {
                         kit_setting_end(ui);
                     }
                 }
+                if (A.platform) kit_section(ui, S(STR_SEC_ACCOUNT)) {   /* (plans/08 Y3) */
+                    uv_mutex_lock(&A.prompt_lock);
+                    uint64_t acct = A.W.acct, owner = A.W.account;
+                    bool busy = A.W.logging_in;
+                    char lerr[200], lname[128];
+                    yr_snprintf(lerr, sizeof lerr, "%s", A.W.login_err);
+                    yr_snprintf(lname, sizeof lname, "%s", A.W.acct_login);
+                    uv_mutex_unlock(&A.prompt_lock);
+                    static char user[128], pass[128];
+                    if (acct) {
+                        char who[200], fallback[64];
+                        yr_snprintf(fallback, sizeof fallback, S(STR_ACCOUNT_N), (unsigned long long)acct);
+                        yr_snprintf(who, sizeof who, S(STR_LOGGED_IN_AS), lname[0] ? lname : fallback);
+                        bool here = (A.svc || (A.hosting && A.plat_has_cred));
+                        kit_setting_begin_ex(ui, "acct", who, &(kit_setting_opts){ .description = !here ? NULL : owner == acct ? S(STR_THIS_IN_ACCOUNT) : S(STR_THIS_NOT_IN_ACCOUNT) });
+                        if (kit_button(ui, "logout", S(STR_LOGOUT), KIT_BUTTON_GHOST, true)) app_logout();
+                        kit_setting_end(ui);
+                    }
+                    uv_mutex_lock(&A.prompt_lock);
+                    bool linking = A.W.linking;
+                    char lurl[300], lcode[16];
+                    yr_snprintf(lurl, sizeof lurl, "%s", A.W.link_url);
+                    yr_snprintf(lcode, sizeof lcode, "%s", A.W.link_code);
+                    uv_mutex_unlock(&A.prompt_lock);
+                    static bool pw_form;
+                    if (!acct) {
+                        char wait[160];
+                        yr_snprintf(wait, sizeof wait, S(STR_LINK_WAITING), lcode);
+                        kit_setting_begin_ex(ui, "link", S(STR_LOGIN_LABEL), &(kit_setting_opts){ .description = lcode[0] ? wait : busy ? S(STR_LOGGING_IN) : lerr[0] ? lerr : S(STR_LOGIN_DESC) });
+                        if (lurl[0] && kit_button(ui, "link-again", S(STR_LINK_OPEN_AGAIN), KIT_BUTTON_GHOST, true)) cui_app_open_url(lurl);
+                        if (!lcode[0] && kit_button(ui, "link-go", S(STR_LINK_LOGIN), KIT_BUTTON_PRIMARY, !linking && !busy)) app_link_login();
+                        kit_setting_end(ui);
+                        if (!pw_form) {
+                            if (kit_link(ui, "pw-login-show", S(STR_PW_LOGIN))) pw_form = true;
+                        }
+                    }
+                    if (pw_form && !acct) {
+                        kit_setting_begin_ex(ui, "login", S(STR_PW_LOGIN), &(kit_setting_opts){ .description = busy ? S(STR_LOGGING_IN) : lerr[0] ? lerr : NULL });
+                        int go = 0;
+                        cui_column(ui, .width = CUI_PX(200), .gap = 6) {
+                            go |= kit_input(ui, "login-user", user, sizeof user, .placeholder = S(STR_LOGIN_FIELD), .framed = true);
+                            go |= kit_input(ui, "login-pass", pass, sizeof pass, .placeholder = S(STR_PASSWORD_FIELD), .framed = true, .password = true);
+                        }
+                        if (kit_button(ui, "login-go", S(STR_LOGIN), KIT_BUTTON_PRIMARY, user[0] && pass[0] && !busy)) go |= CUI_SUBMITTED;
+                        if ((go & CUI_SUBMITTED) && user[0] && pass[0] && !busy) { app_login(user, pass); memset(pass, 0, sizeof pass); }
+                        kit_setting_end(ui);
+                    }
+                }
                 kit_section(ui, S(STR_SEC_ACCEPT)) {
                     if (A.by_service) kit_section_note(ui, S(STR_BY_SERVICE));
                     else {
@@ -837,6 +924,14 @@ void app_window(cui_ctx *ui, float w, float h) {
     bool fetched = A.W.fetched != NULL;
     uv_mutex_unlock(&A.prompt_lock);
     if (fetched) app_platform_take();
+    {   /* the browser login's page, once, whichever page shows ("open again" on this computer's page) */
+        char url[300] = "";
+        uv_mutex_lock(&A.prompt_lock);
+        if (A.W.link_url[0] && !A.W.link_opened) { A.W.link_opened = true; yr_snprintf(url, sizeof url, "%s", A.W.link_url); }
+        uv_mutex_unlock(&A.prompt_lock);
+        if (url[0] && getenv("YREMOTE_NO_OPEN")) fprintf(stderr, "yremote: link %s\n", url);   /* (tests: not the person's browser) */
+        else if (url[0]) cui_app_open_url(url);
+    }
     if (A.page == PAGE_CONN && (A.front < 0 || !A.conns[A.front].used)) A.page = PAGE_HOME;
     if (cui_shortcut(ui, CUI_MOD_PRIMARY | CUI_MOD_SHIFT, CUI_KEY_S)) A.sidebar = !A.sidebar;
     if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_N)) { A.page = PAGE_HOME; cui_request_component_focus(ui, cui_make_id(ui, "target")); }

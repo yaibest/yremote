@@ -120,3 +120,92 @@ size_t yr_saved_json(const yr_saved *l, int n, char *out, size_t cap) {
     }
     return finish(d, a, out, cap);
 }
+
+bool yr_devices_parse(const char *json, size_t len, yr_device *out, int cap, int *n, bool *complete) {
+    *n = 0;
+    *complete = true;
+    if (!json || len > YR_LIST_FILE_MAX) return false;
+    yyjson_doc *d = yyjson_read(json, len, 0);
+    if (!d) return false;
+    yyjson_val *o = yyjson_doc_get_root(d);
+    yyjson_val *data = yyjson_obj_get(o, "data");
+    if (yyjson_is_obj(data)) o = data;
+    yyjson_val *a = yyjson_obj_get(o, "devices");
+    if (!yyjson_is_arr(a)) { yyjson_doc_free(d); return false; }
+    yyjson_val *c = yyjson_obj_get(o, "complete");
+    *complete = !yyjson_is_bool(c) || yyjson_get_bool(c);
+    size_t i, m;
+    yyjson_val *e;
+    yyjson_arr_foreach(a, i, m, e) {
+        if (*n >= cap) { *complete = false; break; }
+        if (!yyjson_is_obj(e)) continue;
+        yr_device *x = &out[*n];
+        memset(x, 0, sizeof *x);
+        char id[32];
+        field(e, "device_id", id, sizeof id);
+        char *end = NULL;
+        unsigned long long v = id[0] ? strtoull(id, &end, 10) : 0;
+        if (!v || (end && *end) || v > 999999999999ull) continue;   /* (a platform number: digits only) */
+        x->number = v;
+        field(e, "name", x->name, sizeof x->name);
+        field(e, "model", x->model, sizeof x->model);
+        yyjson_val *on = yyjson_obj_get(e, "online");
+        x->online = yyjson_is_bool(on) && yyjson_get_bool(on);
+        x->last_seen = num(e, "last_seen");
+        (*n)++;
+    }
+    yyjson_doc_free(d);
+    return true;
+}
+
+bool yr_reply_error(const char *json, size_t len, char *out, size_t cap) {
+    out[0] = 0;
+    if (!json || len > YR_LIST_FILE_MAX) return false;
+    yyjson_doc *d = yyjson_read(json, len, 0);
+    if (!d) return false;
+    yyjson_val *o = yyjson_doc_get_root(d);
+    char k[64], m[160];
+    field(o, "error", k, sizeof k);
+    field(o, "message", m, sizeof m);
+    if (k[0]) yr_snprintf(out, cap, "%s%s%s%s", k, m[0] ? " (" : "", m, m[0] ? ")" : "");
+    yyjson_doc_free(d);
+    return k[0] != 0;
+}
+
+bool yr_account_parse(const char *json, size_t len, char *login, size_t cap) {
+    login[0] = 0;
+    if (!json || len > YR_LIST_FILE_MAX) return false;
+    yyjson_doc *d = yyjson_read(json, len, 0);
+    if (!d) return false;
+    yyjson_val *o = yyjson_doc_get_root(d);
+    yyjson_val *data = yyjson_obj_get(o, "data");
+    if (yyjson_is_obj(data)) o = data;
+    yyjson_val *a = yyjson_obj_get(o, "account");
+    if (yyjson_is_obj(a)) o = a;
+    field(o, "login", login, cap);
+    if (!login[0]) field(o, "name", login, cap);
+    yyjson_doc_free(d);
+    return login[0] != 0;
+}
+
+bool yr_link_parse(const char *json, size_t len, yr_link *out) {
+    memset(out, 0, sizeof *out);
+    if (!json || len > YR_LIST_FILE_MAX) return false;
+    yyjson_doc *d = yyjson_read(json, len, 0);
+    if (!d) return false;
+    yyjson_val *o = yyjson_doc_get_root(d);
+    bool ok = yyjson_is_obj(o);
+    if (ok) {
+        field(o, "device_code", out->device_code, sizeof out->device_code);
+        field(o, "user_code", out->user_code, sizeof out->user_code);
+        field(o, "url", out->url, sizeof out->url);
+        field(o, "status", out->status, sizeof out->status);
+        field(o, "claim", out->claim, sizeof out->claim);
+        field(o, "login", out->login, sizeof out->login);
+        int64_t iv = num(o, "interval");
+        out->interval = iv > 0 && iv < 60 ? (int)iv : 3;
+        if (strncmp(out->url, "https://", 8) && strncmp(out->url, "http://", 7)) out->url[0] = 0;   /* (only a web page to open) */
+    }
+    yyjson_doc_free(d);
+    return ok;
+}

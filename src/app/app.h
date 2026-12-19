@@ -104,6 +104,24 @@ typedef struct {
         uint64_t number, account;
         bool online;
         char code[160];
+        /* the account (plans/08 Y3, Y4): the window's account node is the worker's own */
+        char *plat_copy;            /* the platform's config for it (a copy, given at each change; NULL: none) */
+        uint32_t plat_gen;          /* bumped at each change: the worker opens its node again */
+        bool login, logout;         /* asked */
+        char login_name[128], login_pw[128];
+        bool logging_in;
+        char login_err[200];
+        uint64_t acct;              /* the account logged in on the window's node (0 none) */
+        char acct_login[128];       /* its login name, as account_get says */
+        yr_device devices[50];      /* the account's YRemote computers (device_list, the first page) */
+        int ndevices;
+        bool devices_more;
+        bool list_now;              /* asked: list them again now */
+        bool link;                  /* asked: the browser login (the platform's link) */
+        bool linking;
+        char link_url[300];         /* found: the page to open (the UI thread opens it once: link_opened) */
+        char link_code[16];         /* the code the page shows, to compare */
+        bool link_opened;
     } W;
     uv_mutex_t host_lock;           /* A.host while the worker reads its node (app_hosting_set takes it to close) */
     yr_node *svc;                   /* the service's instance over its window pipe (by_service), for its number and code */
@@ -133,6 +151,9 @@ void app_platform_fetch(const char *addr);     /* the worker fetches the config 
 void app_platform_take(void);                  /* the UI thread: a fetched config saved and used (hosting again) */
 void app_platform_clear(void);
 void app_code_renew(void);                     /* a new temporary code (the worker sets it) */
+void app_login(const char *login, const char *password);   /* the worker logs in (the window's node and this computer's) */
+void app_logout(void);
+void app_link_login(void);                     /* the browser login: the worker gets a page, polls, logs in with its claim */
 void app_trust_forget(int i);
 const char *app_saved_pw(const char *target);  /* the access password remembered for it, NULL none */
 void app_saved_note(conn_ui *c);               /* the UI thread: c went live; its password remembered when asked */
