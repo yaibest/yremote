@@ -192,6 +192,24 @@ static void on_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
         VS.n++;
     }
     uv_mutex_unlock(&VS.lock);
+    /* YREMOTE_LAB_DUMP=<dir>: every 15th picture as <dir>/f<n>.ppm (RGB), at most 40: what the viewer saw */
+    static unsigned seen, dumped;
+    const char *dd = getenv("YREMOTE_LAB_DUMP");
+    if (dd && seen++ % 15 == 0 && dumped < 40) {
+        size_t cap = (size_t)pic->w * pic->h * 4;
+        uint8_t *px = malloc(cap);
+        if (px && yr_vpic_rgba(pic, px, cap)) {
+            char path[1100];
+            yr_snprintf(path, sizeof path, "%s/f%03u.ppm", dd, dumped++);
+            FILE *f = fopen(path, "wb");
+            if (f) {
+                fprintf(f, "P6 %u %u 255\n", pic->w, pic->h);
+                for (size_t i = 0; i < (size_t)pic->w * pic->h; i++) fwrite(px + i * 4, 1, 3, f);
+                fclose(f);
+            }
+        }
+        free(px);
+    }
     yr_vdec_release(pic);
 }
 

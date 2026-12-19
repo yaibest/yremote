@@ -134,6 +134,8 @@ void yr_image_release(void *image) {
     free(im);
 }
 
+#define DEC_WAIT_MS 12   /* a frame's decoding waited for this long at most (then it comes with the next frame) */
+
 /* ---- BGRA -> NV12 on the GPU (the video processor) ---- */
 
 typedef struct {
@@ -905,9 +907,13 @@ int yr_vdec_decode(yr_vdec *d, uint8_t codec, uint8_t chroma, const uint8_t *par
     IMFSample_Release(s);
     IMFMediaBuffer_Release(buf);
     if (FAILED(hr) && hr != MF_E_NOTACCEPTING) { mf_hr("decoder ProcessInput", hr); return -1; }
-    /* every output waiting (a decoder may hold one back): the newest is the picture */
+    /* every output waiting (a decoder may hold one back): the newest is the picture. A hardware decoder is still busy
+     * with the frame just given when asked at once, and says "more input": the picture then came out only with the
+     * next frame, a frame's gap later (102windev: received -> decoded p95 116 ms, 2026-12-20). So, while none has come
+     * yet, asked again for up to DEC_WAIT_MS (this is the viewer's decoding thread) */
     IMFSample *last = NULL;
-    for (int tries = 0; tries < 8; tries++) {
+    ULONGLONG wait_until = GetTickCount64() + DEC_WAIT_MS;
+    for (int tries = 0; tries < 64; tries++) {
         if (!d->typed && !dec_out_type(d)) break;
         MFT_OUTPUT_STREAM_INFO si;
         memset(&si, 0, sizeof si);
@@ -927,7 +933,12 @@ int yr_vdec_decode(yr_vdec *d, uint8_t codec, uint8_t chroma, const uint8_t *par
         hr = IMFTransform_ProcessOutput(d->mft, 0, 1, &ob, &status);
         if (ob.pEvents) IMFCollection_Release(ob.pEvents);
         if (hr == MF_E_TRANSFORM_STREAM_CHANGE) { if (ob.pSample) IMFSample_Release(ob.pSample); d->typed = false; continue; }
-        if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) { if (ob.pSample) IMFSample_Release(ob.pSample); break; }
+        if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
+            if (ob.pSample) IMFSample_Release(ob.pSample);
+            if (last || GetTickCount64() >= wait_until) break;
+            Sleep(1);
+            continue;
+        }
         if (FAILED(hr) || !ob.pSample) {
             mf_hr("decoder ProcessOutput", hr);
             if (ob.pSample) IMFSample_Release(ob.pSample);

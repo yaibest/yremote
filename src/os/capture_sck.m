@@ -95,6 +95,9 @@ static SCStreamConfiguration *config_for(int w, int h, uint16_t fps) {
     cfg.pixelFormat = kCVPixelFormatType_32BGRA;
     cfg.queueDepth = 4;
     cfg.showsCursor = NO;   /* (input.md: the viewer draws the pointer) */
+    if (@available(macOS 14.0, *))   /* (the display's own pixels, then scaled: "automatic" may take a HiDPI screen at its
+                                      * points, a 4K panel at "looks like 1080p" read at 1920 x 1080 and its text soft) */
+        cfg.captureResolution = SCCaptureResolutionBest;
     return cfg;
 }
 

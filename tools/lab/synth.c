@@ -123,8 +123,56 @@ typedef struct {
     void *u;
 } synth;
 
+/* YREMOTE_LAB_IMAGE=<file>: a real page instead of the drawing ("W H\n" then W x H BGRA, tools/lab/page-image.py makes
+ * it from a screenshot): the frame a window into it, scrolled YREMOTE_LAB_SCROLL_PX a frame (28) down and back; the
+ * offset in a barcode at the top left (16 blocks of 12 x 12: 1 white, 0 black) so a viewer's picture is matched to its
+ * source (tools/lab/quality.py) */
+#define BAR_N 16
+#define BAR_PX 12
+typedef struct { uint8_t *px; int w, h; } page_img;
+
+static page_img page_load(void) {
+    page_img p = { 0 };
+    const char *f = getenv("YREMOTE_LAB_IMAGE");
+    FILE *fp = f ? fopen(f, "rb") : NULL;
+    if (!fp) return p;
+    if (fscanf(fp, "%d %d", &p.w, &p.h) == 2 && fgetc(fp) == '\n' && p.w > 0 && p.h > 0 && p.w <= 8192 && p.h <= 65536) {
+        p.px = malloc((size_t)p.w * p.h * 4);
+        if (p.px && fread(p.px, 4, (size_t)p.w * p.h, fp) != (size_t)p.w * p.h) { free(p.px); p.px = NULL; }
+    }
+    fclose(fp);
+    return p;
+}
+
+static void page_paint(const page_img *pg, uint8_t *px, int w, int h, uint32_t seq) {
+    int step = getenv("YREMOTE_LAB_SCROLL_PX") ? atoi(getenv("YREMOTE_LAB_SCROLL_PX")) : 28;
+    int span = pg->h - h > 0 ? pg->h - h : 1;
+    int t = (int)((uint64_t)seq * (uint64_t)step % (uint64_t)(2 * span));
+    int off = t < span ? t : 2 * span - t;   /* (down, then back up) */
+    for (int y = 0; y < h; y++) {
+        uint8_t *row = px + (size_t)y * w * 4;
+        if (y + off < pg->h) {
+            int cw = w < pg->w ? w : pg->w;
+            memcpy(row, pg->px + ((size_t)(y + off) * pg->w) * 4, (size_t)cw * 4);
+            if (cw < w) memset(row + (size_t)cw * 4, 0, (size_t)(w - cw) * 4);
+        } else memset(row, 0, (size_t)w * 4);
+    }
+    for (int b = 0; b < BAR_N; b++) {
+        uint8_t v = ((off >> b) & 1) ? 255 : 0;
+        for (int y = 0; y < BAR_PX && y < h; y++)
+            for (int x = b * BAR_PX; x < (b + 1) * BAR_PX && x < w; x++) {
+                uint8_t *q = px + ((size_t)y * w + x) * 4;
+                q[0] = q[1] = q[2] = v;
+                q[3] = 255;
+            }
+    }
+}
+
 static void synth_run(void *arg) {
     synth *s = arg;
+    static page_img page;   /* (loaded once for the process) */
+    static bool page_tried;
+    if (!page_tried) { page_tried = true; page = page_load(); }
     uint8_t *px = yr_malloc((size_t)s->w * s->h * 4);
     /* four images in turn: the encoder may still hold the last one or two (a new IOSurface a frame costs ~10 ms) */
     void *imgs[4];
@@ -148,7 +196,8 @@ static void synth_run(void *arg) {
         bool still = now < still_until;
         if (still && seq % 30) continue;
         uint32_t pseq = still ? 0 : ++painted;
-        synth_paint(px, s->w, s->h, s->w * 4, pseq, still ? 0 : s->motion);
+        if (page.px) page_paint(&page, px, s->w, s->h, pseq);
+        else synth_paint(px, s->w, s->h, s->w * 4, pseq, still ? 0 : s->motion);
         if (s->display > 0)   /* (another display: its title bar in its own color) */
             for (int y = 0; y < 40 && y < s->h; y++)
                 for (int x = 0; x < s->w; x++) put(px + (size_t)y * s->w * 4 + (size_t)x * 4, extra[s->display - 1].r, extra[s->display - 1].g, extra[s->display - 1].b);

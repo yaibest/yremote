@@ -210,6 +210,8 @@ yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, s
                                                                                      : kVTProfileLevel_HEVC_Main_AutoLevel)
                                                        : kVTProfileLevel_H264_High_AutoLevel);   /* (low latency: High only) */
         set_num(e->s, kVTCompressionPropertyKey_ExpectedFrameRate, c->fps);
+        if (getenv("YREMOTE_VT_SPEED"))   /* (the lab: speed over quality, macOS 13+) */
+            VTSessionSetProperty(e->s, kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue);
         set_num(e->s, kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, 3600);   /* (key frames only when asked) */
         if (c->max_qp > 0) set_num(e->s, kVTCompressionPropertyKey_MaxAllowedFrameQP, c->max_qp);
         if (c->ltr) e->ltr = VTSessionSetProperty(e->s, kVTCompressionPropertyKey_EnableLTR, kCFBooleanTrue) == noErr;

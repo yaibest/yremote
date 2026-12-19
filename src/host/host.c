@@ -1019,7 +1019,12 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
      * a low target alone is the start of the ramp (on a 125 ms path it stayed under 1.5 Mbit/s for seconds) */
     if (c->mode == YR_Q_ORIGINAL && now >= c->cong_until && k < t.max_kbps) k = t.max_kbps;   /* (原画: the tier's whole rate) */
     uint16_t fps = yr_fps_for(k, (uint32_t)c->w * c->h, &t, c->mode != YR_Q_SMOOTH);
-    if (!ms.capacity_short && fps < 30) fps = t.max_fps < 30 ? t.max_fps : 30;
+    /* the frame rate given up only when the path is short (libnpf says so, or frames were dropped lately): a page that
+     * scrolls for 2 Mbit/s at 60 fps was held at 30 because its 5 Mbit/s budget "was thin for 1080p60" (bits a pixel
+     * from the budget, not from what the encoder needs), 2026-12-20; with room, the encoder spends what it needs */
+    bool short_now = ms.capacity_short || now < c->cong_until;
+    if (!short_now) fps = t.max_fps;
+    else if (fps < 30 && !ms.capacity_short) fps = t.max_fps < 30 ? t.max_fps : 30;
     uint32_t cap = yr_frame_cap(k, fps, c->rtt_ms);
     bool change = t.tier != c->tier.tier || fps != c->fps || (k > c->kbps ? k - c->kbps : c->kbps - k) * 10 > c->kbps ||
                   cap != c->frame_cap;
