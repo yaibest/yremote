@@ -361,7 +361,7 @@ void app_hosting_set(bool on) {
         static uint8_t psk[32];
         yr_node_psk_from(A.key, psk);
         c.node.data_dir = ndir;
-        c.node.direct_port = YR_DIRECT_PORT;
+        c.node.direct_port = getenv("YREMOTE_DIRECT_PORT") ? (uint16_t)atoi(getenv("YREMOTE_DIRECT_PORT")) : YR_DIRECT_PORT;   /* (tests: beside a YRemote running here) */
         c.node.psk = psk;
         c.node.app_name = "yremote";
         yr_host_name(name, sizeof name);
@@ -1489,6 +1489,14 @@ int main(int argc, char **argv) {
             if (test_step == 84) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
         }
         app_service_follow();
+        {   /* a viewer's prompt just opened: the window in front (also from the tray or the Dock), the system's eye on it */
+            static bool asked;
+            uv_mutex_lock(&A.prompt_lock);
+            bool open = A.prompt_open && !A.prompt_done;
+            uv_mutex_unlock(&A.prompt_lock);
+            if (open && !asked) { cui_app_activate(app); yr_attention(); }
+            asked = open;
+        }
         app_window(ui, sz.x, sz.y);
         /* the clipboard: what came in set here (the UI thread), what changed here sent out (twice a second) */
         uv_mutex_lock(&CLIP.lock);

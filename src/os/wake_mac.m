@@ -12,6 +12,10 @@ void yr_wake_ui(void) {
     }
 }
 
+void yr_attention(void) {
+    [NSApp requestUserAttention:NSCriticalRequest];
+}
+
 void yr_locale(char *out, int cap) {
     @autoreleasepool {
         NSString *l = [NSLocale preferredLanguages].firstObject ?: @"en-US";
