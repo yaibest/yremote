@@ -21,6 +21,9 @@
 #include "service/service.h"
 #include "os/proc.h"
 #include "os/svc.h"
+#include "app/app.h"
+#include "os/capture.h"
+#include "proto/recent.h"
 #include "ui/remote_view.h"
 #include "ui/strings.h"
 #include "viewer/viewer.h"
@@ -28,6 +31,8 @@
 #include <cui/cui.h>
 #include <cui/cui_app.h>
 #include <cui/cui_render.h>
+#include <cuikit/look.h>
+#include <cuikit/metrics.h>
 #include <uv.h>
 
 #include <signal.h>
@@ -35,20 +40,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CONNS_MAX 8                 /* computers connected to at once (architecture.md "上限") */
-#define PROMPT_S 30                 /* a viewer's prompt not answered in this time: refused */
-
-typedef struct {
-    bool used;
-    yr_viewer *v;
-    char name[128];
-    yr_remote_view view;
-    int state;
-    char why[96];
-    char file_line[200];          /* the file going to it now, or the last one (under A.prompt_lock: the files thread) */
-} conn_ui;
-
 /* a file line from the files engine's thread (session/xfer.h), for the UI thread to show */
+static int file_pct(const yr_xfer_ev *e) {
+    if (e->kind != YR_XFER_SENDING && e->kind != YR_XFER_RECEIVING) return -1;
+    return e->total ? (int)(e->done * 100 / e->total) : 0;
+}
+
 static void file_text(char *out, size_t cap, const yr_xfer_ev *e) {
     const char *n = e->name ? e->name : "";
     switch (e->kind) {
@@ -111,37 +108,7 @@ static void clip_came(void *u, const char *text, size_t len) {
     yr_wake_ui();
 }
 
-static struct {
-    char dir[1024];
-    char *platform;
-    size_t platform_len;
-    /* this computer */
-    bool hosting, hosting_was;
-    bool by_service;              /* the service is installed: it hosts (host.md), the window only connects */
-    char host_file[200];          /* the last file a viewer sent here (under prompt_lock) */
-    yr_host *host;
-    yr_source *source;
-    char key[24], ip[64], host_err[160];
-    int viewers;                    /* (any thread writes it: under prompt_lock) */
-    /* the prompt for a viewer: the decider's thread waits for the person */
-    uv_mutex_t prompt_lock;
-    uv_cond_t prompt_cv;
-    bool prompt_open;
-    char prompt_who[160];
-    unsigned prompt_answer;         /* YR_PERM_*: 0 refuse */
-    bool prompt_done;
-    /* connections */
-    conn_ui conns[CONNS_MAX];
-    int front;                      /* index into conns, -1 none */
-    char target[128], secret[64], access[128];
-    /* the access password of this computer: its salt and key (never the password), from <data>/access */
-    bool has_pw;
-    uint8_t pw_salt[YR_SALT], pw_key[YR_PWKEY];
-    char new_pw[128];
-    bool pw_short;
-    char log_path[1100];
-    bool sidebar;
-} A;
+yr_app A;
 
 /* this computer's clipboard has copied files or an image: sent as such to the computer in front and the viewers */
 static bool clip_send_files_or_image(void) {
@@ -196,7 +163,7 @@ static void clip_apply_files_and_image(void) {
     if (img) {
         FILE *f = yr_fopen(img, "rb");
         long long sz = yr_file_size(img);
-        if (f && sz > 0 && sz <= (long long)YR_CLIP_IMAGE_MAX) {
+        if (f && A.clip_on && sz > 0 && sz <= (long long)YR_CLIP_IMAGE_MAX) {
             uint8_t *b = yr_malloc((size_t)sz);
             if (fread(b, 1, (size_t)sz, f) == (size_t)sz) CLIP.ours = CLIP.seen = yr_clip_set_image(b, (size_t)sz);
             free(b);
@@ -206,12 +173,15 @@ static void clip_apply_files_and_image(void) {
         free(img);
     }
     if (nf) {
-        CLIP.ours = CLIP.seen = yr_clip_set_files(files, nf);
+        if (A.clip_on) CLIP.ours = CLIP.seen = yr_clip_set_files(files, nf);
         for (int i = 0; i < nf; i++) free((char *)files[i]);
     }
 }
 
 /* ---- the data folder, the key ---- */
+
+static void key_make(void);
+static long file_get(const char *name, char *out, size_t cap);
 
 static void data_dir(void) {
     const char *d = getenv("YREMOTE_DATA_DIR");
@@ -245,16 +215,15 @@ static void data_dir(void) {
         A.has_pw = n >= 2 * (YR_SALT + YR_PWKEY) && yr_hex_get(hex, 2 * YR_SALT, A.pw_salt, YR_SALT) &&
                    yr_hex_get(hex + 2 * YR_SALT, 2 * YR_PWKEY, A.pw_key, YR_PWKEY);
     }
-    if (strlen(A.key) < 12) {
-        static const char abc[] = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
-        uint8_t r[12];
-        yr_random(r, sizeof r);
-        for (int i = 0; i < 12; i++) A.key[i] = abc[r[i] % (sizeof abc - 1)];
-        A.key[12] = 0;
-        char tmp[1100];
-        yr_snprintf(tmp, sizeof tmp, "%s.tmp", p);
-        f = yr_fopen(tmp, "wb");
-        if (f) { fputs(A.key, f); fclose(f); yr_chmod_private(tmp); yr_rename(tmp, p); }   /* (written aside, then renamed) */
+    if (strlen(A.key) < 12) key_make();
+    static char json[YR_RECENT_FILE_MAX + 1];
+    long n = file_get("recent.json", json, sizeof json);
+    if (n > 0) yr_recent_parse(json, (size_t)n, &A.recent);
+    char t[16];
+    A.ask_perms = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_AUDIO;   /* (the first prompt's boxes) */
+    if (file_get("ask-perms", t, sizeof t) > 0) {
+        unsigned long v = strtoul(t, NULL, 10);
+        if (v & YR_PERM_VIEW) A.ask_perms = (unsigned)v & (YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO);
     }
 }
 
@@ -268,8 +237,9 @@ static unsigned host_decide(void *u, const yr_hello *h, const char *peer) {
     A.prompt_open = true;
     A.prompt_done = false;
     A.prompt_answer = 0;
-    yr_snprintf(A.prompt_who, sizeof A.prompt_who, "%s%s%s", h->name[0] ? h->name : peer, h->name[0] ? " · " : "",
-                h->name[0] ? peer : "");
+    bool known = peer && peer[0] && strcmp(peer, "-");   /* (the address it came from: "-" when the node does not know) */
+    yr_snprintf(A.prompt_who, sizeof A.prompt_who, "%s%s%s", h->name[0] ? h->name : known ? peer : "?",
+                h->name[0] && known ? " · " : "", h->name[0] && known ? peer : "");
     yr_wake_ui();
     uint64_t until = yr_now_us() + (uint64_t)PROMPT_S * 1000000u;
     while (!A.prompt_done && yr_now_us() < until) uv_cond_timedwait(&A.prompt_cv, &A.prompt_lock, 250000000ull);
@@ -317,7 +287,7 @@ static void host_inject(void *u, const yr_input *e) {
     yr_inject(&j);
 }
 
-static void hosting_set(bool on) {
+void app_hosting_set(bool on) {
     if (on && !A.host) {
         yr_host_cfg c;
         memset(&c, 0, sizeof c);
@@ -364,6 +334,9 @@ static void conn_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
 static void conn_welcome(void *u, const yr_welcome *w) {
     conn_ui *c = u;
     c->view.control = (w->grant & YR_PERM_CONTROL) != 0;
+    uv_mutex_lock(&A.prompt_lock);   /* (the UI reads the name: libnpf's thread writes it once) */
+    if (w->name[0]) yr_snprintf(c->name, sizeof c->name, "%s", w->name);
+    uv_mutex_unlock(&A.prompt_lock);
     yr_wake_ui();
 }
 
@@ -372,6 +345,7 @@ static void conn_file(void *u, const yr_xfer_ev *e) {
     if (clip_file_came(e) && (e->flags & YR_FILE_CLIP_IMAGE)) return;
     uv_mutex_lock(&A.prompt_lock);
     file_text(c->file_line, sizeof c->file_line, e);
+    c->file_pct = file_pct(e);
     uv_mutex_unlock(&A.prompt_lock);
     yr_wake_ui();
 }
@@ -385,6 +359,7 @@ static void conn_cursor(void *u, int kind) {
 static void conn_state(void *u, int st, const char *why) {
     conn_ui *c = u;
     c->state = st;   /* (an int: read by the UI, written here: a torn read shows an old state for a frame) */
+    if (st == YR_VS_LIVE) c->was_live = true;
     yr_snprintf(c->why, sizeof c->why, "%s", why ? why : "");
     yr_wake_ui();
 }
@@ -404,7 +379,7 @@ static bool on_key(void *u, int code, bool down, int mods) {
     return yr_remote_view_key(&A.conns[A.front].view, code, down);
 }
 
-static void front_set(int i) {
+void app_front_set(int i) {
     if (A.front >= 0 && A.front != i && A.conns[A.front].used && A.conns[A.front].view.focused) {
         A.conns[A.front].view.focused = false;
         yr_remote_view_release(&A.conns[A.front].view);
@@ -417,7 +392,7 @@ static void front_set(int i) {
     A.front = i;
 }
 
-static void connect_to(void) {
+void app_connect(void) {
     int slot = -1;
     for (int i = 0; i < CONNS_MAX && slot < 0; i++) if (!A.conns[i].used) slot = i;
     if (slot < 0 || !A.target[0]) return;
@@ -426,6 +401,8 @@ static void connect_to(void) {
     yr_remote_view_init(&c->view);
     c->used = true;
     yr_snprintf(c->name, sizeof c->name, "%s", A.target);
+    yr_snprintf(c->target, sizeof c->target, "%s", A.target);
+    c->file_pct = -1;
     yr_viewer_cfg vc;
     memset(&vc, 0, sizeof vc);
     static char vdir[CONNS_MAX][1100];
@@ -475,11 +452,12 @@ static void connect_to(void) {
     if (!c->v) c->v = yr_viewer_open(&vc, err, sizeof err);
     c->view.v = c->v;
     if (!c->v) { c->state = YR_VS_CLOSED; yr_snprintf(c->why, sizeof c->why, "%s", err); }
-    front_set(slot);
+    app_front_set(slot);
+    A.page = PAGE_CONN;
     A.secret[0] = 0;   /* (a code is used once) */
 }
 
-static void conn_close(int i) {
+void app_conn_close(int i) {
     conn_ui *c = &A.conns[i];
     if (!c->used) return;
     if (c->v) yr_viewer_close(c->v);
@@ -487,185 +465,100 @@ static void conn_close(int i) {
     c->used = false;
     if (A.front == i) {
         A.front = -1;
-        for (int k = 0; k < CONNS_MAX; k++) if (A.conns[k].used) { front_set(k); break; }
+        for (int k = 0; k < CONNS_MAX; k++) if (A.conns[k].used) { app_front_set(k); break; }
+        if (A.front < 0 && A.page == PAGE_CONN) A.page = PAGE_HOME;
     }
 }
 
-/* ---- the window ---- */
+/* ---- what the window changes: this computer's password and key, the recent list, the prompt's answer ---- */
 
-static const char *path_text(int p) {
-    return p == YR_PATH_P2P ? S(STR_PATH_P2P) : p == YR_PATH_UDP_RELAY ? S(STR_PATH_RELAY) : p == YR_PATH_WS_RELAY ? S(STR_PATH_WS)
-         : S(STR_PATH_NONE);
+/* a small file in the data folder written aside, then renamed (never half written); private when secret */
+static bool file_put(const char *name, const char *text, bool secret) {
+    char p[1100], tmp[1110];
+    yr_snprintf(p, sizeof p, "%s/%s", A.dir, name);
+    yr_snprintf(tmp, sizeof tmp, "%s.tmp", p);
+    FILE *f = yr_fopen(tmp, "wb");
+    if (!f) return false;
+    size_t n = strlen(text);
+    bool ok = fwrite(text, 1, n, f) == n;
+    ok = fclose(f) == 0 && ok;
+    if (ok && secret) yr_chmod_private(tmp);
+    if (ok) ok = yr_rename(tmp, p) == 0;
+    if (!ok) yr_remove(tmp);
+    return ok;
 }
 
-static const char *state_text(const conn_ui *c) {
-    switch (c->state) {
-    case YR_VS_CONNECTING: return S(STR_CONNECTING);
-    case YR_VS_ASKING: return S(STR_ASKING);
-    case YR_VS_REFUSED: return S(STR_REFUSED);
-    case YR_VS_CLOSED: return S(STR_CLOSED);
-    default: return "";
-    }
+static void hosting_restart(void) {   /* (what it was started with changed: started again with the new) */
+    if (A.hosting) { app_hosting_set(false); app_hosting_set(true); }
 }
 
-static void sidebar(cui_ctx *ui) {
-    cui_column(ui, .width = CUI_PX(280), .height = CUI_FILL, .pad = 16, .gap = 12) {
-        cui_heading(ui, S(STR_THIS_COMPUTER), 3);
-        if (A.by_service) cui_text(ui, S(STR_BY_SERVICE));   /* (the service hosts: the window does not too) */
-        bool on = A.hosting;
-        if (!A.by_service) cui_switch(ui, S(STR_HOSTING), &on);
-        if (on != A.hosting) hosting_set(on);
-        if (A.hosting) {
-            char line[256];
-            yr_snprintf(line, sizeof line, "%s  %s:%d", S(STR_ADDRESS), A.ip[0] ? A.ip : "127.0.0.1", YR_DIRECT_PORT);
-            cui_text(ui, line);
-            yr_snprintf(line, sizeof line, "%s  %s", S(STR_KEY), A.key);
-            cui_text(ui, line);
-            uv_mutex_lock(&A.prompt_lock);
-            int n = A.viewers;
-            uv_mutex_unlock(&A.prompt_lock);
-            if (n) { yr_snprintf(line, sizeof line, S(STR_BEING_VIEWED), n); cui_text(ui, line); }
-            uv_mutex_lock(&A.prompt_lock);
-            char fl[200];
-            yr_snprintf(fl, sizeof fl, "%s", A.host_file);
-            uv_mutex_unlock(&A.prompt_lock);
-            if (fl[0]) cui_secondary(ui, fl);
-            if (n && A.front < 0) cui_secondary(ui, S(STR_DROP_TO_VIEWER));
-        } else if (A.host_err[0]) cui_secondary(ui, A.host_err);
-        cui_text(ui, S(STR_ACCESS_PW));
-        if (A.has_pw) {
-            cui_secondary(ui, S(STR_PW_ON));
-            if (cui_button(ui, S(STR_CLEAR))) {
-                char p[1100];
-                yr_snprintf(p, sizeof p, "%s/access", A.dir);
-                remove(p);
-                A.has_pw = false;
-                if (A.hosting) { hosting_set(false); hosting_set(true); }
-            }
-        } else {
-            cui_row(ui, .gap = 8, .width = CUI_FILL) {
-                cui_input(ui, "newpw", A.new_pw, sizeof A.new_pw, .placeholder = S(STR_PW_SHORT), .width = CUI_FILL, .password = true);
-                if (cui_button(ui, S(STR_SET))) {
-                    A.pw_short = strlen(A.new_pw) < YR_PW_MIN;
-                    if (!A.pw_short) {
-                        yr_conf pc;
-                        memset(&pc, 0, sizeof pc);
-                        if (yr_conf_set_password(A.dir, A.new_pw, strlen(A.new_pw), &pc)) {
-                            memcpy(A.pw_salt, pc.pw_salt, sizeof A.pw_salt);
-                            memcpy(A.pw_key, pc.pw_key, sizeof A.pw_key);
-                            A.has_pw = true;
-                        }
-                        memset(A.new_pw, 0, sizeof A.new_pw);
-                        if (A.hosting) { hosting_set(false); hosting_set(true); }
-                    }
-                }
-            }
-            if (A.pw_short) cui_secondary(ui, S(STR_PW_SHORT));
-        }
-        cui_separator(ui);
-        cui_heading(ui, S(STR_CONNECTED), 4);
-        bool any = false;
-        for (int i = 0; i < CONNS_MAX; i++) {
-            conn_ui *c = &A.conns[i];
-            if (!c->used) continue;
-            any = true;
-            yr_viewer_stats st;
-            memset(&st, 0, sizeof st);
-            if (c->v) yr_viewer_stats_get(c->v, &st);
-            char sub[128];
-            if (c->state == YR_VS_LIVE)
-                yr_snprintf(sub, sizeof sub, "%s · %d ms", path_text(st.path), st.rtt_ms > 0 ? st.rtt_ms : 0);
-            else yr_snprintf(sub, sizeof sub, "%s%s%s", state_text(c), c->why[0] ? " · " : "", c->why);
-            cui_push_id_int(ui, i + 1);
-            if (cui_list_item(ui, c->name, .subtitle = sub, .selected = i == A.front)) front_set(i);
-            cui_pop_id(ui);
-        }
-        if (!any) cui_secondary(ui, S(STR_NONE_CONNECTED));
-        cui_separator(ui);
-        cui_heading(ui, S(STR_CONNECT_TO), 4);
-        cui_input(ui, "target", A.target, sizeof A.target, .placeholder = S(STR_HOST_FIELD), .width = CUI_FILL);
-        cui_input(ui, "secret", A.secret, sizeof A.secret, .placeholder = S(STR_KEY_FIELD), .width = CUI_FILL);
-        cui_input(ui, "access", A.access, sizeof A.access, .placeholder = S(STR_PW_FIELD), .width = CUI_FILL, .password = true);
-        if (cui_button(ui, S(STR_CONNECT), .variant = CUI_BUTTON_PRIMARY)) connect_to();
+void app_password_set(const char *pw) {
+    A.pw_short = strlen(pw) < YR_PW_MIN;
+    if (A.pw_short) return;
+    yr_conf pc;
+    memset(&pc, 0, sizeof pc);
+    if (yr_conf_set_password(A.dir, pw, strlen(pw), &pc)) {
+        memcpy(A.pw_salt, pc.pw_salt, sizeof A.pw_salt);
+        memcpy(A.pw_key, pc.pw_key, sizeof A.pw_key);
+        A.has_pw = true;
     }
+    hosting_restart();
 }
 
-static void content(cui_ctx *ui, float w, float h) {
-    conn_ui *c = A.front >= 0 && A.conns[A.front].used ? &A.conns[A.front] : NULL;
-    if (!c) {
-        cui_column(ui, .width = CUI_PX(w), .height = CUI_PX(h), .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER, .gap = 8) {
-            cui_heading(ui, S(STR_EMPTY_TITLE), 2);
-            cui_secondary(ui, S(STR_EMPTY_BODY));
-        }
-        /* (nobody in front, someone watching this computer: files dropped go to them, files.md) */
-        for (int i = 0; A.host && i < cui_dropped_file_count(ui); i++) yr_host_send_file(A.host, cui_dropped_file(ui, i));
-        return;
-    }
-    yr_viewer_stats st;
-    memset(&st, 0, sizeof st);
-    if (c->v) yr_viewer_stats_get(c->v, &st);
-    float bar = 36;
-    cui_column(ui, .width = CUI_PX(w), .height = CUI_PX(h)) {
-        cui_row(ui, .width = CUI_FILL, .height = CUI_PX(bar), .pad_x = 12, .gap = 12, .align = CUI_ALIGN_CENTER) {
-            cui_text(ui, c->name);
-            char line[256];
-            if (c->state == YR_VS_LIVE)
-            {
-                /* (capture -> decoded holds only on one clock, this computer's own: two computers' clocks differ) */
-                double tot = c->view.last_total_ms;
-                if (tot > 0 && tot < 2000)
-                    yr_snprintf(line, sizeof line, "%s · RTT %d ms · %.1f ms", path_text(st.path), st.rtt_ms > 0 ? st.rtt_ms : 0, tot);
-                else yr_snprintf(line, sizeof line, "%s · RTT %d ms", path_text(st.path), st.rtt_ms > 0 ? st.rtt_ms : 0);
-            }
-            else yr_snprintf(line, sizeof line, "%s %s", state_text(c), c->why);
-            cui_secondary(ui, line);
-            uv_mutex_lock(&A.prompt_lock);
-            char fl[200];
-            yr_snprintf(fl, sizeof fl, "%s", c->file_line);
-            uv_mutex_unlock(&A.prompt_lock);
-            if (fl[0]) cui_secondary(ui, fl);
-            cui_spacer(ui);
-            if (cui_button(ui, c->view.fit ? S(STR_ACTUAL) : S(STR_FIT))) c->view.fit = !c->view.fit;
-            if (cui_button(ui, S(STR_DISCONNECT))) { conn_close(A.front); return; }
-        }
-        c->view.dim = c->state != YR_VS_LIVE;
-        yr_remote_view_build(ui, &c->view, w, h - bar);
-        /* files dropped on the page: sent to this computer (transport.md: the files channel, behind the picture) */
-        for (int i = 0; c->v && i < cui_dropped_file_count(ui); i++) yr_viewer_send_file(c->v, cui_dropped_file(ui, i));
-    }
+void app_password_clear(void) {
+    char p[1100];
+    yr_snprintf(p, sizeof p, "%s/access", A.dir);
+    yr_remove(p);
+    A.has_pw = false;
+    memset(A.pw_salt, 0, sizeof A.pw_salt);
+    memset(A.pw_key, 0, sizeof A.pw_key);
+    hosting_restart();
 }
 
-static void prompt(cui_ctx *ui) {
+static void key_make(void) {
+    static const char abc[] = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+    uint8_t r[12];
+    yr_random(r, sizeof r);
+    for (int i = 0; i < 12; i++) A.key[i] = abc[r[i] % (sizeof abc - 1)];
+    A.key[12] = 0;
+    file_put("direct-key", A.key, true);
+}
+
+void app_key_renew(void) {
+    key_make();
+    hosting_restart();   /* (the node's key comes from it: viewers with the old one cannot get in) */
+}
+
+void app_recent_save(void) {
+    static char json[YR_RECENT_FILE_MAX];
+    size_t n = yr_recent_json(&A.recent, json, sizeof json);
+    if (n) file_put("recent.json", json, false);
+}
+
+void app_ask_answer(unsigned perms) {
+    if (perms) {   /* (the boxes as they were: the next prompt starts from them) */
+        A.ask_perms = perms;
+        char t[16];
+        yr_snprintf(t, sizeof t, "%u", perms);
+        file_put("ask-perms", t, false);
+    }
     uv_mutex_lock(&A.prompt_lock);
-    bool open = A.prompt_open && !A.prompt_done;
-    char who[160];
-    yr_snprintf(who, sizeof who, "%s", A.prompt_who);
+    A.prompt_answer = perms;
+    A.prompt_done = true;
+    uv_cond_broadcast(&A.prompt_cv);
     uv_mutex_unlock(&A.prompt_lock);
-    if (!open) return;
-    bool show = true;
-    unsigned answer = 0;
-    bool answered = false;
-    if (cui_dialog_begin(ui, S(STR_ASK_TITLE), &show, &(cui_dialog_opts){ .persistent = true, .no_close_button = true })) {
-        char body[256];
-        yr_snprintf(body, sizeof body, S(STR_ASK_BODY), who);
-        cui_text(ui, body);
-        cui_row(ui, .gap = 8, .justify = CUI_JUSTIFY_END, .width = CUI_FILL) {
-            if (cui_button(ui, S(STR_REFUSE))) { answer = 0; answered = true; }
-            if (cui_button(ui, S(STR_ALLOW))) { answer = YR_PERM_VIEW | YR_PERM_AUDIO; answered = true; }
-            if (cui_button(ui, S(STR_ALLOW_CONTROL), .variant = CUI_BUTTON_PRIMARY)) {
-                answer = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
-                answered = true;
-            }
-        }
-        cui_dialog_end(ui);
-    }
-    if (answered) {
-        uv_mutex_lock(&A.prompt_lock);
-        A.prompt_answer = answer;
-        A.prompt_done = true;
-        uv_cond_broadcast(&A.prompt_cv);
-        uv_mutex_unlock(&A.prompt_lock);
-    }
+}
+
+/* a small text file of the data folder, at most cap - 1 bytes (NUL ended); its length, -1 none */
+static long file_get(const char *name, char *out, size_t cap) {
+    char p[1100];
+    yr_snprintf(p, sizeof p, "%s/%s", A.dir, name);
+    FILE *f = yr_fopen(p, "rb");
+    if (!f) return -1;
+    size_t n = fread(out, 1, cap - 1, f);
+    out[n] = 0;
+    fclose(f);
+    return (long)n;
 }
 
 /* ---- the service's commands (host.md): --service, --agent, --install-service, --uninstall-service ---- */
@@ -797,9 +690,24 @@ int main(int argc, char **argv) {
     uv_cond_init(&A.prompt_cv);
     A.front = -1;
     A.sidebar = true;
-    cui_app *app = cui_app_create(&(cui_app_desc){ .title = S(STR_APP), .width = 1280, .height = 800, .min_width = 900,
-                                                   .min_height = 560, .renderer = CUI_RENDERER_GPU, .follow_system_theme = true });
+    A.clip_on = true;
+    yr_host_name(A.name, sizeof A.name);
+    int win_w = 1280, win_h = 800;   /* (YREMOTE_WINDOW=WxH: a small window to check the layout in) */
+    if (getenv("YREMOTE_WINDOW")) sscanf(getenv("YREMOTE_WINDOW"), "%dx%d", &win_w, &win_h);
+    cui_app *app = cui_app_create(&(cui_app_desc){ .title = S(STR_APP), .width = win_w, .height = win_h, .min_width = 760,
+                                                   .min_height = 520, .renderer = CUI_RENDERER_GPU,
+                                                   /* (YREMOTE_LIGHT, YREMOTE_DARK: that theme, not the system's: screenshots) */
+                                                   .follow_system_theme = !getenv("YREMOTE_LIGHT") && !getenv("YREMOTE_DARK"),
+                                                   .accent = CUI_ACCENT_NEUTRAL,
+#ifdef __APPLE__
+                                                   /* (the window's buttons over the sidebar's card, as ycode's: window.c) */
+                                                   .custom_titlebar = true, .titlebar_height = 2 * UI_MARGIN + UI_TOP_BAR,
+                                                   .titlebar_buttons_left = UI_TRAFFIC_LEFT,
+#endif
+                                                   .theme = getenv("YREMOTE_DARK") ? CUI_THEME_DARK : CUI_THEME_LIGHT });
     if (!app) return 1;
+    A.app = app;
+    ui_look_install(cui_app_ui(app));   /* (cui-kit's palette: its Day and Night themes, following the system) */
     yr_wake_window(cui_app_native_window(app));   /* (Windows: where the wake message goes) */
     {   /* the characters CUI's fonts lack (Chinese): the system's font behind every role */
         cui_ctx *ui = cui_app_ui(app);
@@ -818,7 +726,9 @@ int main(int argc, char **argv) {
     }
     cui_app_set_key_hook(app, on_key, NULL);
     A.by_service = yr_svc_installed(SVC_NAME);
-    if (getenv("YREMOTE_HOST") && !A.by_service) hosting_set(true);   /* (tests and demos: take connections from the start) */
+    if (getenv("YREMOTE_HOST") && !A.by_service) app_hosting_set(true);
+    if (getenv("YREMOTE_PAGE") && !strcmp(getenv("YREMOTE_PAGE"), "me")) A.page = PAGE_ME;   /* (tests: the page shown first) */
+    if (getenv("YREMOTE_NO_SIDEBAR")) A.sidebar = false;   /* (tests: the sidebar folded away) */   /* (tests and demos: take connections from the start) */
     if (getenv("YREMOTE_CONNECT")) {                 /* (tests: "address:port key [access password]") */
         yr_snprintf(A.target, sizeof A.target, "%s", getenv("YREMOTE_CONNECT"));
         char *sp = strchr(A.target, ' ');
@@ -828,7 +738,7 @@ int main(int argc, char **argv) {
             char *sp2 = strchr(A.secret, ' ');
             if (sp2) { *sp2 = 0; yr_snprintf(A.access, sizeof A.access, "%s", sp2 + 1); }
         }
-        connect_to();
+        app_connect();
     }
     while (cui_app_frame(app)) {
         cui_ctx *ui = cui_app_ui(app);
@@ -839,34 +749,30 @@ int main(int argc, char **argv) {
         yr_keep_awake(busy);   /* (no App Nap while connected or hosting: the other side would drop us) */
         cui_vec2 sz = cui_app_size(app);
         static int test_step;   /* (tests: YREMOTE_TEST_CLICK: a move and a click in the middle of the picture once live) */
-        if (getenv("YREMOTE_TEST_CLICK") && video && test_step < 200) {
+        if (getenv("YREMOTE_TEST_CLICK") && video && test_step < 200 && A.conns[A.front].view.last_rect.w > 0) {
             test_step++;
-            float cx = (sz.x + 280) / 2, cy = sz.y / 2;
+            cui_rect pr = A.conns[A.front].view.last_rect;
+            float cx = pr.x + pr.w / 2, cy = pr.y + pr.h / 2;
             if (test_step == 60) cui_input_mouse_move(ui, cx, cy);
             if (test_step == 70) cui_input_mouse_move(ui, cx + 40, cy + 20);
             if (test_step == 80) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
             if (test_step == 84) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
         }
-        cui_row(ui, .width = CUI_FILL, .height = CUI_FILL) {
-            if (A.sidebar) {
-                sidebar(ui);
-                cui_separator(ui);
-            }
-            content(ui, sz.x - (A.sidebar ? 281 : 0), sz.y);
-        }
-        prompt(ui);
+        app_window(ui, sz.x, sz.y);
         /* the clipboard: what came in set here (the UI thread), what changed here sent out (twice a second) */
         uv_mutex_lock(&CLIP.lock);
         char *in = CLIP.pending;
         size_t in_len = CLIP.pending_len;
         CLIP.pending = NULL;
         uv_mutex_unlock(&CLIP.lock);
-        if (in) { CLIP.ours = CLIP.seen = yr_clip_set_text(in, in_len); free(in); }
+        if (in && A.clip_on) CLIP.ours = CLIP.seen = yr_clip_set_text(in, in_len);
+        free(in);
         clip_apply_files_and_image();
         uint64_t now = yr_now_us();
         if (now - CLIP.last_poll > 500000u) {
             CLIP.last_poll = now;
             int64_t n = yr_clip_count();
+            if (n != CLIP.seen && !A.clip_on) CLIP.seen = CLIP.ours = n;   /* (off: what was copied meanwhile not sent later) */
             if (n != CLIP.seen) {
                 CLIP.seen = n;
                 static char text[YR_CLIP_INLINE + 1];
@@ -891,10 +797,14 @@ int main(int argc, char **argv) {
             yr_host_cursor(A.host, yr_cursor_kind());
         }
         cui_request_wakeup(ui, A.host ? 0.1f : 0.5f);   /* (the polls need a frame now and then) */
-        if (cui_shortcut(ui, CUI_MOD_PRIMARY | CUI_MOD_SHIFT, CUI_KEY_S)) A.sidebar = !A.sidebar;
-        static int shot_frames;   /* (tests and design work: YREMOTE_SHOT=<file.png>: the window after 90 frames, then quit) */
+        /* (tests and design work: YREMOTE_SHOT=<file.png>: the window YREMOTE_SHOT_S seconds in (1.5), then quit) */
+        static double shot_t0;
         const char *shot = getenv("YREMOTE_SHOT");
-        if (shot && *shot && ++shot_frames == 90) {
+        double shot_at = getenv("YREMOTE_SHOT_S") ? atof(getenv("YREMOTE_SHOT_S")) : 1.5;
+        if (shot && *shot && !shot_t0) shot_t0 = cui_time(ui);
+        if (shot && *shot) cui_request_wakeup(ui, 0.1f);
+        if (shot && *shot && cui_time(ui) - shot_t0 >= shot_at && shot_t0 > 0) {
+            shot_t0 = -1;
             const cui_draw_data *dd = cui_get_draw_data(ui);
             int w = dd->width_px, h = dd->height_px;
             unsigned char *px = malloc((size_t)w * (size_t)h * 4);
@@ -903,8 +813,8 @@ int main(int argc, char **argv) {
             cui_app_quit(app);
         }
     }
-    for (int i = 0; i < CONNS_MAX; i++) conn_close(i);
-    hosting_set(false);
+    for (int i = 0; i < CONNS_MAX; i++) app_conn_close(i);
+    app_hosting_set(false);
     cui_app_destroy(app);
     return 0;
 }

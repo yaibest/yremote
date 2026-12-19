@@ -32,6 +32,10 @@ typedef struct {
     yr_viewer *v;
     bool control;             /* the host granted control */
     bool focused;             /* the keys go to the other computer (a click in the picture; a click outside ends it) */
+    bool view_only;           /* this side only watches (the toolbar's View): no input sent, the picture never takes the keys
+                               * (the welcome's grant holds what the host allows) */
+    cui_color ring;           /* the ring round the picture while it has the keys (the theme's accent; alpha 0 none) */
+    cui_rect last_rect;       /* where the picture was drawn last frame (window coordinates; w 0 none) */
     uint8_t display;
     uint16_t last_x, last_y;
     bool buttons[4];          /* (left, right, middle) as sent */

@@ -176,3 +176,8 @@ void yr_capture_stop(yr_capture *c) {
     }
     free(c);
 }
+
+bool yr_capture_allowed(bool ask) {
+    if (CGPreflightScreenCaptureAccess()) return true;
+    return ask ? CGRequestScreenCaptureAccess() : false;   /* (asking shows the prompt once; after that, System Settings) */
+}

@@ -70,7 +70,7 @@
 - 现状：界面直接用 CUI 写，文字是一张中英对照表，没有 ycode 的骨架、开合动画、虚拟化列表、Fluent 多语言。
 - 选项：(a) 现在就把 kit / layout / lang 复制改名过来；(b) 等拆出共享组件层再接；(c) 保持简单。
 - 建议：(b)，和 B3 一起做，省得复制两遍。
-- 决定：
+- 决定（2026-12-19）：(b)。界面照设计稿（`research/yremote-界面设计.html`）用 cui-kit 重做了（`src/app/window.c`，`docs/design/app.md` 的“实现”）。文字先保留中英表，Fluent 以后要时再抽成子仓库；“最近连过”存本地 `recent.json`（不存密钥）；请求连接的权限默认勾上次的选择。
 
 ### B5. libnpf 在有 VPN 时选网卡
 

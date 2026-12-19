@@ -235,3 +235,5 @@ void yr_capture_stop(yr_capture *c) {
     for (int i = 0; i < CAP_TEX; i++) if (c->img[i].tex) ID3D11Texture2D_Release(c->img[i].tex);
     free(c);
 }
+
+bool yr_capture_allowed(bool ask) { (void)ask; return true; }   /* (Desktop Duplication needs no permission) */

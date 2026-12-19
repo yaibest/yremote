@@ -18,6 +18,8 @@ typedef struct {
 
 /* the displays (at most max): their count, -1 when capturing is not allowed (Screen Recording off) */
 int yr_capture_displays(yr_capture_display *out, int max);
+/* whether this app may capture the screen (macOS: Screen Recording); ask: the system's prompt. Elsewhere: true */
+bool yr_capture_allowed(bool ask);
 
 typedef void (*yr_capture_fn)(void *u, void *image, uint64_t t_capture);   /* image lent for the call */
 typedef struct yr_capture yr_capture;

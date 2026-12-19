@@ -10,3 +10,4 @@ yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture
     return NULL;
 }
 void yr_capture_stop(yr_capture *c) { (void)c; }
+bool yr_capture_allowed(bool ask) { (void)ask; return true; }

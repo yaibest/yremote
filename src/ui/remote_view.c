@@ -80,11 +80,13 @@ static void take(cui_ctx *ui, yr_remote_view *v) {
     v->last_total_ms = m.t_decoded > m.t_capture_host ? (double)(m.t_decoded - m.t_capture_host) / 1000.0 : 0;
 }
 
-typedef struct { cui_texture t; cui_color tint; } pic_paint;
+typedef struct { cui_texture t; cui_color tint, ring; } pic_paint;
 
 static void paint_pic(cui_ctx *ui, cui_rect rect, void *user) {
     pic_paint *p = user;
     cui_draw_image(ui, p->t, rect, (cui_rect){ 0, 0, 1, 1 }, CUI_CORNERS(0), p->tint);
+    if (p->ring.a)   /* (the keys go to the other computer: app.md "键盘焦点"; drawn inside, over the picture's edge) */
+        cui_draw_rect_border(ui, rect, CUI_CORNERS(0), CUI_RGBA(0x00000000), p->ring, 2);
 }
 
 void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float height) {
@@ -104,13 +106,15 @@ void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float hei
     }
     /* (a canvas: its own rectangle, for the pointer; cui_last_rect after an image gave the widget before it, the
      * Disconnect button, so no click ever landed on the picture: 2026-12-19) */
-    pic_paint pp = { t, v->dim ? CUI_RGBA(0x8a8a8aff) : CUI_RGBA(0xffffffff) };
+    if (v->view_only && v->focused) { v->focused = false; yr_remote_view_release(v); }
+    pic_paint pp = { t, v->dim ? CUI_RGBA(0x8a8a8aff) : CUI_RGBA(0xffffffff), v->focused ? v->ring : CUI_RGBA(0x00000000) };
     cui_rect r = { 0, 0, 0, 0 };
     cui_box(ui, .width = CUI_PX(width), .height = CUI_PX(height), .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER) {
         cui_canvas_result cr = cui_canvas(ui, "remote-picture", CUI_PX(iw), CUI_PX(ih), paint_pic, &pp, sizeof pp);
         r = cr.rect;
     }
-    if (!v->v || !v->control || r.w <= 0 || r.h <= 0) return;
+    v->last_rect = r;
+    if (!v->v || !v->control || v->view_only || r.w <= 0 || r.h <= 0) return;
     /* the pointer over the picture: 0..65535 over the other display; moves once a frame */
     cui_vec2 m = cui_mouse_pos(ui);
     bool inside = m.x >= r.x && m.y >= r.y && m.x < r.x + r.w && m.y < r.y + r.h;
@@ -167,7 +171,7 @@ void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float hei
 }
 
 bool yr_remote_view_key(yr_remote_view *v, int mac_code, bool down) {
-    if (!v->v || !v->control || !v->focused) return false;
+    if (!v->v || !v->control || v->view_only || !v->focused) return false;
     uint16_t usage = yr_hid_from_mac(mac_code);
     if (!usage) return false;
     yr_input e = { 0 };
