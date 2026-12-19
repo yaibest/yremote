@@ -131,6 +131,11 @@ static void synth_run(void *arg) {
     synth_paint(px, s->w, s->h, s->w * 4, 0, s->motion);
     for (int i = 0; i < 4; i++) imgs[i] = yr_image_from_bgra(px, s->w, s->h, s->w * 4);
     uint64_t period = 1000000u / (s->fps ? s->fps : 60), next = yr_now_us();
+    /* YREMOTE_LAB_STILL_S=N: the first N seconds still (a picture every 0.5 s, as ScreenCaptureKit repeats one), then
+     * the motion: a screen left alone, then scrolled (the rate controller's start from nothing) */
+    const char *st = getenv("YREMOTE_LAB_STILL_S");
+    uint64_t still_until = st ? s->born + (uint64_t)atoi(st) * 1000000u : 0;
+    uint32_t painted = 0;
     for (uint32_t seq = 1;; seq++) {
         uv_mutex_lock(&s->lock);
         bool run = s->run;
@@ -140,7 +145,10 @@ static void synth_run(void *arg) {
         uint64_t now = yr_now_us();
         if (next > now) yr_sleep_us(next - now);
         else next = now;
-        synth_paint(px, s->w, s->h, s->w * 4, seq, s->motion);
+        bool still = now < still_until;
+        if (still && seq % 30) continue;
+        uint32_t pseq = still ? 0 : ++painted;
+        synth_paint(px, s->w, s->h, s->w * 4, pseq, still ? 0 : s->motion);
         if (s->display > 0)   /* (another display: its title bar in its own color) */
             for (int y = 0; y < 40 && y < s->h; y++)
                 for (int x = 0; x < s->w; x++) put(px + (size_t)y * s->w * 4 + (size_t)x * 4, extra[s->display - 1].r, extra[s->display - 1].g, extra[s->display - 1].b);

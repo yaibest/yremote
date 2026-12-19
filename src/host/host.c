@@ -950,6 +950,10 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
      * fell to 5 fps and the target never grew past 3 Mbit/s on a 30 Mbit/s path) */
     yr_tier_params t = yr_tier_pick(c->path, c->rtt_ms, 0);
     uint32_t k = yr_rate_kbps(ms.target_bytes_s, &t);
+    if (getenv("YREMOTE_LAB_RATE_FLOOR")) {   /* (experiment, research/: the encoder's rate held up while the screen is still) */
+        uint32_t f = (uint32_t)atoi(getenv("YREMOTE_LAB_RATE_FLOOR"));
+        if (k < f) k = f > t.max_kbps ? t.max_kbps : f;
+    }
     /* the frame rate for sharp text at this rate (E2/E4: below about 0.05 bit a pixel a frame the picture blurs, and
      * fewer frames is the only lever that works), but not below 30 unless libnpf says the path is slower than the media:
      * a low target alone is the start of the ramp (on a 125 ms path it stayed under 1.5 Mbit/s for seconds) */
