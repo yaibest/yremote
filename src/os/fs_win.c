@@ -123,3 +123,32 @@ void yr_downloads_dir(char *out, size_t cap) {
     bool system = u && strstr(u, "systemprofile");
     yr_snprintf(out, cap, "%s\\Downloads", system && pub ? pub : u ? u : "C:\\Users\\Public");
 }
+
+static bool admin_sid(PSID s) {
+    BYTE a[SECURITY_MAX_SID_SIZE], b[SECURITY_MAX_SID_SIZE];
+    DWORD al = sizeof a, bl = sizeof b;
+    return s && ((CreateWellKnownSid(WinLocalSystemSid, NULL, a, &al) && EqualSid(s, a)) ||
+                 (CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, b, &bl) && EqualSid(s, b)));
+}
+
+bool yr_dir_is_system_locked(const char *path) {
+    wchar_t *w = wide(path);
+    if (!w) return false;
+    PSID owner = NULL;
+    PACL dacl = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    DWORD rc = GetNamedSecurityInfoW(w, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, NULL, &dacl, NULL, &sd);
+    free(w);
+    if (rc != ERROR_SUCCESS) return false;
+    SECURITY_DESCRIPTOR_CONTROL ctl = 0;
+    DWORD rev = 0;
+    bool ok = admin_sid(owner) && dacl && GetSecurityDescriptorControl(sd, &ctl, &rev) && (ctl & SE_DACL_PROTECTED);
+    for (DWORD i = 0; ok && i < dacl->AceCount; i++) {
+        ACE_HEADER *h = NULL;
+        if (!GetAce(dacl, i, (void **)&h)) { ok = false; break; }
+        if (h->AceType != ACCESS_ALLOWED_ACE_TYPE) continue;   /* (a deny entry takes nothing away from the check) */
+        ok = admin_sid((PSID)&((ACCESS_ALLOWED_ACE *)h)->SidStart);
+    }
+    LocalFree(sd);
+    return ok;
+}

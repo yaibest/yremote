@@ -58,7 +58,10 @@ bool yr_svc_install(const char *name, const char *display, const char *exe, char
     yr_snprintf(cmd, sizeof cmd, "\"%s\" --service", exe);
     SC_HANDLE s = CreateServiceA(m, name, display, SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START,
                                  SERVICE_ERROR_NORMAL, cmd, NULL, NULL, NULL, NULL, NULL);
-    if (!s && GetLastError() == ERROR_SERVICE_EXISTS) s = OpenServiceA(m, name, SERVICE_ALL_ACCESS);
+    if (!s && GetLastError() == ERROR_SERVICE_EXISTS) {   /* (there already: this program's path from now on, an installer's upgrade) */
+        s = OpenServiceA(m, name, SERVICE_ALL_ACCESS);
+        if (s) ChangeServiceConfigA(s, SERVICE_NO_CHANGE, SERVICE_AUTO_START, SERVICE_NO_CHANGE, cmd, NULL, NULL, NULL, NULL, NULL, display);
+    }
     if (!s) { yr_snprintf(err, errcap, "CreateService: %lu", GetLastError()); CloseServiceHandle(m); return false; }
     /* delayed start (host.md), and started again 1 s / 5 s / 30 s after a crash */
     SERVICE_DELAYED_AUTO_START_INFO d = { TRUE };

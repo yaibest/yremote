@@ -1172,8 +1172,9 @@ static int service_command(int argc, char **argv) {
         const char *home = getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE");
         yr_snprintf(user, sizeof user, "%s/.yremote", home ? home : ".");
         /* a folder already there with no service: anyone may have made it (ProgramData lets users): set aside, never
-         * read (a planted access password or key would let them in) */
-        if (yr_exists(dir) && !yr_svc_installed(SVC_NAME)) {
+         * read (a planted access password or key would let them in); unless it is an earlier install's, locked to SYSTEM
+         * and the administrators and owned by them (the uninstaller keeps it: the same number and password again) */
+        if (yr_exists(dir) && !yr_svc_installed(SVC_NAME) && !yr_dir_is_system_locked(dir)) {
             char aside[1200];
             uint8_t r[4];
             yr_random(r, sizeof r);
@@ -1182,7 +1183,9 @@ static int service_command(int argc, char **argv) {
             fprintf(stderr, "yremote: the folder that was there is now %s\n", aside);
         }
         if (yr_dir_lock_system(dir) != 0) { fprintf(stderr, "yremote: cannot make %s for the system only\n", dir); return 1; }
-        if (yr_exists(user) && yr_copy_tree(user, dir, 1) != 0) fprintf(stderr, "yremote: some of %s was not copied to %s\n", user, dir);
+        /* (what the service's folder has already is never overwritten: its identity, key and password stay; an upgrade
+         * or an installer's run again must not put this user's over them) */
+        if (yr_exists(user) && yr_copy_tree(user, dir, 0) != 0) fprintf(stderr, "yremote: some of %s was not copied to %s\n", user, dir);
         if (!yr_self_path(self, sizeof self) || !yr_svc_install(SVC_NAME, "YRemote", self, err, sizeof err)) {
             fprintf(stderr, "yremote: cannot install the service: %s\n", err);
             return 1;
@@ -1210,6 +1213,22 @@ static int service_command(int argc, char **argv) {
         printf("number %llu%s\ncode %s\naccount %llu\n", (unsigned long long)num, online ? "" : " (not online)", code[0] ? code : "-",
                (unsigned long long)yr_node_account(n));
         yr_node_close(n);
+        return 0;
+    }
+    if (!strcmp(cmd, "--set-password") && argc > 2) {   /* (the access password: the service's, an administrator; else this user's) */
+        const char *pw = argv[2];
+        if (strlen(pw) < YR_PW_MIN) { fprintf(stderr, "yremote: at least %d characters\n", YR_PW_MIN); return 1; }
+        bool svc = yr_svc_installed(SVC_NAME);
+        char udir[1100];
+        const char *home = getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE");
+        yr_snprintf(udir, sizeof udir, "%s/.yremote", home ? home : ".");
+        const char *to = svc ? dir : udir;
+        if (!svc) yr_mkdir(udir);
+        yr_conf pc;
+        memset(&pc, 0, sizeof pc);
+        if (!yr_conf_set_password(to, pw, strlen(pw), &pc)) { fprintf(stderr, "yremote: cannot write %s (an administrator?)\n", to); return 1; }
+        if (svc && !yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
+        printf("yremote: the access password is set (%s)\n", to);
         return 0;
     }
     if (!strcmp(cmd, "--set-platform") && argc > 2) {   /* (plans/08: the service's computer on a platform) */

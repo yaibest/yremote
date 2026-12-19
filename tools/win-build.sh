@@ -2,6 +2,7 @@
 # Builds YRemote on a Windows machine over ssh (Visual Studio 2022 and CMake there) and fetches YRemote.exe into
 # dist/win-build/ (`make package-win` then zips it). The sources go as a tarball of what git tracks (submodules too)
 # plus the untracked files not ignored; the Windows folder keeps its build directory between runs.
+#   tools/win-build.sh --sign-file FILE SHA1   FILE (the installer made here) signed there, fetched back
 #   tools/win-build.sh [--sign SHA1]        WIN_HOST (default 102windev), WIN_DIR (default yr/yremote2 under the
 #                                           remote user's home), the certificate's SHA-1 in that machine's store
 set -eu
@@ -11,6 +12,16 @@ HOST=${WIN_HOST:-102windev}
 DIR=${WIN_DIR:-yr/yremote2}
 WDIR=$(printf '%s' "$DIR" | tr / '\\')
 SIGN=""
+if [ "${1:-}" = --sign-file ]; then   # (a file made here, the installer, signed on that machine and fetched back)
+    F=${2:?--sign-file FILE SHA1}
+    C=${3:?--sign-file FILE SHA1}
+    scp -q "$F" "$HOST:yremote-sign.exe"
+    ssh "$HOST" "signtool sign /sha1 $C /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 %USERPROFILE%\\yremote-sign.exe && signtool verify /pa %USERPROFILE%\\yremote-sign.exe"
+    scp -q "$HOST:yremote-sign.exe" "$F"
+    ssh "$HOST" "del %USERPROFILE%\\yremote-sign.exe" >/dev/null
+    echo "win-build: $F signed"
+    exit 0
+fi
 [ "${1:-}" = --sign ] && SIGN=${2:?--sign SHA1}
 T=$(mktemp "${TMPDIR:-/tmp}/yremote-win.XXXXXX.tgz")
 { git ls-files --recurse-submodules; git ls-files --others --exclude-standard; } |
