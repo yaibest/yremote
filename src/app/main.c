@@ -27,6 +27,7 @@
 
 #include <cui/cui.h>
 #include <cui/cui_app.h>
+#include <cui/cui_render.h>
 #include <uv.h>
 
 #include <signal.h>
@@ -891,6 +892,16 @@ int main(int argc, char **argv) {
         }
         cui_request_wakeup(ui, A.host ? 0.1f : 0.5f);   /* (the polls need a frame now and then) */
         if (cui_shortcut(ui, CUI_MOD_PRIMARY | CUI_MOD_SHIFT, CUI_KEY_S)) A.sidebar = !A.sidebar;
+        static int shot_frames;   /* (tests and design work: YREMOTE_SHOT=<file.png>: the window after 90 frames, then quit) */
+        const char *shot = getenv("YREMOTE_SHOT");
+        if (shot && *shot && ++shot_frames == 90) {
+            const cui_draw_data *dd = cui_get_draw_data(ui);
+            int w = dd->width_px, h = dd->height_px;
+            unsigned char *px = malloc((size_t)w * (size_t)h * 4);
+            if (px && cui_app_screenshot(app, px, w, h)) cui_write_png(shot, px, w, h, w * 4);
+            free(px);
+            cui_app_quit(app);
+        }
     }
     for (int i = 0; i < CONNS_MAX; i++) conn_close(i);
     hosting_set(false);
