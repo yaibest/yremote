@@ -3,7 +3,7 @@
  *   yremote-lab host  [--port 7200 --key K | --platform cfg.json] [--src synth|screen] [--size 1920x1080] [--fps 60]
  *                     [--motion 1] [--fec -1|0|1] [--seconds N] [--dir D] [--relays-only]
  *   yremote-lab view  [--connect 127.0.0.1:7200 --key K | --platform cfg.json --number N [--code C]] [--seconds N]
- *                     [--dir D] [--same-clock] [--relays-only] [--display-at T:N (another display T s after live)]
+ *                     [--dir D] [--same-clock] [--relays-only] [--display-at T:N (another display T s after live)] [--area WxH]
  *   yremote-lab netem --listen 7201 --to 7200 [--loss 2] [--delay 40] [--jitter 10] [--rate 20]
  *
  * A line every 2 s and a summary at the end; --same-clock (host and viewer on one machine): capture -> decoded too. */
@@ -282,6 +282,8 @@ int lab_view(const lab_opts *o) {
             printf("lab view: displays %d, showing %d\n", n, cur);
         }
         static bool switched;
+        static bool area_told;   /* (--area: the picture area, as a window would say it) */
+        if (o->area_w && t_live && !area_told) { area_told = true; yr_viewer_size(v, (uint16_t)o->area_w, (uint16_t)o->area_h); }
         if (o->display_at > 0 && t_live && !switched && now - t_live > (uint64_t)(o->display_at * 1e6)) {
             switched = true;
             printf("lab view: asking for display %d\n", o->display_to);
@@ -463,6 +465,7 @@ int main(int argc, char **argv) {
         else if (ARG("--pipe")) o.pipe = v;
         else if (ARG("--via")) o.via = v;
         else if (ARG("--send")) o.send = v;
+        else if (ARG("--area")) { if (sscanf(v, "%dx%d", &o.area_w, &o.area_h) != 2) usage(); }
         else if (ARG("--display-at")) { o.display_at = atof(v); const char *c = strchr(v, ':'); o.display_to = c ? atoi(c + 1) : 1; }
         else if (ARG("--files-dir")) o.files_dir = v;
         else if (ARG("--platform")) o.platform = v;

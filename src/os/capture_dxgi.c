@@ -97,7 +97,120 @@ struct yr_capture {
     int last;                    /* the texture handed out last (-1 none), and when */
     uint64_t last_t;
     bool refined;                /* the still picture given again once (REFINE_US) */
+    /* P2: scaled to the viewers' box on the GPU (the video processor, BGRA to BGRA): the desktop copied into `full`,
+     * then into img at out_w x out_h. box: the asked box packed (w << 16 | h, 0 none), set by yr_capture_resize from
+     * any thread, applied by the capture thread before its next picture */
+    volatile LONG box;
+    LONG box_applied;
+    int out_w, out_h;
+    bool no_scale;               /* the video processor failed here once: the display's own size from then on */
+    ID3D11Texture2D *full;
+    ID3D11VideoDevice *vdev;
+    ID3D11VideoContext *vctx;
+    ID3D11VideoProcessorEnumerator *ven;
+    ID3D11VideoProcessor *vp;
+    int vp_w, vp_h, vp_ow, vp_oh;
 };
+
+/* the display's w x h fitted into the box (0: no limit that way), never larger, even */
+static void fit_box(int w, int h, LONG box, int *ow, int *oh) {
+    int bw = (int)((box >> 16) & 0xffff), bh = (int)(box & 0xffff);
+    double k = 1;
+    if (bw && w > bw) k = (double)bw / w;
+    if (bh && h * k > bh) k = (double)bh / h;
+    *ow = (int)(w * k) & ~1;
+    *oh = (int)(h * k) & ~1;
+    if (*ow < 2) *ow = 2;
+    if (*oh < 2) *oh = 2;
+}
+
+static void vp_close(yr_capture *c) {
+    if (c->vp) ID3D11VideoProcessor_Release(c->vp);
+    if (c->ven) ID3D11VideoProcessorEnumerator_Release(c->ven);
+    if (c->vctx) ID3D11VideoContext_Release(c->vctx);
+    if (c->vdev) ID3D11VideoDevice_Release(c->vdev);
+    if (c->full) ID3D11Texture2D_Release(c->full);
+    c->vp = NULL; c->ven = NULL; c->vctx = NULL; c->vdev = NULL; c->full = NULL;
+    c->vp_w = c->vp_h = c->vp_ow = c->vp_oh = 0;
+}
+
+/* the video processor for w x h -> out_w x out_h and the full-size texture it reads: false when it cannot */
+static bool vp_open(yr_capture *c) {
+    if (c->vp && c->vp_w == c->w && c->vp_h == c->h && c->vp_ow == c->out_w && c->vp_oh == c->out_h) return true;
+    vp_close(c);
+    ID3D11Device *dev = yr_win_device();
+    if (FAILED(ID3D11Device_QueryInterface(dev, &IID_ID3D11VideoDevice, (void **)&c->vdev))) return false;
+    if (FAILED(ID3D11DeviceContext_QueryInterface(yr_win_context(), &IID_ID3D11VideoContext, (void **)&c->vctx))) return false;
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd;
+    memset(&cd, 0, sizeof cd);
+    cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+    cd.InputWidth = (UINT)c->w;
+    cd.InputHeight = (UINT)c->h;
+    cd.OutputWidth = (UINT)c->out_w;
+    cd.OutputHeight = (UINT)c->out_h;
+    cd.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;   /* (quality over speed: text scaled down) */
+    if (FAILED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(c->vdev, &cd, &c->ven))) return false;
+    UINT fl = 0;
+    if (FAILED(ID3D11VideoProcessorEnumerator_CheckVideoProcessorFormat(c->ven, DXGI_FORMAT_B8G8R8A8_UNORM, &fl)) ||
+        !(fl & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT) || !(fl & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT))
+        return false;
+    if (FAILED(ID3D11VideoDevice_CreateVideoProcessor(c->vdev, c->ven, 0, &c->vp))) return false;
+    D3D11_TEXTURE2D_DESC d;
+    memset(&d, 0, sizeof d);
+    d.Width = (UINT)c->w;
+    d.Height = (UINT)c->h;
+    d.MipLevels = 1;
+    d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(ID3D11Device_CreateTexture2D(dev, &d, NULL, &c->full))) return false;
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE cs;
+    memset(&cs, 0, sizeof cs);   /* (RGB, full range, both ways) */
+    RECT src = { 0, 0, c->w, c->h }, dst = { 0, 0, c->out_w, c->out_h };
+    yr_win_lock();
+    ID3D11VideoContext_VideoProcessorSetStreamColorSpace(c->vctx, c->vp, 0, &cs);
+    ID3D11VideoContext_VideoProcessorSetOutputColorSpace(c->vctx, c->vp, &cs);
+    ID3D11VideoContext_VideoProcessorSetStreamSourceRect(c->vctx, c->vp, 0, TRUE, &src);
+    ID3D11VideoContext_VideoProcessorSetStreamDestRect(c->vctx, c->vp, 0, TRUE, &dst);
+    ID3D11VideoContext_VideoProcessorSetOutputTargetRect(c->vctx, c->vp, TRUE, &dst);
+    yr_win_unlock();
+    c->vp_w = c->w; c->vp_h = c->h; c->vp_ow = c->out_w; c->vp_oh = c->out_h;
+    return true;
+}
+
+/* full -> out (with the immediate context's lock held): false when the processor would not */
+static bool vp_blt(yr_capture *c, ID3D11Texture2D *out) {
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC ivd;
+    memset(&ivd, 0, sizeof ivd);
+    ivd.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ovd;
+    memset(&ovd, 0, sizeof ovd);
+    ovd.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+    ID3D11VideoProcessorInputView *iv = NULL;
+    ID3D11VideoProcessorOutputView *ov = NULL;
+    bool ok = SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorInputView(c->vdev, (ID3D11Resource *)c->full, c->ven, &ivd, &iv)) &&
+              SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorOutputView(c->vdev, (ID3D11Resource *)out, c->ven, &ovd, &ov));
+    if (ok) {
+        D3D11_VIDEO_PROCESSOR_STREAM st;
+        memset(&st, 0, sizeof st);
+        st.Enable = TRUE;
+        st.pInputSurface = iv;
+        ok = SUCCEEDED(ID3D11VideoContext_VideoProcessorBlt(c->vctx, c->vp, ov, 0, 1, &st));
+    }
+    if (iv) ID3D11VideoProcessorInputView_Release(iv);
+    if (ov) ID3D11VideoProcessorOutputView_Release(ov);
+    return ok;
+}
+
+static bool scaled(const yr_capture *c) { return c->out_w != c->w || c->out_h != c->h; }
+
+/* the output size from the display's and the box applied (the display's own once scaling failed) */
+static void out_size(yr_capture *c) {
+    if (c->no_scale) { c->out_w = c->w; c->out_h = c->h; return; }
+    fit_box(c->w, c->h, c->box_applied, &c->out_w, &c->out_h);
+}
 
 static bool dup_open(yr_capture *c) {
     IDXGIOutput *os[YR_CAPTURE_DISPLAYS];
@@ -135,13 +248,21 @@ static void dup_close(yr_capture *c) {
 }
 
 static bool textures(yr_capture *c) {
+    out_size(c);
+    if (scaled(c) && !vp_open(c)) {   /* (no video processor for BGRA here: the display's own size, said once) */
+        fprintf(stderr, "dxgi: no scaling here (the video processor takes no BGRA): the display's own size\n");
+        vp_close(c);
+        c->no_scale = true;
+        out_size(c);
+    }
+    if (!scaled(c)) vp_close(c);
     for (int i = 0; i < CAP_TEX; i++) {
-        if (c->img[i].tex && c->img[i].w == c->w && c->img[i].h == c->h) continue;
+        if (c->img[i].tex && c->img[i].w == c->out_w && c->img[i].h == c->out_h) continue;
         if (c->img[i].tex) ID3D11Texture2D_Release(c->img[i].tex);
         D3D11_TEXTURE2D_DESC d;
         memset(&d, 0, sizeof d);
-        d.Width = (UINT)c->w;
-        d.Height = (UINT)c->h;
+        d.Width = (UINT)c->out_w;
+        d.Height = (UINT)c->out_h;
         d.MipLevels = 1;
         d.ArraySize = 1;
         d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -150,8 +271,8 @@ static bool textures(yr_capture *c) {
         d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
         c->img[i].tex = NULL;
         if (FAILED(ID3D11Device_CreateTexture2D(yr_win_device(), &d, NULL, &c->img[i].tex))) return false;
-        c->img[i].w = c->w;
-        c->img[i].h = c->h;
+        c->img[i].w = c->out_w;
+        c->img[i].h = c->out_h;
     }
     return true;
 }
@@ -160,6 +281,12 @@ static DWORD WINAPI cap_thread(LPVOID p) {
     yr_capture *c = p;
     UINT wait = 1000 / (c->fps ? c->fps : 60);
     while (!c->stop) {
+        LONG b = c->box;
+        if (b != c->box_applied && c->dup) {   /* (a new box: the duplication opened again, its first acquire the whole
+                                                * desktop: a picture at the new size at once, a still screen too) */
+            c->box_applied = b;
+            dup_close(c);
+        }
         if (!c->dup) {
             /* (the desktop that takes input: after the logon screen or UAC took over, the duplication was lost) */
             yr_win_follow_input_desktop();
@@ -197,7 +324,14 @@ static DWORD WINAPI cap_thread(LPVOID p) {
                 c->refined = false;
                 c->next = (c->next + 1) % CAP_TEX;
                 yr_win_lock();
-                ID3D11DeviceContext_CopyResource(yr_win_context(), (ID3D11Resource *)im->tex, (ID3D11Resource *)src);
+                if (scaled(c) && c->full) {
+                    ID3D11DeviceContext_CopyResource(yr_win_context(), (ID3D11Resource *)c->full, (ID3D11Resource *)src);
+                    if (!vp_blt(c, im->tex)) {   /* (the processor refused at run time: the display's own size from here) */
+                        fprintf(stderr, "dxgi: scaling failed: the display's own size\n");
+                        c->no_scale = true;
+                        c->box_applied = -1;   /* (applied again next round: textures at the display's size) */
+                    }
+                } else ID3D11DeviceContext_CopyResource(yr_win_context(), (ID3D11Resource *)im->tex, (ID3D11Resource *)src);
                 yr_win_unlock();
                 ID3D11Texture2D_Release(src);
                 IDXGIResource_Release(res);
@@ -214,7 +348,6 @@ static DWORD WINAPI cap_thread(LPVOID p) {
 
 yr_capture *yr_capture_start(int index, uint16_t max_w, uint16_t max_h, uint16_t fps, yr_capture_fn fn, void *u, uint16_t *w, uint16_t *h,
                              char *err, size_t errcap) {
-    (void)max_w; (void)max_h;   /* (not scaled here yet: the display's own size; docs/blockers.md) */
     if (!yr_win_device()) { yr_snprintf(err, errcap, "no D3D11 device"); return NULL; }
     yr_win_follow_input_desktop();
     yr_capture *c = yr_calloc(1, sizeof *c);
@@ -223,19 +356,26 @@ yr_capture *yr_capture_start(int index, uint16_t max_w, uint16_t max_h, uint16_t
     c->fps = fps;
     c->fn = fn;
     c->u = u;
+    c->box = c->box_applied = ((LONG)max_w << 16) | (LONG)max_h;
     if (!dup_open(c)) { yr_snprintf(err, errcap, "DuplicateOutput failed for display %d", index); free(c); return NULL; }
     if (!textures(c)) { yr_snprintf(err, errcap, "no capture textures"); dup_close(c); free(c); return NULL; }
-    *w = (uint16_t)c->w;
-    *h = (uint16_t)c->h;
+    *w = (uint16_t)c->out_w;
+    *h = (uint16_t)c->out_h;
     c->thread = CreateThread(NULL, 0, cap_thread, c, 0, NULL);
     if (!c->thread) { yr_snprintf(err, errcap, "no capture thread"); yr_capture_stop(c); return NULL; }
     return c;
 }
 
-/* (DXGI's duplication gives the display's own size: no scaling here yet) */
+/* the box handed to the capture thread (it makes the textures before its next picture); the size it will give now */
 int yr_capture_resize(yr_capture *c, uint16_t max_w, uint16_t max_h, uint16_t *w, uint16_t *h) {
-    (void)c; (void)max_w; (void)max_h; (void)w; (void)h;
-    return -1;
+    if (!c || c->no_scale) return -1;
+    LONG b = ((LONG)max_w << 16) | (LONG)max_h;
+    int ow, oh;
+    fit_box(c->w, c->h, b, &ow, &oh);
+    InterlockedExchange(&c->box, b);
+    *w = (uint16_t)ow;
+    *h = (uint16_t)oh;
+    return 0;
 }
 
 void yr_capture_stop(yr_capture *c) {
@@ -243,6 +383,7 @@ void yr_capture_stop(yr_capture *c) {
     InterlockedExchange(&c->stop, 1);
     if (c->thread) { WaitForSingleObject(c->thread, 5000); CloseHandle(c->thread); }
     dup_close(c);
+    vp_close(c);
     for (int i = 0; i < CAP_TEX; i++) if (c->img[i].tex) ID3D11Texture2D_Release(c->img[i].tex);
     free(c);
 }
