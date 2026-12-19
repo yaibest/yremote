@@ -57,16 +57,17 @@
 
 | 依赖 | 来源 | 用途 |
 |---|---|---|
-| CUI | `../ycode/third_party/cui`（复用，不复制） | 界面、渲染 |
-| libnpf | `../ycode/third_party/libnpf`（复用，含 ycode 的补丁） | 会话、打洞、中转、加密 |
-| libuv | `../ycode/third_party/libuv`（复用） | 服务和会话进程的事件循环、管道、子进程 |
-| yyjson | `../ycode/third_party/yyjson`（复用） | 控制消息里的 JSON 部分（能力、显示器列表） |
-| Monocypher | 经 libnpf | — |
+| CUI | submodule `third_party/cui`（`yaibest/CUI` 的 `ycode` 分支） | 界面、渲染 |
+| cui-kit | submodule `third_party/cui-kit`（`yaibest/cui-kit`，ycode 抽出来的组件和布局） | 界面组件（界面换上它见 B4） |
+| libnpf | submodule `third_party/libnpf`（`yaibest/libnpf` 的 `ycode` 分支，含 ycode 的补丁） | 会话、打洞、中转、加密 |
+| libuv | submodule `third_party/libuv`（上游，钉在 v1.53.0，同 ycode） | 服务和会话进程的事件循环、管道、子进程 |
+| yyjson | submodule `third_party/yyjson`（上游，钉在 0.13.0，同 ycode） | 控制消息里的 JSON 部分（能力、显示器列表） |
+| Monocypher | submodule `third_party/monocypher`（上游，钉在 4.0.3，同 ycode） | 签名、哈希 |
 | Opus（BSD） | 以后 vendor 到 `third_party/` | 声音（第 6 批） |
 | libvpx（BSD）、dav1d（BSD） | 以后 vendor | 软件编解码兜底（`video.md`） |
 | NVENC、AMF、oneVPL 的头文件 | vendor 头文件，运行库检测到才用 | Windows 硬件编码；各自的 LICENSE 接入前核实 |
 
-`YREMOTE_YCODE_DIR`（默认 `../ycode`）指向 ycode 的检出。CUI 或 libnpf 要改时在 ycode 里改、照 ycode 的规矩记录；用户把它们独立出来以后，这里改成 vendor。
+CUI、cui-kit、libnpf 和 ycode 共用同一个 fork：在 submodule 里改、推到 fork，两边各提交一次新指针（规矩见 `CLAUDE.md` 的“语言与依赖”）。
 
 ## 线程
 

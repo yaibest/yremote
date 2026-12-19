@@ -1,0 +1,21 @@
+[submodule "third_party/cui"]
+	path = third_party/cui
+	url = https://github.com/yaibest/CUI.git
+	branch = ycode
+[submodule "third_party/libnpf"]
+	path = third_party/libnpf
+	url = https://github.com/yaibest/libnpf.git
+	branch = ycode
+[submodule "third_party/cui-kit"]
+	path = third_party/cui-kit
+	url = https://github.com/yaibest/cui-kit.git
+	branch = main
+[submodule "third_party/libuv"]
+	path = third_party/libuv
+	url = https://github.com/libuv/libuv.git
+[submodule "third_party/yyjson"]
+	path = third_party/yyjson
+	url = https://github.com/ibireme/yyjson.git
+[submodule "third_party/monocypher"]
+	path = third_party/monocypher
+	url = https://github.com/LoupVaillant/Monocypher.git

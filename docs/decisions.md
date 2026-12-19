@@ -63,7 +63,7 @@
 - ycode 的分支 `ycode/yremote-cui` 上有 3 个 CUI 提交（`926ec9cc`、`fb5fa8dd`、`c18c7605`：`cui_image_wrap`（Metal、D3D12）、低延迟呈现、按键钩子）。YRemote 现在从那个 worktree 构建。
 - 要定：什么时候合进 ycode 的 master（会经 ycode 自己的测试）；CUI、libnpf、以及 ycode 的 kit / layout 拆成独立仓库的时间（你说过要拆，kit 跟着 CUI 走）。
 - 建议：先合进 ycode master（改动都是新增接口，不影响 ycode），拆仓库等 YRemote 第一版之后。
-- 决定：
+- 决定（2026-12-19）：现在就拆。做了：`yaibest/CUI`、`yaibest/libnpf` 的 `ycode` 分支（保留历史，含这 3 个提交），`yaibest/cui-kit`（kit + layout 的 split / stack + look；Fluent 留在 ycode，经 `kit_host` 回调）；ycode 和 YRemote 都改成 submodule，libuv、yyjson、Monocypher 用上游仓库钉在 ycode 的版本。剩下：`ycode/yremote-cui` 分支和 worktree 可以删了（内容都在 fork 里），等你说。
 
 ### B4. YRemote 的界面用不用 ycode 的 kit、Fluent
 

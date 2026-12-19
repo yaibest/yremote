@@ -74,7 +74,7 @@ ycode 的 `src/ui/layout/`（`split`、`stack`：侧栏开合、内容区）和 
 
 ## CUI 要加的
 
-CUI 在 ycode 仓库里（`../ycode/third_party/cui`），改动照它的规矩在那边做并记进 `README.ycode.md`：
+CUI 是 submodule（`third_party/cui`，`yaibest/CUI` 的 `ycode` 分支，和 ycode 共用），改动照它的规矩在 submodule 里做并记进 `README.ycode.md`：
 
 | 改动 | 为什么 | 状态 |
 |---|---|---|

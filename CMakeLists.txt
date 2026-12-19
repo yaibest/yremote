@@ -1,6 +1,7 @@
 # YRemote. Development build:
 #   cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON && cmake --build build -j8
-# CUI, libnpf, libuv and yyjson come from a ycode checkout (CLAUDE.md "语言与依赖"): YREMOTE_YCODE_DIR, default ../ycode.
+# CUI, cui-kit, libnpf, libuv, yyjson and Monocypher are submodules in third_party/ (CLAUDE.md "语言与依赖"):
+#   git submodule update --init
 cmake_minimum_required(VERSION 3.20)
 if(APPLE)
     project(yremote C OBJC)
@@ -8,17 +9,12 @@ else()
     project(yremote C)
 endif()
 
-# (until ycode's branch ycode/yremote-cui is merged: its worktree, with the CUI changes YRemote needs; docs/blockers.md)
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../ycode/.claude/worktrees/yremote-cui/third_party/cui")
-    set(YR_YCODE_DEFAULT "${CMAKE_CURRENT_SOURCE_DIR}/../ycode/.claude/worktrees/yremote-cui")
-else()
-    set(YR_YCODE_DEFAULT "${CMAKE_CURRENT_SOURCE_DIR}/../ycode")
-endif()
-set(YREMOTE_YCODE_DIR "${YR_YCODE_DEFAULT}" CACHE PATH "a ycode checkout: its third_party/ is used here")
-get_filename_component(YCODE "${YREMOTE_YCODE_DIR}" ABSOLUTE)
-if(NOT EXISTS "${YCODE}/third_party/libnpf/CMakeLists.txt")
-    message(FATAL_ERROR "no ycode checkout at ${YCODE} (set YREMOTE_YCODE_DIR)")
-endif()
+foreach(sub cui cui-kit libnpf libuv yyjson monocypher)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/${sub}/.git")
+        message(FATAL_ERROR "third_party/${sub} is empty: git submodule update --init")
+    endif()
+endforeach()
+set(TP ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 option(YREMOTE_ASAN "Debug build with AddressSanitizer and UBSan" OFF)
 option(YREMOTE_FUZZ "Build the fuzz targets (tests/fuzz)" OFF)
 option(YREMOTE_UI "Build the app (needs CUI)" ON)
@@ -46,21 +42,21 @@ if(YREMOTE_ASAN AND NOT MSVC)
     add_link_options(-fsanitize=address,undefined)
 endif()
 
-# ---- third party (from ycode) ----
-add_library(yr_yyjson STATIC ${YCODE}/third_party/yyjson/src/yyjson.c)
-target_include_directories(yr_yyjson PUBLIC ${YCODE}/third_party/yyjson/src)
+# ---- third party (submodules) ----
+add_library(yr_yyjson STATIC ${TP}/yyjson/src/yyjson.c)
+target_include_directories(yr_yyjson PUBLIC ${TP}/yyjson/src)
 
 set(LIBUV_BUILD_SHARED OFF CACHE BOOL "" FORCE)
 set(LIBUV_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LIBUV_BUILD_BENCH OFF CACHE BOOL "" FORCE)
-add_subdirectory(${YCODE}/third_party/libuv libuv EXCLUDE_FROM_ALL)
+add_subdirectory(${TP}/libuv libuv EXCLUDE_FROM_ALL)
 
-add_library(monocypher STATIC ${YCODE}/third_party/monocypher/monocypher.c ${YCODE}/third_party/monocypher/monocypher-ed25519.c)
-target_include_directories(monocypher PUBLIC ${YCODE}/third_party/monocypher)
+add_library(monocypher STATIC ${TP}/monocypher/src/monocypher.c ${TP}/monocypher/src/optional/monocypher-ed25519.c)
+target_include_directories(monocypher PUBLIC ${TP}/monocypher/src ${TP}/monocypher/src/optional)
 set(NPF_BUILD_LIB OFF CACHE BOOL "" FORCE)
 set(NPF_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(NPF_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-add_subdirectory(${YCODE}/third_party/libnpf libnpf EXCLUDE_FROM_ALL)
+add_subdirectory(${TP}/libnpf libnpf EXCLUDE_FROM_ALL)
 
 # Opus (BSD; third_party/opus/README.yremote.md): the sound (design/transport.md: media tag 12)
 set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
@@ -88,7 +84,8 @@ if(YREMOTE_UI)
     elseif(WIN32)
         set(CUI_D3D12 ON CACHE BOOL "" FORCE)   # (its texture_wrap shows the decoder's D3D11 pictures without a copy)
     endif()
-    add_subdirectory(${YCODE}/third_party/cui cui EXCLUDE_FROM_ALL)
+    add_subdirectory(${TP}/cui cui EXCLUDE_FROM_ALL)
+    add_subdirectory(${TP}/cui-kit cui-kit EXCLUDE_FROM_ALL)   # (the parts ycode builds its windows from; YRemote's views move onto it later)
 endif()
 
 foreach(lib monocypher yr_yyjson)
