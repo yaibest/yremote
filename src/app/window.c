@@ -14,6 +14,7 @@
 #include "base/util.h"
 #include "os/capture.h"
 #include "os/inject.h"
+#include "os/proc.h"
 #include "os/svc.h"
 #include "os/time.h"
 #include "proto/caps.h"
@@ -237,7 +238,7 @@ static void me_card(cui_ctx *ui) {
         char code[160];
         yr_snprintf(code, sizeof code, "%s", A.W.code);
         uv_mutex_unlock(&A.prompt_lock);
-        bool on_platform = A.plat_has_cred && (A.svc || A.hosting);
+        bool on_platform = A.plat_has_cred && (A.by_service || A.hosting);
         if (on_platform && num) {   /* (plans/08 Y2: what the other side types: the number, the code the first time) */
             char nt[32];
             number_text(num, nt, sizeof nt);
@@ -657,6 +658,56 @@ static void status(cui_ctx *ui, const char *text, int t) {
     kit_text(ui, text, .tone = t == 1 ? KIT_TONE_ADDED : t == 2 ? KIT_TONE_WARNING : KIT_TONE_DIM, .nowrap = true);
 }
 
+/* the background service's buttons (main.c admin_work): one run as an administrator at a time */
+static bool admin_busy(void) {
+    uv_mutex_lock(&A.prompt_lock);
+    bool b = A.W.admin_running || A.W.admin_want;
+    uv_mutex_unlock(&A.prompt_lock);
+    return b;
+}
+
+/* what to say of the last run for these jobs (mask): waiting, done, refused, failed; NULL nothing */
+static const char *admin_text(unsigned mask, char *buf, size_t cap) {
+    uv_mutex_lock(&A.prompt_lock);
+    int run = A.W.admin_running, last = A.W.admin_last, end = A.W.admin_end;
+    unsigned want = A.W.admin_want;
+    char err[200];
+    yr_snprintf(err, sizeof err, "%s", A.W.admin_err);
+    uv_mutex_unlock(&A.prompt_lock);
+    if ((unsigned)run & mask || want & mask) return S(STR_SVC_WORKING);
+    if (!((unsigned)last & mask) || end < 0) return NULL;
+    if (end == 1) return S(STR_SVC_CANCELED);
+    if (end == 2) {
+        if (err[0] == '#') yr_snprintf(buf, cap, S(STR_SVC_FAILED_CODE), atoi(err + 1));
+        else yr_snprintf(buf, cap, S(STR_SVC_FAILED), err);
+        return buf;
+    }
+    return last == ADMIN_INSTALL ? S(STR_SVC_DONE_INSTALL) : last == ADMIN_UNINSTALL ? S(STR_SVC_DONE_UNINSTALL) : S(STR_SVC_SYNCED);
+}
+
+/* under a section whose setting goes to the service too: what the last run for it did, else that it will ask */
+static void admin_note(cui_ctx *ui, unsigned job) {
+    char buf[300];
+    const char *t = admin_text(job, buf, sizeof buf);
+    if (t) kit_section_note(ui, t);
+    else if (A.by_service) kit_section_note(ui, S(STR_SVC_ADMIN_NOTE));
+}
+
+/* macOS: run from where Gatekeeper put it (App Translocation) or from the disk image: a service there would point at a
+ * path that goes away */
+static bool app_runs_from_temp(void) {
+#ifdef __APPLE__
+    static int known = -1;
+    if (known < 0) {
+        char self[1024];
+        known = yr_self_path(self, sizeof self) && (strstr(self, "/AppTranslocation/") || !strncmp(self, "/Volumes/YRemote", 16));
+    }
+    return known == 1;
+#else
+    return false;
+#endif
+}
+
 static void open_privacy(const char *pane) {
     char url[160];
     yr_snprintf(url, sizeof url, "x-apple.systempreferences:com.apple.preference.security?%s", pane);
@@ -703,16 +754,15 @@ static void me_page(cui_ctx *ui) {
                     yr_snprintf(ferr, sizeof ferr, "%s", A.W.fetch_err);
                     uint64_t pnum = A.W.number;
                     uv_mutex_unlock(&A.prompt_lock);
-                    if (A.by_service) kit_section_note(ui, S(STR_PLAT_BY_SERVICE));
                     if (A.plat_name[0]) {
                         char desc[300];
                         char nt[32] = "";
                         if (pnum) number_text(pnum, nt, sizeof nt);
                         yr_snprintf(desc, sizeof desc, "%s%s%s", S(STR_PLAT_DESC), nt[0] ? " · " : "", nt);
                         kit_setting_begin_ex(ui, "plat", A.plat_name, &(kit_setting_opts){ .description = desc });
-                        if (!A.by_service && kit_button(ui, "plat-remove", S(STR_REMOVE), KIT_BUTTON_GHOST, true)) app_platform_clear();
+                        if (kit_button(ui, "plat-remove", S(STR_REMOVE), KIT_BUTTON_GHOST, !admin_busy())) app_platform_clear();
                         kit_setting_end(ui);
-                    } else if (!A.by_service) {
+                    } else {
                         static char addr[256];
                         kit_setting_begin_ex(ui, "plat", S(STR_PLAT_LABEL), &(kit_setting_opts){ .description = fetching ? S(STR_FETCHING) : ferr[0] ? ferr : S(STR_PLAT_DESC) });
                         cui_box(ui, .width = CUI_PX(220)) {
@@ -722,6 +772,7 @@ static void me_page(cui_ctx *ui) {
                         if (kit_button(ui, "plat-use", S(STR_USE), KIT_BUTTON_PRIMARY, addr[0] && !fetching)) app_platform_fetch(addr);
                         kit_setting_end(ui);
                     }
+                    admin_note(ui, ADMIN_PLATFORM);
                 }
                 if (A.platform) kit_section(ui, S(STR_SEC_ACCOUNT)) {   /* (plans/08 Y3) */
                     uv_mutex_lock(&A.prompt_lock);
@@ -736,7 +787,7 @@ static void me_page(cui_ctx *ui) {
                         char who[200], fallback[64];
                         yr_snprintf(fallback, sizeof fallback, S(STR_ACCOUNT_N), (unsigned long long)acct);
                         yr_snprintf(who, sizeof who, S(STR_LOGGED_IN_AS), lname[0] ? lname : fallback);
-                        bool here = (A.svc || (A.hosting && A.plat_has_cred));
+                        bool here = (A.by_service || (A.hosting && A.plat_has_cred));
                         kit_setting_begin_ex(ui, "acct", who, &(kit_setting_opts){ .description = !here ? NULL : owner == acct ? S(STR_THIS_IN_ACCOUNT) : S(STR_THIS_NOT_IN_ACCOUNT) });
                         if (kit_button(ui, "logout", S(STR_LOGOUT), KIT_BUTTON_GHOST, true)) app_logout();
                         kit_setting_end(ui);
@@ -817,9 +868,19 @@ static void me_page(cui_ctx *ui) {
                         if (A.has_pw && kit_button(ui, "pw-clear", S(STR_CLEAR), KIT_BUTTON_GHOST, true)) app_password_clear();
                     }
                     kit_setting_end(ui);
-                    kit_setting_begin_ex(ui, "svc", S(STR_SERVICE), &(kit_setting_opts){ .description = S(STR_SERVICE_DESC) });
-                    status(ui, A.by_service ? S(STR_INSTALLED) : S(STR_NOT_INSTALLED), A.by_service ? 1 : 0);
-                    kit_setting_end(ui);
+                    admin_note(ui, ADMIN_PASSWORD);
+                    {
+                        char sd[300];
+                        const char *desc = admin_text(ADMIN_INSTALL | ADMIN_UNINSTALL, sd, sizeof sd);
+                        bool moved = app_runs_from_temp();
+                        kit_setting_begin_ex(ui, "svc", S(STR_SERVICE), &(kit_setting_opts){ .description = desc ? desc : moved ? S(STR_SVC_MOVE_FIRST) : S(STR_SERVICE_DESC) });
+                        status(ui, A.by_service ? S(STR_INSTALLED) : S(STR_NOT_INSTALLED), A.by_service ? 1 : 0);
+                        if (A.by_service) {
+                            if (kit_button(ui, "svc-uninstall", S(STR_SVC_UNINSTALL), KIT_BUTTON_GHOST, !admin_busy())) app_admin(ADMIN_UNINSTALL);
+                        } else if (kit_button(ui, "svc-install", S(STR_SVC_INSTALL), KIT_BUTTON_PRIMARY, !admin_busy() && !moved))
+                            app_admin(ADMIN_INSTALL);
+                        kit_setting_end(ui);
+                    }
                 }
                 kit_section(ui, S(STR_SEC_TRUSTED)) {   /* (plans/08 Y5: those let in without asking) */
                     uv_mutex_lock(&A.prompt_lock);

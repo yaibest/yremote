@@ -120,17 +120,17 @@ list(APPEND YR_HOST src/host/source_screen.c)
 if(APPLE)
     set(YR_OS src/os/time_posix.c src/os/fs_posix.c src/os/video_vt.m src/os/capture_sck.m src/os/wake_mac.m src/os/ask_mac.m src/os/http_mac.m src/os/net_posix.c
         src/os/font_mac.m src/os/inject_mac.c src/os/clipboard_mac.m src/os/cursor_mac.m src/os/ipc_posix.c src/os/proc_posix.c
-        src/os/svc_posix.c src/os/audio_mac.m src/os/audio_ring.c)
+        src/os/svc_posix.c src/os/admin_posix.c src/os/audio_mac.m src/os/audio_ring.c)
     set(YR_OS_LIBS "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo" "-framework Accelerate"
         "-framework Foundation" "-framework ScreenCaptureKit" "-framework CoreGraphics" "-framework CoreText" "-framework Cocoa" "-framework ApplicationServices" "-framework AudioToolbox")
 elseif(WIN32)
     set(YR_OS src/os/time_win.c src/os/fs_win.c src/os/net_win.c src/os/wake_win.c src/os/ask_win.c src/os/http_win.c src/os/inject_win.c src/os/clipboard_win.c
         src/os/cursor_win.c src/os/font_win.c src/os/video_mf.c src/os/capture_dxgi.c src/os/ipc_win.c src/os/proc_win.c
-        src/os/svc_win.c src/os/audio_wasapi.c src/os/audio_ring.c)
+        src/os/svc_win.c src/os/admin_win.c src/os/audio_wasapi.c src/os/audio_ring.c)
     set(YR_OS_LIBS ws2_32 iphlpapi bcrypt user32 gdi32 ole32 oleaut32 mfplat mfuuid mf strmiids d3d11 dxgi dxguid winmm advapi32 wtsapi32 userenv windowscodecs shell32 winhttp)
 else()
     set(YR_OS src/os/time_posix.c src/os/fs_posix.c src/os/net_posix.c src/os/video_none.c src/os/capture_none.c src/os/ask_none.c src/os/http_none.c src/os/ipc_posix.c
-        src/os/proc_posix.c src/os/svc_posix.c src/os/audio_none.c)
+        src/os/proc_posix.c src/os/svc_posix.c src/os/admin_posix.c src/os/audio_none.c)
     set(YR_OS_LIBS)
 endif()
 
@@ -175,7 +175,7 @@ if(YREMOTE_UI AND (APPLE OR WIN32))
         configure_file(${PROJECT_SOURCE_DIR}/packaging/windows/yremote.rc.in ${CMAKE_CURRENT_BINARY_DIR}/yremote.rc @ONLY)
         set(YR_APP_RES ${CMAKE_CURRENT_BINARY_DIR}/yremote.rc)
     endif()
-    add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/ui/remote_view.c src/ui/strings.c ${YR_APP_RES})
+    add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/app/tray.c src/app/tray_icon.c src/ui/remote_view.c src/ui/strings.c ${YR_APP_RES})
     yr_layer(yremote)
     target_link_libraries(yremote PRIVATE yr_service yr_host yr_viewer cui cuikit)
     set_target_properties(yremote PROPERTIES OUTPUT_NAME YRemote MACOSX_BUNDLE_GUI_IDENTIFIER best.yai.yremote

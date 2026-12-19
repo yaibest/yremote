@@ -67,12 +67,19 @@
 - **最近连过**：`proto/recent.c`，`<数据目录>/recent.json`（名字、地址或编号、时间、路径，最多 16 条，满了丢最旧的；不存密钥、临时码、密码），第一次连上时记下；有 fuzz target（`fuzz_recent`）和单元测试。
 - 没做的（能力如实）：Ctrl+Alt+Del（Windows 的 SAS 要服务调 `SendSAS`，还没接）、声音开关（控制端还没有静音的接口）、全屏（CUI 还没有接口）、Windows 的自绘标题栏。
 - **平台和账号**（第 8 批）：本机页的“平台”填地址（取 `?model=yremote` 的配置，`platform.json`）；被控端注册拿编号，卡片上显示编号和临时码（libnpf 的配对密码，每次启动换一个，可刷新）；控制端每个目标一个身份目录（`view-<目标>`），第一次编号 + 临时码，之后只要编号。“账号”用浏览器登录（平台的链接 + 认领码）或密码；登录的是服务的节点、或窗口被控端的节点（本机就成了账号的）、都没有时窗口自己的账号节点；侧栏的“我的设备”每 30 s 列一次。被控端：主人账号来的直接放行，勾过“以后不用再问”的设备（`trusted.json`）按当时的权限放行，然后才是访问密码和确认框。等待的事（HTTP、libnpf 的线程、服务的管道）都在 `main.c` 的 worker 线程上。
+- **后台服务的按钮**（2026-12-19）：本机页“无人值守”里“后台服务”一行有“安装 / 卸载”；装了服务时，平台和访问密码照旧在窗口里改（先写用户自己的数据目录），再交给服务。要管理员的事都是把本程序以管理员再跑一次（`os/admin.h`：Windows `ShellExecuteEx` 的 `runas`，UAC 问；macOS `osascript` 的 `with administrator privileges`，系统的密码框；Linux `pkexec`），在 worker 线程上等它结束：`--install-service --user-dir <用户的数据目录>`（以管理员跑时 HOME 可能不是这个人的）、`--uninstall-service`、`--take-password <目录>`（只拷 `access`：盐和派生的 key，不经命令行传密码）、`--take-platform <目录>`（拷 `platform.json`；目录里没有就删掉服务的）。拒绝了显示“没有批准，什么也没改”；失败显示最后一行输出（Windows 拿不到被提权进程的输出，只有退出码）。worker 每轮看一次服务装没装，跟着开关它的管道；UI 线程跟着改 `A.by_service`，刚装上时关掉窗口自己的被控（服务接手）。macOS 上从 App Translocation 或磁盘映像里跑的不让装（服务会指向一个会消失的路径），提示先拖进“应用程序”。
 - 命令行：`--set-platform <地址>`（服务的平台，要管理员）、`--status`、`--new-code`（没有窗口的电脑）。
 - 截图：`YREMOTE_SHOT=<png>`（`YREMOTE_SHOT_S` 秒后，默认 1.5），`YREMOTE_WINDOW=WxH`、`YREMOTE_LIGHT` / `YREMOTE_DARK`、`YREMOTE_PAGE=me`、`YREMOTE_NO_SIDEBAR`；连实验台的被控端看控制页：`yremote-lab host --port 7230 --key K` 加 `YREMOTE_CONNECT="127.0.0.1:7230 K"`。
 
 ## 托盘
 
-被控端常驻时的托盘图标：在线 / 被控中（变色）；菜单里有临时码、断开所有、打开主窗口、退出。被控时置顶的标志条（`security.md`）也由这里管。
+用 cui-kit 的 `cuikit/tray.h`（2026-12-19 从 ycode 的 `os/tray_*` 挪进 cui-kit，两边共用；YRemote 是“窗口旁边”的用法，事件由窗口的循环送来）。`src/app/tray.c`：
+
+- 图标：macOS 菜单栏用黑色模板图（跟菜单栏的颜色），Windows 用白色带深色描边的；有人连着本机时加一个点。图标的像素由 `tools/gen-icons.py` 生成 `src/app/tray_icon.c`（36 × 36 RGBA，生成文件不手改），图标定稿后跟着重新生成。
+- 菜单（打开时按当时的状态建）：本机 · 名字；编号（离线时标出）、复制编号、复制临时码、换临时码；“N 人正在连着” 和“全部断开”；“允许别人连接”（勾选，装了服务时没有）；“正连着 N 台电脑”；打开 YRemote；退出 YRemote（有连接时先确认）。
+- 关窗口不退出，留在托盘里（还能被连）：`cui_app_keep_running` + `cui_app_hide`（CUI 新加的，macOS 点 Dock 图标也会再显示）；⌘Q、托盘的“退出”才退出。`YREMOTE_NO_TRAY` 不放图标；截图模式（`YREMOTE_SHOT`）也不放。
+- 自测：`YREMOTE_TRAY_TEST=1`：2 s 关窗口（进托盘）、4 s 点“打开”、6 s 点“退出”，每步打到 stderr。
+- 没做：被控时置顶的标志条（`security.md`）；Linux 的托盘（cui-kit 那边还没有 StatusNotifierItem）。
 
 ## `yr_remote_view`（CUI 部件）
 

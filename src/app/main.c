@@ -21,6 +21,7 @@
 #include "service/service.h"
 #include "os/proc.h"
 #include "os/svc.h"
+#include "os/admin.h"
 #include "app/app.h"
 #include "os/capture.h"
 #include "os/http.h"
@@ -82,6 +83,10 @@ static struct {
 #define CLIP_FILES_AUTO (20u << 20)    /* copied files sent by themselves up to this much in all (decisions A4: bigger ones not) */
 
 /* a file event that is the clipboard's (any thread): kept for the UI thread; true when it was one */
+void app_copy_text(const char *text) {
+    CLIP.ours = CLIP.seen = yr_clip_set_text(text, strlen(text));
+}
+
 static bool clip_file_came(const yr_xfer_ev *e) {
     if (!(e->flags & (YR_FILE_CLIP_IMAGE | YR_FILE_CLIP_FILES))) return false;
     if (e->kind != YR_XFER_RECEIVED || e->out || !e->path) return true;
@@ -574,6 +579,7 @@ void app_password_set(const char *pw) {
         memcpy(A.pw_salt, pc.pw_salt, sizeof A.pw_salt);
         memcpy(A.pw_key, pc.pw_key, sizeof A.pw_key);
         A.has_pw = true;
+        if (A.by_service) app_admin(ADMIN_PASSWORD);
     }
     hosting_restart();
 }
@@ -585,6 +591,7 @@ void app_password_clear(void) {
     A.has_pw = false;
     memset(A.pw_salt, 0, sizeof A.pw_salt);
     memset(A.pw_key, 0, sizeof A.pw_key);
+    if (A.by_service) app_admin(ADMIN_PASSWORD);
     hosting_restart();
 }
 
@@ -645,6 +652,8 @@ static long file_get(const char *name, char *out, size_t cap) {
 
 #define WORK_EVERY_MS 1000
 #define FETCH_TIMEOUT_S 20
+
+#define SVC_NAME "yremote"
 
 static struct { uv_thread_t t; uv_cond_t cv; bool stop, started; } WK;
 
@@ -948,6 +957,76 @@ void app_logout(void) {
     uv_mutex_unlock(&A.prompt_lock);
 }
 
+/* the background service's buttons: this program again as an administrator (the system asks the person), one job at a
+ * time; then the service looked at, and its pipe opened or closed to follow it (the worker's: A.svc under host_lock) */
+static void work_poke(void);
+
+static void admin_work(void) {
+    uv_mutex_lock(&A.prompt_lock);
+    unsigned want = A.W.admin_want;
+    int job = want & ADMIN_INSTALL ? ADMIN_INSTALL : want & ADMIN_UNINSTALL ? ADMIN_UNINSTALL
+            : want & ADMIN_PASSWORD ? ADMIN_PASSWORD : want & ADMIN_PLATFORM ? ADMIN_PLATFORM : 0;
+    A.W.admin_want &= ~(unsigned)job;
+    A.W.admin_running = job;
+    uv_mutex_unlock(&A.prompt_lock);
+    if (job) {
+        yr_wake_ui();
+        char self[1024], err[200] = "";
+        int code = -1;
+        const char *args[3];
+        int n = 0;
+        if (job == ADMIN_INSTALL) { args[n++] = "--install-service"; args[n++] = "--user-dir"; args[n++] = A.dir; }
+        if (job == ADMIN_UNINSTALL) args[n++] = "--uninstall-service";
+        if (job == ADMIN_PASSWORD) { args[n++] = "--take-password"; args[n++] = A.dir; }
+        if (job == ADMIN_PLATFORM) { args[n++] = "--take-platform"; args[n++] = A.dir; }
+        if (yr_self_path(self, sizeof self)) code = yr_run_admin(self, args, n, err, sizeof err);
+        else yr_snprintf(err, sizeof err, "this program's path");
+        uv_mutex_lock(&A.prompt_lock);
+        A.W.admin_running = 0;
+        A.W.admin_last = job;
+        A.W.admin_end = code == 0 ? 0 : code < 0 && !strcmp(err, "canceled") ? 1 : 2;
+        if (code > 0 && !err[0]) yr_snprintf(err, sizeof err, "#%d", code);
+        yr_snprintf(A.W.admin_err, sizeof A.W.admin_err, "%s", code == 0 ? "" : err);
+        uv_mutex_unlock(&A.prompt_lock);
+    }
+    bool inst = yr_svc_installed(SVC_NAME);
+    uv_mutex_lock(&A.host_lock);
+    if (inst && !A.svc) {   /* (just installed, or it was not up yet at the start: tried again each round) */
+        static const yr_node_hooks none;
+        static char upipe[1100];
+        yr_conf_ui_pipe(upipe, sizeof upipe);
+        char e2[200] = "";
+        A.svc = yr_node_open(&(yr_node_cfg){ .pipe = upipe, .hooks = &none }, e2, sizeof e2);
+    } else if (!inst && A.svc) {
+        yr_node_close(A.svc);
+        A.svc = NULL;
+    }
+    uv_mutex_unlock(&A.host_lock);
+    uv_mutex_lock(&A.prompt_lock);
+    bool changed = A.W.svc_installed != inst || job;
+    A.W.svc_installed = inst;
+    uv_mutex_unlock(&A.prompt_lock);
+    if (changed) yr_wake_ui();
+}
+
+void app_admin(unsigned what) {
+    uv_mutex_lock(&A.prompt_lock);
+    A.W.admin_want |= what;
+    A.W.admin_end = -1;
+    A.W.admin_err[0] = 0;
+    work_poke();
+    uv_mutex_unlock(&A.prompt_lock);
+}
+
+void app_service_follow(void) {
+    uv_mutex_lock(&A.prompt_lock);
+    bool inst = A.W.svc_installed;
+    uv_mutex_unlock(&A.prompt_lock);
+    if (inst == A.by_service) return;
+    A.by_service = inst;
+    if (inst && A.hosting) app_hosting_set(false);   /* (the service hosts now: the window's own host would be a second) */
+}
+
 static void work_run(void *arg) {
     (void)arg;
     uv_mutex_lock(&A.prompt_lock);
@@ -974,6 +1053,7 @@ static void work_run(void *arg) {
             uv_mutex_unlock(&A.prompt_lock);
             yr_wake_ui();
         }
+        admin_work();
         /* this computer on the platform: the service's instance, or the window's host */
         uint64_t num = 0, acct = 0;
         bool online = false;
@@ -999,7 +1079,7 @@ static void work_run(void *arg) {
         A.W.account = acct;
         yr_snprintf(A.W.code, sizeof A.W.code, "%s", code);
         if (changed) yr_wake_ui();
-        if (!WK.stop && !A.W.fetch && !A.W.renew && !A.W.login && !A.W.logout && !A.W.list_now && !A.W.link) uv_cond_timedwait(&WK.cv, &A.prompt_lock, (uint64_t)WORK_EVERY_MS * 1000000u);
+        if (!WK.stop && !A.W.fetch && !A.W.renew && !A.W.login && !A.W.logout && !A.W.list_now && !A.W.link && !A.W.admin_want) uv_cond_timedwait(&WK.cv, &A.prompt_lock, (uint64_t)WORK_EVERY_MS * 1000000u);
     }
     uv_mutex_unlock(&A.prompt_lock);
     if (ACCT) { yr_node_close(ACCT); ACCT = NULL; }
@@ -1028,6 +1108,7 @@ void app_platform_take(void) {
     A.platform = cfg;
     A.platform_len = n;
     plat_meta();
+    if (A.by_service) app_admin(ADMIN_PLATFORM);
     hosting_restart();
 }
 
@@ -1039,6 +1120,7 @@ void app_platform_clear(void) {
     A.platform = NULL;
     A.platform_len = 0;
     plat_meta();
+    if (A.by_service) app_admin(ADMIN_PLATFORM);
     hosting_restart();
 }
 
@@ -1081,8 +1163,6 @@ void app_saved_note(conn_ui *c) {
 }
 
 /* ---- the service's commands (host.md): --service, --agent, --install-service, --uninstall-service ---- */
-
-#define SVC_NAME "yremote"
 
 static void on_signal(int sig) { (void)sig; yr_service_stop_signal(); }
 
@@ -1134,6 +1214,29 @@ static void stderr_to(const char *dir, const char *name) {
     setvbuf(stderr, NULL, _IONBF, 0);
 }
 
+#define TAKE_FILE_MAX 65536        /* a file --take-* copies: longer refused (platform.json is a few KB) */
+
+/* <from>/<name> copied over <to>/<name> (written aside, then renamed); not in from: removed from to. false on failure */
+static bool copy_one(const char *from, const char *to, const char *name) {
+    char src[1200], dst[1200], tmp[1210];
+    yr_snprintf(src, sizeof src, "%s/%s", from, name);
+    yr_snprintf(dst, sizeof dst, "%s/%s", to, name);
+    yr_snprintf(tmp, sizeof tmp, "%s.tmp", dst);
+    FILE *f = yr_fopen(src, "rb");
+    if (!f) { yr_remove(dst); return !yr_exists(dst); }
+    static char buf[TAKE_FILE_MAX + 1];
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    if (n > TAKE_FILE_MAX) return false;
+    FILE *o = yr_fopen(tmp, "wb");
+    bool ok = o && fwrite(buf, 1, n, o) == n;
+    if (o) ok = fclose(o) == 0 && ok;
+    memset(buf, 0, n);
+    if (ok) yr_chmod_private(tmp);
+    if (!ok || yr_rename(tmp, dst) != 0) { yr_remove(tmp); return false; }
+    return true;
+}
+
 static const char *arg_after(int argc, char **argv, const char *name) {
     for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], name)) return argv[i + 1];
     return NULL;
@@ -1167,10 +1270,12 @@ static int service_command(int argc, char **argv) {
         return yr_agent_run_as(d ? d : dir, p, NULL, mode);
     }
     if (!strcmp(cmd, "--install-service")) {
-        /* this user's identity, key, password and platform go to the service's folder (the number stays the same) */
+        /* this user's identity, key, password and platform go to the service's folder (the number stays the same).
+         * --user-dir: whose (the window's button: run as an administrator, maybe another account, HOME not the person's) */
         char user[1100], self[1024];
         const char *home = getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE");
         yr_snprintf(user, sizeof user, "%s/.yremote", home ? home : ".");
+        if (arg_after(argc, argv, "--user-dir")) yr_snprintf(user, sizeof user, "%s", arg_after(argc, argv, "--user-dir"));
         /* a folder already there with no service: anyone may have made it (ProgramData lets users): set aside, never
          * read (a planted access password or key would let them in); unless it is an earlier install's, locked to SYSTEM
          * and the administrators and owned by them (the uninstaller keeps it: the same number and password again) */
@@ -1249,6 +1354,16 @@ static int service_command(int argc, char **argv) {
         printf("yremote: the service's platform is set (%s)\n", p);
         return 0;
     }
+    if ((!strcmp(cmd, "--take-password") || !strcmp(cmd, "--take-platform")) && argc > 2) {
+        /* (the window's buttons, as an administrator: the person's access password (its salt and key, never the password)
+         * or platform set in their own folder argv[2], made the service's too; none there: the service's removed) */
+        if (!yr_svc_installed(SVC_NAME)) { fprintf(stderr, "yremote: no service\n"); return 1; }
+        const char *name = !strcmp(cmd, "--take-password") ? "access" : "platform.json";
+        if (!copy_one(argv[2], dir, name)) { fprintf(stderr, "yremote: cannot write %s/%s (an administrator?)\n", dir, name); return 1; }
+        if (!yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
+        printf("yremote: the service's %s is the same as %s's\n", name, argv[2]);
+        return 0;
+    }
     if (!strcmp(cmd, "--uninstall-service")) {
         if (!yr_svc_uninstall(SVC_NAME, err, sizeof err)) { fprintf(stderr, "yremote: %s\n", err); return 1; }
         char self[1024];
@@ -1307,15 +1422,7 @@ int main(int argc, char **argv) {
         }
     }
     cui_app_set_key_hook(app, on_key, NULL);
-    A.by_service = yr_svc_installed(SVC_NAME);
-    if (A.by_service) {   /* (the service's instance: its number and temporary code for the card, over its window pipe) */
-        static const yr_node_hooks none;
-        static char upipe[1100];
-        yr_conf_ui_pipe(upipe, sizeof upipe);
-        char e2[200] = "";
-        A.svc = yr_node_open(&(yr_node_cfg){ .pipe = upipe, .hooks = &none }, e2, sizeof e2);
-        if (!A.svc) fprintf(stderr, "yremote: the service's pipe: %s\n", e2);
-    }
+    A.by_service = A.W.svc_installed = yr_svc_installed(SVC_NAME);   /* (the worker opens its pipe: admin_work) */
     WK.started = uv_thread_create(&WK.t, work_run, NULL) == 0;
     if (getenv("YREMOTE_PLATFORM") && !A.platform) app_platform_fetch(getenv("YREMOTE_PLATFORM"));   /* (tests: "Use" on the page) */
     if (getenv("YREMOTE_LINK_LOGIN")) app_link_login();   /* (tests: the page's "Log in with the browser") */
@@ -1341,8 +1448,14 @@ int main(int argc, char **argv) {
         }
         app_connect();
     }
-    while (cui_app_frame(app)) {
+    app_tray_init();
+    for (;;) {
+        if (!cui_app_frame(app)) {
+            if (app_tray_keep()) continue;   /* (the window closed: on in the tray, it can still be connected to) */
+            break;
+        }
         cui_ctx *ui = cui_app_ui(app);
+        app_tray_frame();
         bool video = A.front >= 0 && A.conns[A.front].used && A.conns[A.front].state == YR_VS_LIVE;
         cui_app_set_low_latency(app, video);   /* (a video in front: frames out as soon as drawn) */
         bool busy = A.host != NULL;
@@ -1359,6 +1472,7 @@ int main(int argc, char **argv) {
             if (test_step == 80) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
             if (test_step == 84) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
         }
+        app_service_follow();
         app_window(ui, sz.x, sz.y);
         /* the clipboard: what came in set here (the UI thread), what changed here sent out (twice a second) */
         uv_mutex_lock(&CLIP.lock);
@@ -1424,6 +1538,7 @@ int main(int argc, char **argv) {
     }
     app_hosting_set(false);
     if (A.svc) yr_node_close(A.svc);
+    app_tray_close();
     cui_app_destroy(app);
     return 0;
 }

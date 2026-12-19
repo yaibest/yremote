@@ -122,6 +122,13 @@ typedef struct {
         char link_url[300];         /* found: the page to open (the UI thread opens it once: link_opened) */
         char link_code[16];         /* the code the page shows, to compare */
         bool link_opened;
+        /* the background service (the window's buttons): runs of this program as an administrator (os/admin.h) */
+        unsigned admin_want;        /* asked: ADMIN_* bits, run in that order */
+        int admin_running;          /* the one running now (ADMIN_*), 0 none */
+        int admin_last;             /* the last one run, and how it ended: 0 fine, 1 refused, 2 failed */
+        int admin_end;
+        char admin_err[200];
+        bool svc_installed;         /* found: the service is installed (the UI thread follows it: A.by_service) */
     } W;
     uv_mutex_t host_lock;           /* A.host while the worker reads its node (app_hosting_set takes it to close) */
     yr_node *svc;                   /* the service's instance over its window pipe (by_service), for its number and code */
@@ -155,8 +162,19 @@ void app_login(const char *login, const char *password);   /* the worker logs in
 void app_logout(void);
 void app_link_login(void);                     /* the browser login: the worker gets a page, polls, logs in with its claim */
 void app_trust_forget(int i);
+enum { ADMIN_INSTALL = 1, ADMIN_UNINSTALL = 2, ADMIN_PASSWORD = 4, ADMIN_PLATFORM = 8 };
+void app_admin(unsigned what);                 /* the worker runs this program as an administrator for these (ADMIN_*) */
+void app_service_follow(void);                 /* the UI thread, each frame: A.by_service after the worker's look */
 const char *app_saved_pw(const char *target);  /* the access password remembered for it, NULL none */
 void app_saved_note(conn_ui *c);               /* the UI thread: c went live; its password remembered when asked */
+
+void app_copy_text(const char *text);          /* onto the clipboard (not sent to the other side as a change of ours) */
+
+/* tray.c: the tray icon beside the window */
+void app_tray_init(void);
+void app_tray_frame(void);
+bool app_tray_keep(void);                      /* the window closed: true when YRemote goes on in the tray */
+void app_tray_close(void);
 
 /* window.c: the whole window, once a frame */
 void app_window(cui_ctx *ui, float w, float h);
