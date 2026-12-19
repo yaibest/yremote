@@ -680,7 +680,14 @@ static void decide_run(void *arg) {
     grant &= hello.want | YR_PERM_VIEW;
     /* the codec: both sides' best */
     uint16_t w = 0, hh = 0, fps = 0;
-    int pick = ok ? yr_codec_pick(h->enc_caps, h->nenc, hello.decode, hello.ndecode, &w, &hh, &fps) : -1;
+    /* (P2: 4:4:4 keeps coloured text sharp but costs more bits: offered only on a direct path, not through a relay) */
+    yr_session_info si;
+    bool have_si = yr_node_session(h->node, c->session, &si);   /* (before the lock: node.h) */
+    yr_codec_cap ec[YR_COUNT(h->enc_caps)];
+    int ne = 0;
+    for (int i = 0; i < h->nenc; i++)
+        if (h->enc_caps[i].chroma != YR_CHROMA_444 || (have_si && si.path == YR_PATH_P2P)) ec[ne++] = h->enc_caps[i];
+    int pick = ok ? yr_codec_pick(ec, ne, hello.decode, hello.ndecode, &w, &hh, &fps) : -1;
     char body[4096] = "", err[160] = "";
     uint32_t chan = 0;
     if ((grant & YR_PERM_VIEW) && pick >= 0 && h->cfg.screen_check && !yr_capture_allowed(false)) {
@@ -702,13 +709,11 @@ static void decide_run(void *arg) {
         free(j);
         return;
     }
-    yr_session_info si;
-    bool have_si = yr_node_session(h->node, c->session, &si);   /* (before the lock: node.h) */
     uv_mutex_lock(&h->lock);
     c->hello = hello;
     c->grant = grant;
-    c->codec = h->enc_caps[pick].codec;
-    c->chroma = h->enc_caps[pick].chroma;
+    c->codec = ec[pick].codec;
+    c->chroma = ec[pick].chroma;
     c->display = 0;   /* (the main one: see the welcome below) */
     if (have_si) { c->path = si.path; c->rtt_ms = si.rtt_ms; }
     c->live = true;   /* (so the source starts and gives its size) */
@@ -819,8 +824,8 @@ static void decide_run(void *arg) {
         uv_mutex_unlock(&h->lock);
     }
     if (rc == NPF_OK)
-        fprintf(stderr, "yremote host: %s connected (%s, grant %#x, %s %ux%u)\n", c->peer[0] ? c->peer : "a viewer",
-                hello.name, grant, c->codec == YR_CODEC_HEVC ? "HEVC" : "H.264", c->w, c->h);
+        fprintf(stderr, "yremote host: %s connected (%s, grant %#x, %s%s %ux%u)\n", c->peer[0] ? c->peer : "a viewer",
+                hello.name, grant, c->codec == YR_CODEC_HEVC ? "HEVC" : "H.264", c->chroma == YR_CHROMA_444 ? " 4:4:4" : "", c->w, c->h);
     free(j);
 }
 

@@ -101,9 +101,80 @@ static void enc_cb(void *ref, void *src, OSStatus st, VTEncodeInfoFlags flags, C
     e->fn(e->u, &o);
 }
 
+/* P2: HEVC 4:4:4 in hardware (Main444; the M4 has it, older chips may not): one small frame encoded and decoded once,
+ * both in hardware, the answer kept. Only then offered, on both sides */
+static int hevc444 = -1;
+/* (the encoder lists it, the SDK names no constant for it: its value) */
+#define HEVC_MAIN444 CFSTR("HEVC_Main444_AutoLevel")
+
+/* the stream's chroma_format_idc from its hvcC record (HEVCDecoderConfigurationRecord byte 16): 3 is 4:4:4; -1 none */
+static int hvcc_chroma(CMFormatDescriptionRef fd) {
+    CFDictionaryRef atoms = CMFormatDescriptionGetExtension(fd, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
+    CFDataRef hvcc = atoms ? CFDictionaryGetValue(atoms, CFSTR("hvcC")) : NULL;
+    if (!hvcc || CFGetTypeID(hvcc) != CFDataGetTypeID() || CFDataGetLength(hvcc) < 17) return -1;
+    return CFDataGetBytePtr(hvcc)[16] & 3;
+}
+static pthread_once_t hevc444_once = PTHREAD_ONCE_INIT;
+
+static void hevc444_probe(void) {
+    hevc444 = 0;
+    @autoreleasepool {
+        const int W = 640, H = 480;
+        NSDictionary *spec = @{ (id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder : @YES };
+        VTCompressionSessionRef cs = NULL;
+        if (VTCompressionSessionCreate(NULL, W, H, kCMVideoCodecType_HEVC, (__bridge CFDictionaryRef)spec, NULL, NULL, NULL, NULL, &cs) != noErr) return;
+        bool ok = VTSessionSetProperty(cs, kVTCompressionPropertyKey_ProfileLevel, HEVC_MAIN444) == noErr;
+        VTSessionSetProperty(cs, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
+        CVPixelBufferRef pb = NULL;
+        NSDictionary *attrs = @{ (id)kCVPixelBufferIOSurfacePropertiesKey : @{} };
+        if (ok) ok = CVPixelBufferCreate(NULL, W, H, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)attrs, &pb) == kCVReturnSuccess;
+        if (ok) {   /* (coloured stripes: a red next to a blue, what 4:2:0 smears) */
+            CVPixelBufferLockBaseAddress(pb, 0);
+            uint8_t *p = CVPixelBufferGetBaseAddress(pb);
+            size_t st = CVPixelBufferGetBytesPerRow(pb);
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) {
+                    uint8_t *q = p + (size_t)y * st + (size_t)x * 4;
+                    q[0] = (x & 1) ? 255 : 0; q[1] = 0; q[2] = (x & 1) ? 0 : 255; q[3] = 255;
+                }
+            CVPixelBufferUnlockBaseAddress(pb, 0);
+        }
+        __block CMSampleBufferRef out = NULL;
+        if (ok) ok = VTCompressionSessionEncodeFrameWithOutputHandler(cs, pb, CMTimeMake(0, 60), kCMTimeInvalid, NULL, NULL,
+                         ^(OSStatus st, VTEncodeInfoFlags f, CMSampleBufferRef sb) { (void)f; if (st == noErr && sb) out = (CMSampleBufferRef)CFRetain(sb); }) == noErr;
+        if (ok) VTCompressionSessionCompleteFrames(cs, kCMTimeInvalid);
+        if (pb) CVPixelBufferRelease(pb);
+        VTCompressionSessionInvalidate(cs);
+        CFRelease(cs);
+        if (!ok || !out) { if (out) CFRelease(out); return; }
+        CMFormatDescriptionRef fd = CMSampleBufferGetFormatDescription(out);
+        if (!fd || hvcc_chroma(fd) != 3) { CFRelease(out); return; }   /* (the profile taken, the stream 4:2:0 still: no) */
+        NSDictionary *dspec = @{ (id)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder : @YES };
+        NSDictionary *oattr = @{ (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA) };
+        VTDecompressionSessionRef ds = NULL;
+        __block bool decoded = false;
+        if (fd && VTDecompressionSessionCreate(NULL, fd, (__bridge CFDictionaryRef)dspec, (__bridge CFDictionaryRef)oattr, NULL, &ds) == noErr) {
+            VTDecompressionSessionDecodeFrameWithOutputHandler(ds, out, 0, NULL,
+                ^(OSStatus st, VTDecodeInfoFlags f, CVImageBufferRef img, CMTime t, CMTime d) { (void)f; (void)t; (void)d; decoded = st == noErr && img; });
+            VTDecompressionSessionWaitForAsynchronousFrames(ds);
+            VTDecompressionSessionInvalidate(ds);
+            CFRelease(ds);
+        }
+        CFRelease(out);
+        hevc444 = decoded ? 1 : 0;
+    }
+}
+
+static bool hevc444_ok(void) {
+    if (getenv("YREMOTE_NO_444")) return false;   /* (the lab's comparison) */
+    pthread_once(&hevc444_once, hevc444_probe);
+    return hevc444 == 1;
+}
+
 int yr_venc_caps(yr_codec_cap *out, int max) {
     int n = 0;
-    /* Apple silicon: H.264 and HEVC in hardware up to 4K (4:4:4 not offered until E3 shows it) */
+    /* Apple silicon: H.264 and HEVC in hardware up to 4K; HEVC 4:4:4 where the probe says so (it ranks first) */
+    if (hevc444_ok() && n < max) out[n++] = (yr_codec_cap){ YR_CODEC_HEVC, YR_CHROMA_444, 4096, 2304, 60, true };
     if (n < max) out[n++] = (yr_codec_cap){ YR_CODEC_HEVC, YR_CHROMA_420, 4096, 2304, 60, true };
     if (n < max) out[n++] = (yr_codec_cap){ YR_CODEC_H264, YR_CHROMA_420, 4096, 2304, 60, true };
     return n;
@@ -135,7 +206,8 @@ yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, s
         VTSessionSetProperty(e->s, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
         VTSessionSetProperty(e->s, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
         VTSessionSetProperty(e->s, kVTCompressionPropertyKey_ProfileLevel,
-                             c->codec == YR_CODEC_HEVC ? kVTProfileLevel_HEVC_Main_AutoLevel
+                             c->codec == YR_CODEC_HEVC ? (c->chroma == YR_CHROMA_444 ? HEVC_MAIN444
+                                                                                     : kVTProfileLevel_HEVC_Main_AutoLevel)
                                                        : kVTProfileLevel_H264_High_AutoLevel);   /* (low latency: High only) */
         set_num(e->s, kVTCompressionPropertyKey_ExpectedFrameRate, c->fps);
         set_num(e->s, kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, 3600);   /* (key frames only when asked) */
@@ -225,6 +297,7 @@ struct yr_vdec {
 
 int yr_vdec_caps(yr_codec_cap *out, int max) {
     int n = 0;
+    if (hevc444_ok() && n < max) out[n++] = (yr_codec_cap){ YR_CODEC_HEVC, YR_CHROMA_444, 8192, 4320, 60, true };
     if (VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) && n < max)
         out[n++] = (yr_codec_cap){ YR_CODEC_HEVC, YR_CHROMA_420, 8192, 4320, 60, true };
     if (VTIsHardwareDecodeSupported(kCMVideoCodecType_H264) && n < max)
