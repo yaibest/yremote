@@ -414,6 +414,8 @@ static void conn_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
 static void conn_welcome(void *u, const yr_welcome *w) {
     conn_ui *c = u;
     c->view.control = (w->grant & YR_PERM_CONTROL) != 0;
+    c->codec = w->codec;
+    c->chroma = w->chroma;
     uv_mutex_lock(&A.prompt_lock);   /* (the UI reads the name: libnpf's thread writes it once) */
     if (w->name[0]) yr_snprintf(c->name, sizeof c->name, "%s", w->name);
     uv_mutex_unlock(&A.prompt_lock);
@@ -1477,7 +1479,8 @@ int main(int argc, char **argv) {
     }
     if (getenv("YREMOTE_HOST") && !A.by_service) app_hosting_set(true);
     if (getenv("YREMOTE_PAGE") && !strcmp(getenv("YREMOTE_PAGE"), "me")) A.page = PAGE_ME;   /* (tests: the page shown first) */
-    if (getenv("YREMOTE_NO_SIDEBAR")) A.sidebar = false;   /* (tests: the sidebar folded away) */   /* (tests and demos: take connections from the start) */
+    if (getenv("YREMOTE_NO_SIDEBAR")) A.sidebar = false;
+    if (getenv("YREMOTE_TEST_CORNER")) A.stats_corner = true;   /* (tests: the details in the picture's corner) */   /* (tests: the sidebar folded away) */   /* (tests and demos: take connections from the start) */
     if (getenv("YREMOTE_CONNECT")) {                 /* (tests: "address:port key [access password]") */
         yr_snprintf(A.target, sizeof A.target, "%s", getenv("YREMOTE_CONNECT"));
         char *sp = strchr(A.target, ' ');

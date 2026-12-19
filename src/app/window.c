@@ -463,14 +463,66 @@ static void paint_chip(cui_ctx *ui, cui_rect r, void *u) {
     cui_draw_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, (cui_vec2){ x, ui_text_top(ui, CUI_FONT_BODY, UI_FONT_SMALL, r.y, r.h) },
                   ui_c(p->text_muted), c->text, -1);
 }
-static cui_rect chip(cui_ctx *ui, const char *id, const char *text, int t, float most) {
+static cui_canvas_result chip(cui_ctx *ui, const char *id, const char *text, int t, float most) {
     chip_paint c;
     memset(&c, 0, sizeof c);
     yr_snprintf(c.text, sizeof c.text, "%s", text);
     c.tone = t;
     float w = cui_measure_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, c.text, -1).width + 20 + (t ? 11 : 0);
     if (w > most) w = most;
-    return cui_canvas(ui, id, CUI_PX(w), CUI_PX(24), paint_chip, &c, sizeof c).rect;
+    return cui_canvas(ui, id, CUI_PX(w), CUI_PX(24), paint_chip, &c, sizeof c);
+}
+
+/* ---- the connection's details: the status chip's hover card, and the picture's corner (A.stats_corner) ---- */
+
+#define DETAIL_ROWS 11
+typedef struct { char k[40], v[72]; } detail_row;
+
+/* the rows for a connection (labels in the interface's words): their count */
+static int details(const conn_ui *c, const yr_viewer_stats *st, detail_row *d) {
+    int n = 0;
+#define ROW(key, ...) do { yr_snprintf(d[n].k, sizeof d[n].k, "%s", S(key)); yr_snprintf(d[n].v, sizeof d[n].v, __VA_ARGS__); n++; } while (0)
+    ROW(STR_D_PATH, "%s", path_text(st->path));
+    ROW(STR_D_RTT, "%d ms", st->rtt_ms > 0 ? st->rtt_ms : 0);
+    ROW(STR_D_FPS, "%.0f fps", c->fps);
+    ROW(STR_D_RATE, "%.2f Mbit/s", c->mbps);
+    if (c->view.w && c->view.h) ROW(STR_D_PICTURE, "%d × %d", c->view.w, c->view.h);
+    ROW(STR_D_CODEC, "%s%s", c->codec == YR_CODEC_HEVC ? "HEVC" : c->codec == YR_CODEC_H264 ? "H.264" : "VP9",
+        c->chroma == YR_CHROMA_444 ? " 4:4:4" : " 4:2:0");
+    static const str_id qn[3] = { STR_Q_SMOOTH, STR_Q_SHARP, STR_Q_ORIGINAL };
+    int q = c->v ? yr_viewer_mode_get(c->v) : 1;
+    ROW(STR_D_QUALITY, "%s", S(qn[q >= 0 && q <= 2 ? q : 1]));
+    ROW(STR_D_DECODE, "%.1f ms", st->decode_p50);
+    if (st->inputs_seen) ROW(STR_D_INPUT, "%.0f ms (%.0f ms max)", st->input_p50, st->input_max);
+    ROW(STR_D_LOSS, "%llu / %llu", (unsigned long long)st->losses_told, (unsigned long long)st->skipped);
+    double tot = c->view.last_total_ms;   /* (capture -> decoded holds only on one clock, this computer's own) */
+    if (tot > 0 && tot < 2000) ROW(STR_D_TOTAL, "%.1f ms", tot);
+#undef ROW
+    return n;
+}
+
+/* the rows in the picture's bottom right: a grey see-through card over the picture (cui_paint_overlay: it takes no
+ * input, the pointer still reaches the picture) */
+typedef struct { cui_rect pic; detail_row rows[DETAIL_ROWS]; int n; } corner_paint;
+static void paint_corner(cui_ctx *ui, cui_rect win, void *u) {
+    (void)win;
+    const corner_paint *cp = u;
+    float kw = 0, vw = 0, lh = UI_FONT_SMALL + 6;
+    for (int i = 0; i < cp->n; i++) {
+        float a = cui_measure_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, cp->rows[i].k, -1).width;
+        float b = cui_measure_text(ui, CUI_FONT_MONO, UI_FONT_SMALL, cp->rows[i].v, -1).width;
+        if (a > kw) kw = a;
+        if (b > vw) vw = b;
+    }
+    float pad = 10, bw = pad * 2 + kw + 14 + vw, bh = pad * 2 + lh * (float)cp->n - 6;
+    if (bw > cp->pic.w - 16 || bh > cp->pic.h - 16) return;   /* (a picture too small for it) */
+    cui_rect r = { cp->pic.x + cp->pic.w - bw - 10, cp->pic.y + cp->pic.h - bh - 10, bw, bh };
+    cui_draw_rect(ui, r, CUI_CORNERS(8), CUI_RGBA(0x2023297a));   /* (grey, see-through: the picture shows under it) */
+    for (int i = 0; i < cp->n; i++) {
+        float y = r.y + pad + lh * (float)i;
+        cui_draw_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, (cui_vec2){ r.x + pad, y }, CUI_RGBA(0xc4c8d0e6), cp->rows[i].k, -1);
+        cui_draw_text(ui, CUI_FONT_MONO, UI_FONT_SMALL, (cui_vec2){ r.x + pad + kw + 14, y }, CUI_RGBA(0xeef0f4f0), cp->rows[i].v, -1);
+    }
 }
 
 /* the picture's frame rate and bit rate, from the stats once a second */
@@ -511,12 +563,23 @@ static void toolbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w)
             t = c->state == YR_VS_CLOSED || c->state == YR_VS_REFUSED ? 3 : 2;
             yr_snprintf(line, sizeof line, "%s", state_text(c));
         }
-        cui_rect cr = chip(ui, "conn-chip", line, t, narrow ? 120 : 360);
-        double tot = c->view.last_total_ms;   /* (capture -> decoded holds only on one clock, this computer's own) */
-        if (c->state == YR_VS_LIVE && tot > 0 && tot < 2000) {
-            char tip[96];
-            yr_snprintf(tip, sizeof tip, S(STR_LATENCY_TIP), tot);
-            kit_tooltip_rect(ui, tip, 0, cr);
+        cui_canvas_result ccr = chip(ui, "conn-chip", line, t, narrow ? 120 : 360);
+        static int test_hover;   /* (tests: YREMOTE_TEST_DETAILS: the pointer rests on the chip, for its card's screenshot) */
+        if (getenv("YREMOTE_TEST_DETAILS") && c->state == YR_VS_LIVE && ++test_hover > 40)
+            cui_input_mouse_move(ui, ccr.rect.x + ccr.rect.w / 2, ccr.rect.y + ccr.rect.h / 2);
+        if (c->state == YR_VS_LIVE) {   /* (the details on hover; a click puts them in the picture's corner, or takes them out) */
+            if (ccr.clicked) A.stats_corner = !A.stats_corner;
+            detail_row rows[DETAIL_ROWS];
+            int n = details(c, st, rows);
+            kit_hover_card_rect(ui, "conn-details", ccr.rect, 260) {
+                for (int i = 0; i < n; i++)
+                    cui_row(ui, .width = CUI_FILL, .gap = 10) {
+                        cui_box(ui, .width = CUI_FILL) kit_text(ui, rows[i].k, .tone = KIT_TONE_DIM, .small = true, .nowrap = true);
+                        kit_text(ui, rows[i].v, .mono = true, .small = true, .nowrap = true);
+                    }
+                cui_gap(ui, 4);
+                kit_text(ui, A.stats_corner ? S(STR_D_HINT_OFF) : S(STR_D_HINT_ON), .tone = KIT_TONE_MUTED, .small = true);
+            }
         }
         cui_canvas_result dr = cui_canvas(ui, "bar-drag", CUI_FILL, CUI_FILL, NULL, NULL, 0);   /* (the empty part moves the window) */
         if (dr.pressed) cui_app_drag_window(NULL);
@@ -623,6 +686,17 @@ static void conn_page(cui_ctx *ui, float w, float h) {
 
     cui_box(ui, .dir = CUI_STACK, .width = CUI_FILL, .height = CUI_PX(sh), .bg = CUI_RGBA(STAGE_BG), .clip = true) {
         yr_remote_view_build(ui, &c->view, w, sh);
+        if (A.stats_corner && c->state == YR_VS_LIVE && c->view.last_rect.w > 0) {
+            corner_paint cp;
+            memset(&cp, 0, sizeof cp);
+            cp.pic = c->view.last_rect;
+            yr_viewer_stats st2;
+            memset(&st2, 0, sizeof st2);
+            if (c->v) yr_viewer_stats_get(c->v, &st2);
+            cp.n = details(c, &st2, cp.rows);
+            cui_paint_overlay(ui, paint_corner, &cp, sizeof cp);
+            cui_request_wakeup(ui, 1.0f);   /* (its numbers change each second, a still picture too) */
+        }
         if (c->state != YR_VS_LIVE) {   /* (connecting, asking, reconnecting, ended: a card over the last picture) */
             cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER) {
                 const char *sub = c->state == YR_VS_CONNECTING ? (c->was_live ? S(STR_RECONNECT_BODY) : S(STR_CONNECTING_BODY)) : why_text(c->why);

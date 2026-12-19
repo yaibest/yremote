@@ -195,7 +195,9 @@ static void on_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
     /* YREMOTE_LAB_DUMP=<dir>: every 15th picture as <dir>/f<n>.ppm (RGB), at most 40: what the viewer saw */
     static unsigned seen, dumped;
     const char *dd = getenv("YREMOTE_LAB_DUMP");
-    if (dd && seen++ % 15 == 0 && dumped < 40) {
+    int every = getenv("YREMOTE_LAB_DUMP_EVERY") ? atoi(getenv("YREMOTE_LAB_DUMP_EVERY")) : 15;
+    unsigned most = getenv("YREMOTE_LAB_DUMP_MAX") ? (unsigned)atoi(getenv("YREMOTE_LAB_DUMP_MAX")) : 40;
+    if (dd && seen++ % (unsigned)(every > 0 ? every : 15) == 0 && dumped < most) {
         size_t cap = (size_t)pic->w * pic->h * 4;
         uint8_t *px = malloc(cap);
         if (px && yr_vpic_rgba(pic, px, cap)) {

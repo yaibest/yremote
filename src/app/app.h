@@ -40,6 +40,7 @@ typedef struct {
     uint64_t rate_frames, rate_bytes;
     double rate_t;
     float fps, mbps;
+    uint8_t codec, chroma;        /* what the welcome said (the details: the status chip's card and the picture's corner) */
 } conn_ui;
 
 enum { PAGE_HOME = 0, PAGE_CONN, PAGE_ME };
@@ -139,6 +140,7 @@ typedef struct {
     bool remember;                  /* the form's "remember the access password" */
     bool ask_trust;                 /* the prompt's "don't ask this device again" */
     bool sidebar;
+    bool stats_corner;            /* the connection's details drawn in the picture's bottom right (a click on the status chip) */
     cui_app *app;
 } yr_app;
 

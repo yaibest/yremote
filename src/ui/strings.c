@@ -201,6 +201,19 @@ static const char *const en[STR_COUNT] = {
     [STR_Q_SHARP_D] = "text first",
     [STR_Q_ORIGINAL_D] = "the most bits",
     [STR_Q_TIP] = "The picture's quality: what gives way when the network is short",
+    [STR_D_PATH] = "Path",
+    [STR_D_RTT] = "Round trip",
+    [STR_D_FPS] = "Frame rate",
+    [STR_D_RATE] = "Bit rate",
+    [STR_D_PICTURE] = "Picture",
+    [STR_D_CODEC] = "Codec",
+    [STR_D_QUALITY] = "Quality",
+    [STR_D_DECODE] = "Decoding",
+    [STR_D_INPUT] = "Input delay",
+    [STR_D_LOSS] = "Lost / skipped",
+    [STR_D_TOTAL] = "Capture to screen",
+    [STR_D_HINT_ON] = "Click: show these in the picture's corner",
+    [STR_D_HINT_OFF] = "Click: hide them from the picture's corner",
 };
 
 static const char *const zh[STR_COUNT] = {
@@ -401,6 +414,19 @@ static const char *const zh[STR_COUNT] = {
     [STR_Q_SHARP_D] = "文字优先",
     [STR_Q_ORIGINAL_D] = "码率最高",
     [STR_Q_TIP] = "画质：网络不够时先让什么",
+    [STR_D_PATH] = "路径",
+    [STR_D_RTT] = "往返",
+    [STR_D_FPS] = "帧率",
+    [STR_D_RATE] = "码率",
+    [STR_D_PICTURE] = "画面",
+    [STR_D_CODEC] = "编码",
+    [STR_D_QUALITY] = "画质",
+    [STR_D_DECODE] = "解码",
+    [STR_D_INPUT] = "输入延迟",
+    [STR_D_LOSS] = "丢失 / 跳过",
+    [STR_D_TOTAL] = "截屏到解码",
+    [STR_D_HINT_ON] = "点击：在画面右下角显示",
+    [STR_D_HINT_OFF] = "点击：从画面右下角去掉",
 };
 
 static const char *const *table = en;
