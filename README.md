@@ -9,8 +9,9 @@ batch 8 (daily use: the platform's number and temporary code, logging in with th
 devices) built and tested on the test platform: [`docs/daily-use.md`](docs/daily-use.md). What is left and what waits
 on someone: [`docs/blockers.md`](docs/blockers.md).
 
-Build: `cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release && cmake --build build-rel -j8` (after `git submodule update --init`:
-CUI, cui-kit, libnpf, libuv, yyjson and Monocypher are submodules in `third_party/`). Tests: `tests/run.sh`.
+Build: `make` (debug) or `make release`; tests: `make test`; packages: `make package`, signed with this Mac's certificate
+`make package-signed`, Windows `make package-win` ([`docs/packaging.md`](docs/packaging.md); `make help` lists all).
+After cloning: `git submodule update --init` (CUI, cui-kit, libnpf, libuv, yyjson and Monocypher are submodules).
 
 ## License
 
