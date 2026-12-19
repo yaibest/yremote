@@ -19,6 +19,16 @@ yremote --agent（会话进程：Windows 是控制台会话里的 SYSTEM；macOS
 - **背压和上限**：服务往会话进程的队列最多 4096 条 / 64 MB，满了就断开这个会话进程（libnpf 的线程绝不等它）；会话进程收 hook 的队列最多 1024 条 / 32 MB，满了同样断开。一条消息的数据最多 8 MB（`YR_NP_MAX`）。
 - 会话进程断开时，服务把交给它的服务（viewer 的会话）全部结束，控制端看到断开；没有会话进程时，新的请求回 `{"why":"unavailable"}`。
 
+## 窗口经服务去控别人（12-19）
+
+装了服务时，窗口的控制端也用服务的那一个 libnpf 实例（`architecture.md`：一台电脑一个实例、一个编号）：
+
+- 服务另开一个给窗口的管道（Windows `\\.\pipe\yremote-ui`，SYSTEM 和已登录的用户可连；macOS `/var/run/yremote-ui.sock`，0666，因为服务目录是 root 的 0700），每个控制端一条连接（最多 8 条，满了这个窗口就自己开实例）。连不上服务时窗口也自己开实例。
+- 管道上多了控制端的调用：`CONNECT_DIRECT`、`CONNECT_NUMBER`、`DISCONNECT`、`ASK`，和事件 `EV_ANSWERED`、`EV_CHANNEL_OPEN`、`EV_MEDIA_OPEN`；`viewer.c` 不用改（`yr_node_cfg.pipe`）。
+- **按连接隔离**（`node_relay.c`）：每个对端、会话、服务、通道、媒体流都记着归谁（谁连的对端，它的会话就归谁；谁请求的服务，它的通道和流就归谁；没人认领的是别人连进来的，归会话进程）。hook 只发给它的主人；窗口的每个调用都先查是不是它自己的，不是就拒绝并计数（`refused`）；被控端才有的调用（应答、开流）窗口一律不能用。一个窗口走了，它的对端断开、服务结束。所以同一台电脑上另一个用户的窗口碰不到这次连接，也碰不到会话进程给来访者的画面。
+- 测试：单元测试 `session_relay`（一个窗口客户端去发别人的通道、关别人的流、替被控端应答、开流、结束不是它的服务，全被拒）；`service-check.sh` 最后一段（经服务的实例去看另一台被控端）；Windows 上经命名管道同样跑通。
+- 延迟：Mac 回环截屏到解码完 p50 11.2 ms（不经服务 11.0），Windows 26.7 ms（不经服务 25）。
+
 ## 管道协议（`proto/npipe.h`）
 
 一条消息：`u32 长度 | u8 op | u8 f1 f2 f3 | u32 id | u32 a b c d | i32 rc | 数据`，每种 op 用同一个固定形状（各字段的意思在头文件里）。调用（会话进程 → 服务）：ANSWER、END、OPEN_MEDIA、OPEN_CHANNEL、SEND_FRAME、SEND、CLOSE_*、MEDIA_STATS、SESSION、SESSION_PEER、NUMBER；回复 REPLY 按 id 配对；hook（服务 → 会话进程）：EV_SESSION、EV_REQUEST、EV_CHANNEL_*、EV_MEDIA_*、EV_SERVICE_END。不认识的 op 忽略（有 id 的回 `NPF_EUNAVAIL`），新旧版本能共存。

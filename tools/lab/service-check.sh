@@ -1,7 +1,8 @@
 #!/bin/bash
 # The service end to end on this machine (host.md): `yremote-lab service --spawn` (its session process the lab's agent,
 # the synthetic source), a viewer through it, the session process killed and started again, a viewer again. Exits 1
-# when a viewer did not get pictures. Usage: tools/lab/service-check.sh [build dir]   (env LAB_TMP: a scratch dir)
+# when a viewer did not get pictures. Last, a viewer that connects out through the service's instance (its pipe for
+# windows) to another host. Usage: tools/lab/service-check.sh [build dir]   (env LAB_TMP: a scratch dir)
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 B=${1:-$ROOT/build-rel}
@@ -9,7 +10,7 @@ S=${LAB_TMP:-$(mktemp -d)}/service
 rm -rf "$S"; mkdir -p "$S/d"
 printf 'yremote-lab-svc' > "$S/d/direct-key"
 PORT=7210
-YREMOTE_AUTO_ALLOW=1 "$B/yremote-lab" service --dir "$S/d" --port $PORT --spawn > "$S/service.log" 2>&1 &
+YREMOTE_SERVICE_DIR="$S/d" YREMOTE_AUTO_ALLOW=1 "$B/yremote-lab" service --dir "$S/d" --port $PORT --spawn > "$S/service.log" 2>&1 &
 SP=$!
 trap 'kill $SP 2>/dev/null; wait 2>/dev/null' EXIT
 sleep 1.5
@@ -25,5 +26,14 @@ sleep 1.5
 out=$(view 4); echo "$out"
 echo "$out" | grep -qE "summary: [a-z0-9-]+, [1-9][0-9]* frames in, [1-9]" || { echo "service-check: no pictures after the session process restarted"; status=1; }
 grep -c "session process ended" "$S/service.log" | grep -q 1 || { echo "service-check: the restart was not seen"; status=1; }
+# a viewer through the service's instance (the windows' pipe) to another host
+"$B/yremote-lab" host --port 7212 --key yremote-lab-svc2 --seconds 15 --dir "$S/h2" > "$S/h2.log" 2>&1 &
+HP=$!
+sleep 0.5
+out=$(YREMOTE_SERVICE_DIR="$S/d" "$B/yremote-lab" view --via service --connect 127.0.0.1:7212 --key yremote-lab-svc2 --seconds 4 \
+      --dir "$S/v2" --same-clock 2>&1 | tee "$S/v2.log" | grep -E "summary|captured->decoded")
+echo "$out"
+echo "$out" | grep -qE "summary: [a-z0-9-]+, [1-9][0-9]* frames in, [1-9]" || { echo "service-check: no pictures through the service's instance"; status=1; }
+kill $HP 2>/dev/null
 [ $status = 0 ] && echo "service-check ok"
 exit $status

@@ -182,7 +182,7 @@ target_include_directories(yremote-lab PRIVATE tools/lab)
 target_link_libraries(yremote-lab PRIVATE yr_service yr_host yr_viewer)
 
 # ---- tests ----
-set(YR_UNIT tests/unit/main.c tests/unit/test_base.c tests/unit/test_proto.c tests/unit/test_policy.c tests/unit/test_auth.c tests/unit/test_xfer.c)
+set(YR_UNIT tests/unit/main.c tests/unit/test_base.c tests/unit/test_proto.c tests/unit/test_policy.c tests/unit/test_auth.c tests/unit/test_xfer.c tests/unit/test_relay.c)
 if(APPLE OR WIN32)
     list(APPEND YR_UNIT tests/unit/test_video.c)
 endif()

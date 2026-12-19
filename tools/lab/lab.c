@@ -224,6 +224,10 @@ int lab_view(const lab_opts *o) {
     c.access_password = o->password;
     c.want = YR_PERM_VIEW | YR_PERM_CONTROL | (o->send || o->files_dir ? YR_PERM_FILE : 0);
     c.files_dir = o->files_dir;
+    static char via[1100];   /* (through a service's instance: its pipe for windows; "service": by YREMOTE_SERVICE_DIR) */
+    if (o->via && !strcmp(o->via, "service")) yr_conf_ui_pipe(via, sizeof via);
+    else if (o->via) yr_snprintf(via, sizeof via, "%s", o->via);
+    c.node.pipe = o->via ? via : NULL;
     if (o->audio) c.want |= YR_PERM_AUDIO;
     c.play_audio = o->play;
     c.hooks.file = file_ev;
@@ -427,6 +431,7 @@ int main(int argc, char **argv) {
         else if (ARG("--key")) o.key = v;
         else if (ARG("--dir")) o.dir = v;
         else if (ARG("--pipe")) o.pipe = v;
+        else if (ARG("--via")) o.via = v;
         else if (ARG("--send")) o.send = v;
         else if (ARG("--files-dir")) o.files_dir = v;
         else if (ARG("--platform")) o.platform = v;

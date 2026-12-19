@@ -17,6 +17,9 @@ typedef struct yr_ipc_listener yr_ipc_listener;
  * 0600 when system_only is false (this user); 0666 when it is true and the peer is checked instead
  * (yr_ipc_peer_is_console_agent: launchd's agents run as the person, not root) */
 yr_ipc_listener *yr_ipc_listen(const char *name, bool system_only, char *err, size_t errcap);
+/* a pipe every local user may connect to (the windows' viewers through the service: each connection served only what
+ * it owns): Windows SYSTEM and authenticated users; POSIX 0666 */
+yr_ipc_listener *yr_ipc_listen_users(const char *name, char *err, size_t errcap);
 /* the next peer (blocks), NULL when the listener was closed */
 yr_ipc *yr_ipc_accept(yr_ipc_listener *l);
 void yr_ipc_listener_stop(yr_ipc_listener *l);   /* ends a blocked accept (any thread) */

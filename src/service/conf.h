@@ -33,5 +33,7 @@ bool yr_conf_set_password(const char *dir, const char *pw, size_t len, yr_conf *
 void yr_conf_service_dir(char *out, size_t cap);
 /* the service's pipe for its session processes */
 void yr_conf_agent_pipe(const char *dir, char *out, size_t cap);
+/* the service's pipe for the windows' viewers (architecture.md: one instance a computer) */
+void yr_conf_ui_pipe(char *out, size_t cap);
 
 #endif

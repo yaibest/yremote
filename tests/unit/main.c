@@ -23,6 +23,7 @@ int unit_failures, unit_checks;
     X(policy_vstate)      \
     X(session_auth)     \
     X(session_xfer)       \
+    X(session_relay)      \
     VIDEO(X)
 
 #ifdef YR_HAVE_VIDEO

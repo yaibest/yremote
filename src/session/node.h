@@ -96,6 +96,7 @@ bool yr_node_media_stats(yr_node *n, uint32_t media, yr_media_stats *s);
 typedef struct {
     int path;                      /* proto/policy.h's YR_PATH_* */
     int rtt_ms;                    /* -1 not known */
+    uint32_t peer;                 /* the peer this side connected to (yr_node_connect_*); 0: someone calling here */
 } yr_session_info;
 bool yr_node_session(yr_node *n, uint32_t session, yr_session_info *s);
 /* the peer's number (or key) as libnpf names it, "" when unknown */

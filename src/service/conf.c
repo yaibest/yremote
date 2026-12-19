@@ -112,3 +112,18 @@ bool yr_conf_set_password(const char *dir, const char *pw, size_t len, yr_conf *
     }
     return ok;
 }
+
+void yr_conf_ui_pipe(char *out, size_t cap) {
+    const char *d = getenv("YREMOTE_SERVICE_DIR");
+#ifdef _WIN32
+    if (d && *d) {   /* (tests: a pipe of their own) */
+        uint32_t h = 2166136261u;
+        for (const char *s = d; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
+        yr_snprintf(out, cap, "yremote-ui-%08x", h);
+    } else yr_snprintf(out, cap, "yremote-ui");
+#else
+    /* (the service's folder is root's 0700: nobody else reaches a socket in it) */
+    if (d && *d) yr_snprintf(out, cap, "%s/ui.sock", d);
+    else yr_snprintf(out, cap, "/var/run/yremote-ui.sock");
+#endif
+}

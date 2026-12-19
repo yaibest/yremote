@@ -71,6 +71,16 @@ static void accept_run(void *arg) {
     }
 }
 
+/* the windows' viewers (any local user: each connection is served only what it owns, node_relay.c) */
+static void accept_ui_run(void *arg) {
+    acceptor *a = arg;
+    for (;;) {
+        yr_ipc *p = yr_ipc_accept(a->l);
+        if (!p) break;
+        yr_relay_attach_ui(a->relay, p);
+    }
+}
+
 static void slog(const char *fmt, ...) YR_PRINTF_FMT(1, 2);
 static void slog(const char *fmt, ...) {
     va_list ap;
@@ -110,6 +120,13 @@ int yr_service_run(const yr_service_opts *o) {
 #endif
     uv_thread_t at;
     uv_thread_create(&at, accept_run, &a);
+    char upipe[1100];
+    yr_conf_ui_pipe(upipe, sizeof upipe);
+    yr_ipc_listener *ul = yr_ipc_listen_users(upipe, err, sizeof err);
+    acceptor ua = { relay, ul, false };
+    uv_thread_t uat;
+    if (ul) uv_thread_create(&uat, accept_ui_run, &ua);
+    else slog("no pipe for the windows (%s): they use their own instance", err);
     if (o->verbose) slog("up: %s, direct port %d", pipe, nc.direct_port);
 
     char self[1024] = "";
@@ -153,8 +170,9 @@ int yr_service_run(const yr_service_opts *o) {
         if (o->verbose && now - last_status >= 10000000u) {
             yr_relay_stats rs;
             yr_relay_stats_get(relay, &rs);
-            slog("%s, %llu hooks, %llu calls, %llu dropped", rs.attached ? "attached" : "waiting",
-                 (unsigned long long)rs.events, (unsigned long long)rs.calls, (unsigned long long)rs.overflows);
+            slog("%s, %d windows, %llu hooks, %llu calls, %llu dropped, %llu refused", rs.attached ? "attached" : "waiting",
+                 rs.windows, (unsigned long long)rs.events, (unsigned long long)rs.calls, (unsigned long long)rs.overflows,
+                 (unsigned long long)rs.refused);
             last_status = now;
         }
         yr_sleep_us(200000);
@@ -163,6 +181,7 @@ int yr_service_run(const yr_service_opts *o) {
     yr_ipc_listener_stop(l);
     uv_thread_join(&at);
     yr_ipc_listener_free(l);
+    if (ul) { yr_ipc_listener_stop(ul); uv_thread_join(&uat); yr_ipc_listener_free(ul); }
     yr_relay_close(relay);
     yr_conf_free(&c);
     return 0;

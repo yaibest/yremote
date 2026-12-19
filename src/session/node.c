@@ -214,7 +214,7 @@ uint32_t yr_node_connect_direct(yr_node *n, const char *host, uint16_t port, con
     po.host = host;
     po.port = port;
     po.psk = psk;
-    if (n->pipe) { yr_snprintf(err, errcap, "not over the pipe"); return 0; }
+    if (n->pipe) return yr_npipe_connect_direct(n->pipe, host, port, psk, err, errcap);
     return connect(n, &po, err, errcap);
 }
 
@@ -224,14 +224,17 @@ uint32_t yr_node_connect_number(yr_node *n, uint64_t number, const char *passwor
     po.target = NPF_TARGET_NUMBER;
     po.number = number;
     po.password = password && *password ? password : NULL;
-    if (n->pipe) { yr_snprintf(err, errcap, "not over the pipe"); return 0; }
+    if (n->pipe) return yr_npipe_connect_number(n->pipe, number, po.password, err, errcap);
     return connect(n, &po, err, errcap);
 }
 
-void yr_node_disconnect(yr_node *n, uint32_t peer) { if (!n->pipe) npf_peer_remove(n->n, peer); }
+void yr_node_disconnect(yr_node *n, uint32_t peer) {
+    if (n->pipe) yr_npipe_disconnect(n->pipe, peer);
+    else npf_peer_remove(n->n, peer);
+}
 
 int yr_node_ask(yr_node *n, uint32_t session, const char *body_json, uint32_t *service) {
-    if (n->pipe) return NPF_EUNAVAIL;
+    if (n->pipe) return yr_npipe_ask(n->pipe, session, body_json, service);
     return npf_service_open(n->n, session, YR_RESOURCE, YR_PROTO_NAME, body_json, cb_answered, n, service);
 }
 
@@ -315,6 +318,7 @@ bool yr_node_session(yr_node *n, uint32_t session, yr_session_info *s) {
     s->path = si.path == NPF_PATH_DIRECT ? YR_PATH_P2P : si.path == NPF_PATH_UDP_RELAY ? YR_PATH_UDP_RELAY
             : si.path == NPF_PATH_WS_RELAY ? YR_PATH_WS_RELAY : YR_PATH_NONE;
     s->rtt_ms = si.srtt_ms;
+    s->peer = si.outgoing ? si.peer : 0;
     return true;
 }
 

@@ -28,6 +28,11 @@ enum {
     YR_NP_SESSION,          /* = a session -> rc 1 when known, a path, b rtt + 1 */
     YR_NP_SESSION_PEER,     /* = a session -> data the peer's name */
     YR_NP_NUMBER,           /* = -> a low, b high, f1 online */
+    /* a window's viewer over the service's instance (architecture.md: one libnpf instance a computer) */
+    YR_NP_CONNECT_DIRECT,   /* = a port, data psk (32) + host -> rc 0, a peer (or rc < 0, data why) */
+    YR_NP_CONNECT_NUMBER,   /* = a low, b high, data password -> rc 0, a peer (or rc < 0, data why) */
+    YR_NP_DISCONNECT,       /*   a peer */
+    YR_NP_ASK,              /* = a session, data body JSON -> rc, a service */
     YR_NP_REPLY = 32,       /* service -> agent: rc, a, b, f1, data as the call says */
     /* service -> agent: the node's hooks */
     YR_NP_EV_SESSION = 40,  /* a session, f1 up */
@@ -39,6 +44,9 @@ enum {
     YR_NP_EV_MEDIA_CLOSED,  /* a media */
     YR_NP_EV_SERVICE_END,   /* a service */
     YR_NP_EV_CONF,          /* the first message after attaching: f1 has a password, data salt (16) + key (32) */
+    YR_NP_EV_ANSWERED,      /* a service, rc, b channel, data the host's body */
+    YR_NP_EV_CHANNEL_OPEN,  /* a session, b service, c channel, d tag */
+    YR_NP_EV_MEDIA_OPEN,    /* a session, b service, c media, d tag */
 };
 
 typedef struct {

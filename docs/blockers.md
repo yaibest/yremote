@@ -21,7 +21,7 @@
 | 4 / 4 | Windows 上的按键注入没在真机上验（会往前台窗口里打字）：要一个人在 102windev 前面，或者 4 / 6 通了以后从 Mac 控它 | 同 4 / 6 | `yremote-lab oscheck` 在控制台会话里验过：鼠标移动落点准确（1/4、3/4 处误差 0）、剪贴板中文来回一致、光标种类能读；键码表有单元测试，`SendInput` 用扫描码 |
 | 4 / 2 | WGC（Windows.Graphics.Capture）没做：它是 WinRT 接口，C 里要手写 COM 的 vtable；Desktop Duplication 够用（不带光标、只在变化时出帧） | — | Desktop Duplication；按 `max_h` 缩小没做（编码器按原尺寸编） |
 | 5 / 3 | 安全桌面（登录界面、UAC、锁屏）上截屏和注入没验：要锁一次 102windev 的屏、再用密码解开，或者弹一次 UAC；远程只能锁、解不开（解锁要那台机器的登录密码，不该由我输） | 用户：在 102windev 前面（或给一台可以随便锁的 Windows 虚拟机） | 截屏和注入的线程都跟着输入桌面走（`OpenInputDesktop` + `SetThreadDesktop`），代码已在；`SendSAS`（Ctrl+Alt+Del）没做 |
-| 5 / 2 | 装了服务时，窗口经服务去控别人（界面 ↔ 服务的本机管道，按用户隔离）没做：现在窗口自己开 libnpf 实例去连（一台电脑两个实例） | 工作量：一套界面用的管道协议（viewer 那一侧的 node.h 调用：connect、ask、媒体帧收）+ 按用户的令牌认证；技术上和会话进程的管道同一个路子 | 窗口照旧能控别人；被控交给服务 |
+| 5 / 2 | 装了服务时窗口经服务去控别人：做了（`docs/service.md`），Mac 和 Windows 上用实验台的服务测过；真装上的服务 + 真窗口没测（Mac 要 root，Windows 测完要卸） | 用户在场装一次服务时一起看 | — |
 | 5 / 4 | 切换用户、注销、RDP、重启后的自动恢复：代码按控制台会话的变化重起会话进程，但每一种都没实测（要在 102windev 上切换用户、重启） | 用户同意重启 102windev，或一台虚拟机 | 服务开机自启（延迟启动）、崩溃后由服务管理器重起 |
 | 5 / 5 | macOS 的 LaunchDaemon / LaunchAgent：plist 写了、没装过（要 root）；登录窗口（LoginWindow）的会话进程没做 | 用户：`sudo YRemote --install-service` 一次，并给屏幕录制、辅助功能权限 | `yremote-lab service` 在本机跑通了同一套服务和管道 |
 | 5 / 6 | 安装包（Windows 的安装程序装服务、macOS 的 pkg 装 plist） | 第 6 批的打包一起做（照 ycode 的打包） | 命令行 `--install-service` / `--uninstall-service` |

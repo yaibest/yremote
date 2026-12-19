@@ -27,5 +27,10 @@ bool yr_npipe_media_stats(yr_npipe *n, uint32_t media, yr_media_stats *s);
 bool yr_npipe_session(yr_npipe *n, uint32_t session, yr_session_info *s);
 void yr_npipe_session_peer(yr_npipe *n, uint32_t session, char *out, size_t cap);
 uint64_t yr_npipe_number(yr_npipe *n, bool *online);
+/* a window's viewer (the service's instance does the connecting) */
+uint32_t yr_npipe_connect_direct(yr_npipe *n, const char *host, uint16_t port, const uint8_t psk[32], char *err, size_t errcap);
+uint32_t yr_npipe_connect_number(yr_npipe *n, uint64_t number, const char *password, char *err, size_t errcap);
+void yr_npipe_disconnect(yr_npipe *n, uint32_t peer);
+int yr_npipe_ask(yr_npipe *n, uint32_t session, const char *body, uint32_t *service);
 
 #endif

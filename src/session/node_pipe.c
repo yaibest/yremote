@@ -146,6 +146,17 @@ static void hook(yr_npipe *n, const yr_np_msg *m) {
         break;
     case YR_NP_EV_MEDIA_CLOSED: if (h->media_closed) h->media_closed(n->u, m->a); break;
     case YR_NP_EV_SERVICE_END: if (h->service_end) h->service_end(n->u, m->a); break;
+    case YR_NP_EV_ANSWERED: {
+        if (!h->answered) break;
+        char *body = yr_malloc(m->len + 1);
+        if (m->len) memcpy(body, m->data, m->len);
+        body[m->len] = 0;
+        h->answered(n->u, m->a, m->rc, m->b, body);
+        free(body);
+        break;
+    }
+    case YR_NP_EV_CHANNEL_OPEN: if (h->channel_open) h->channel_open(n->u, m->a, m->b, m->c, (int)m->d); break;
+    case YR_NP_EV_MEDIA_OPEN: if (h->media_open) h->media_open(n->u, m->a, m->b, m->c, (int)m->d); break;
     default: break;   /* (an op this build does not know: ignored) */
     }
 }
@@ -401,6 +412,53 @@ void yr_npipe_session_peer(yr_npipe *n, uint32_t session, char *out, size_t cap)
         out[k] = 0;
     }
     free((void *)r.data);
+}
+
+static uint32_t connect_reply(yr_npipe *n, yr_np_msg *m, char *err, size_t errcap) {
+    yr_np_msg r;
+    if (!call(n, m, &r)) { yr_snprintf(err, errcap, "the service went away"); return 0; }
+    uint32_t peer = r.rc == 0 ? r.a : 0;
+    if (!peer) yr_snprintf(err, errcap, "%.*s", (int)yr_utf8_cut((const char *)r.data, r.len, 200), r.data ? (const char *)r.data : "");
+    free((void *)r.data);
+    return peer;
+}
+
+uint32_t yr_npipe_connect_direct(yr_npipe *n, const char *host, uint16_t port, const uint8_t psk[32], char *err, size_t errcap) {
+    uint8_t d[32 + 256];
+    size_t hl = strlen(host);
+    if (hl > 255) { yr_snprintf(err, errcap, "host too long"); return 0; }
+    memcpy(d, psk, 32);
+    memcpy(d + 32, host, hl);
+    yr_np_msg m = { 0 };
+    m.op = YR_NP_CONNECT_DIRECT;
+    m.a = port;
+    m.data = d;
+    m.len = 32 + hl;
+    return connect_reply(n, &m, err, errcap);
+}
+
+uint32_t yr_npipe_connect_number(yr_npipe *n, uint64_t number, const char *password, char *err, size_t errcap) {
+    yr_np_msg m = { 0 };
+    m.op = YR_NP_CONNECT_NUMBER;
+    m.a = (uint32_t)number;
+    m.b = (uint32_t)(number >> 32);
+    m.data = (const uint8_t *)password;
+    m.len = password ? strlen(password) : 0;
+    return connect_reply(n, &m, err, errcap);
+}
+
+void yr_npipe_disconnect(yr_npipe *n, uint32_t peer) { simple(n, YR_NP_DISCONNECT, peer); }
+
+int yr_npipe_ask(yr_npipe *n, uint32_t session, const char *body, uint32_t *service) {
+    yr_np_msg m = { 0 }, r;
+    m.op = YR_NP_ASK;
+    m.a = session;
+    m.data = (const uint8_t *)body;
+    m.len = body ? strlen(body) : 0;
+    if (!call(n, &m, &r)) return NPF_ESTATE;
+    free((void *)r.data);
+    if (service) *service = r.a;
+    return r.rc;
 }
 
 uint64_t yr_npipe_number(yr_npipe *n, bool *online) {

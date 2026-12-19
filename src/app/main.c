@@ -462,7 +462,16 @@ static void connect_to(void) {
     vc.hooks.cursor = conn_cursor;
     vc.hooks.u = c;
     char err[256] = "";
-    c->v = yr_viewer_open(&vc, err, sizeof err);
+    /* (the service installed: its one instance of this computer does the connecting, architecture.md; not reachable:
+     * this window's own) */
+    static char upipe[1100];
+    if (A.by_service) {
+        yr_conf_ui_pipe(upipe, sizeof upipe);
+        vc.node.pipe = upipe;
+        c->v = yr_viewer_open(&vc, err, sizeof err);
+        vc.node.pipe = NULL;
+    }
+    if (!c->v) c->v = yr_viewer_open(&vc, err, sizeof err);
     c->view.v = c->v;
     if (!c->v) { c->state = YR_VS_CLOSED; yr_snprintf(c->why, sizeof c->why, "%s", err); }
     front_set(slot);

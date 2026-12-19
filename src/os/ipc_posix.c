@@ -28,7 +28,15 @@ static bool addr_of(const char *name, struct sockaddr_un *a, char *err, size_t e
     return true;
 }
 
+static yr_ipc_listener *listen_mode(const char *name, int mode, char *err, size_t errcap);
+
 yr_ipc_listener *yr_ipc_listen(const char *name, bool system_only, char *err, size_t errcap) {
+    return listen_mode(name, system_only ? 0666 : 0600, err, errcap);   /* (system_only: every peer checked instead) */
+}
+
+yr_ipc_listener *yr_ipc_listen_users(const char *name, char *err, size_t errcap) { return listen_mode(name, 0666, err, errcap); }
+
+static yr_ipc_listener *listen_mode(const char *name, int mode, char *err, size_t errcap) {
     struct sockaddr_un a;
     if (!addr_of(name, &a, err, errcap)) return NULL;
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -38,7 +46,7 @@ yr_ipc_listener *yr_ipc_listen(const char *name, bool system_only, char *err, si
     int r = bind(fd, (struct sockaddr *)&a, sizeof a);
     umask(old);
     if (r < 0 || listen(fd, 4) < 0) { yr_snprintf(err, errcap, "bind %s: %s", name, strerror(errno)); close(fd); return NULL; }
-    chmod(name, system_only ? 0666 : 0600);   /* (system_only: every peer checked by who and what it is) */
+    chmod(name, (mode_t)mode);
     yr_ipc_listener *l = yr_calloc(1, sizeof *l);
     l->fd = fd;
     if (pipe(l->wake) < 0) { yr_snprintf(err, errcap, "pipe: %s", strerror(errno)); close(fd); free(l); return NULL; }

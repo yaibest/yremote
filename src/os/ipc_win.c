@@ -43,6 +43,12 @@ static char *user_sid(void) {
     return s;
 }
 
+static yr_ipc_listener *listen_sddl(const char *name, const char *sddl, char *err, size_t errcap);
+
+yr_ipc_listener *yr_ipc_listen_users(const char *name, char *err, size_t errcap) {
+    return listen_sddl(name, "D:P(A;;GA;;;SY)(A;;GRGW;;;AU)", err, errcap);
+}
+
 yr_ipc_listener *yr_ipc_listen(const char *name, bool system_only, char *err, size_t errcap) {
     yr_ipc_listener *l = yr_calloc(1, sizeof *l);
     pipe_name(name, l->name, sizeof l->name);
@@ -52,6 +58,13 @@ yr_ipc_listener *yr_ipc_listen(const char *name, bool system_only, char *err, si
         yr_snprintf(sddl, sizeof sddl, "D:P(A;;GA;;;SY)(A;;GA;;;%s)", sid);
         LocalFree(sid);
     } else yr_snprintf(sddl, sizeof sddl, "D:P(A;;GA;;;SY)");
+    free(l);
+    return listen_sddl(name, sddl, err, errcap);
+}
+
+static yr_ipc_listener *listen_sddl(const char *name, const char *sddl, char *err, size_t errcap) {
+    yr_ipc_listener *l = yr_calloc(1, sizeof *l);
+    pipe_name(name, l->name, sizeof l->name);
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl, SDDL_REVISION_1, &l->sd, NULL)) {
         yr_snprintf(err, errcap, "security descriptor: %lu", GetLastError());
         free(l);
