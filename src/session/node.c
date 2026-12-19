@@ -6,6 +6,7 @@
 
 #include <monocypher.h>
 #include <npf.h>
+#include <npf/sys.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,11 @@ struct yr_node {
     void *u;
     bool host;
 };
+
+/* direct only (no platform): nothing to punch, so the sockets need not go around a VPN; they follow the system's routes
+ * (2026-12-19: with a VPN on the default route libnpf bound them to en0, while this Mac's route to the LAN host was
+ * en1, and nothing came back) */
+static int keep_route(int fd, int family, void *arg) { (void)fd; (void)family; (void)arg; return 0; }
 
 static void cb_log(void *user, int level, const char *line) {
     (void)user;
@@ -120,6 +126,7 @@ yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
     yr_platform pl;
     memset(&pl, 0, sizeof pl);
     bool platform = c->platform_json && c->platform_len;
+    if (!platform) npf_udp_hook_set(keep_route, NULL);   /* (process-wide: a platform node opened later sets none back) */
     if (platform) {
         const char *why = NULL;
         if (!yr_platform_parse(c->platform_json, c->platform_len, &pl, &why)) {
@@ -195,7 +202,7 @@ void yr_node_close(yr_node *n) {
     free(n);
 }
 
-static uint32_t connect(yr_node *n, npf_peer_opt *po, char *err, size_t errcap) {
+static uint32_t peer_connect(yr_node *n, npf_peer_opt *po, char *err, size_t errcap) {
     po->connect = NPF_CONNECT_KEEP;
     po->flags = NPF_CONFIGURED;
     uint32_t peer = 0;
@@ -215,7 +222,7 @@ uint32_t yr_node_connect_direct(yr_node *n, const char *host, uint16_t port, con
     po.port = port;
     po.psk = psk;
     if (n->pipe) return yr_npipe_connect_direct(n->pipe, host, port, psk, err, errcap);
-    return connect(n, &po, err, errcap);
+    return peer_connect(n, &po, err, errcap);
 }
 
 uint32_t yr_node_connect_number(yr_node *n, uint64_t number, const char *password, char *err, size_t errcap) {
@@ -225,7 +232,7 @@ uint32_t yr_node_connect_number(yr_node *n, uint64_t number, const char *passwor
     po.number = number;
     po.password = password && *password ? password : NULL;
     if (n->pipe) return yr_npipe_connect_number(n->pipe, number, po.password, err, errcap);
-    return connect(n, &po, err, errcap);
+    return peer_connect(n, &po, err, errcap);
 }
 
 void yr_node_disconnect(yr_node *n, uint32_t peer) {

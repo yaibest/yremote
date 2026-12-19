@@ -813,10 +813,15 @@ int main(int argc, char **argv) {
     cui_app_set_key_hook(app, on_key, NULL);
     A.by_service = yr_svc_installed(SVC_NAME);
     if (getenv("YREMOTE_HOST") && !A.by_service) hosting_set(true);   /* (tests and demos: take connections from the start) */
-    if (getenv("YREMOTE_CONNECT")) {                 /* (tests: "address:port key") */
+    if (getenv("YREMOTE_CONNECT")) {                 /* (tests: "address:port key [access password]") */
         yr_snprintf(A.target, sizeof A.target, "%s", getenv("YREMOTE_CONNECT"));
         char *sp = strchr(A.target, ' ');
-        if (sp) { *sp = 0; yr_snprintf(A.secret, sizeof A.secret, "%s", sp + 1); }
+        if (sp) {
+            *sp = 0;
+            yr_snprintf(A.secret, sizeof A.secret, "%s", sp + 1);
+            char *sp2 = strchr(A.secret, ' ');
+            if (sp2) { *sp2 = 0; yr_snprintf(A.access, sizeof A.access, "%s", sp2 + 1); }
+        }
         connect_to();
     }
     while (cui_app_frame(app)) {

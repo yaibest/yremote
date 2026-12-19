@@ -112,6 +112,14 @@ Media Foundation 的硬件编码器（Intel 的 QSV 在它后面）、系统的�
 - 被控端关闭时给每个控制端发 bye：`update`（服务停下：更新、重启、关机）让它们回来，其他原因就停在“已断开”。
 - 界面上重连时留着最后一帧、调暗，状态条写原因。
 
+## Mac ↔ 102windev 局域网直连（2026-12-19）
+
+之前“跨机器不通”的原因找到了，不是网络：
+
+- **Windows 防火墙的阻止规则**：网络是“公用”，程序第一次监听时弹出的防火墙提示没人点，Windows 就给 `yremote.exe`、`yremote-lab.exe` 各加了入站**阻止**规则，阻止优先于任何允许规则。删掉它们、只留给 YRemote.exe 的允许规则就通了。安装程序要自己加允许规则（`netsh advfirewall firewall add rule ... program=...YRemote.exe`），以后放进 `--install-service`。
+- Mac 上有 VPN 占着默认路由时，libnpf 会把 UDP 绑到它挑的物理网卡（这台是 en0），可到局域网主机的路由走 en1。直连（不经平台）不需要打洞，现在不绕 VPN、照系统路由走（`node.c` 的 `keep_route`）。
+- 结果：Mac 直连 102windev 上装好的服务（会话进程 SYSTEM、真实桌面），P2P，凭访问密码进入，收到到解码完 p50 4.5 ms。
+
 ## 还没做的实验
 
 - **E3（4:4:4）**：ScreenCaptureKit 不出 4:4:4，这个 SDK 里也没有 HEVC 4:4:4 的 profile 常量；要先把 BGRA 转成 4:4:4 的 YUV（`VTPixelTransferSession`）再喂编码器，并从 SPS 读出 chroma_format_idc 确认。放到第 2 批做画质时再试；在那之前只报 4:2:0。
