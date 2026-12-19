@@ -42,6 +42,11 @@
 #include <signal.h>
 #ifdef _WIN32
 #include <io.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>   /* (after cui-kit's headers: its structs have a field named small, a windows.h macro) */
+#undef small
 #else
 #include <unistd.h>
 #endif
@@ -1390,7 +1395,24 @@ static int service_command(int argc, char **argv) {
     return -1;
 }
 
+#ifdef _WIN32
+/* a windowed program: a command typed in a console (--status, --install-service) prints into that console; one run with
+ * its output already given somewhere (the installer's nsExec, a pipe) keeps it there. The window and the service: none */
+static void console_for_commands(int argc, char **argv) {
+    if (argc < 2 || !strcmp(argv[1], "--service") || !strcmp(argv[1], "--agent")) return;
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (out && out != INVALID_HANDLE_VALUE) return;
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    if (!freopen("CONOUT$", "w", stdout)) return;
+    if (!freopen("CONOUT$", "w", stderr)) return;
+    printf("\n");   /* (the prompt came back before this ran: the output starts on a line of its own) */
+}
+#endif
+
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    console_for_commands(argc, argv);
+#endif
     int sc = service_command(argc, argv);
     if (sc >= 0) return sc;
     strings_init();

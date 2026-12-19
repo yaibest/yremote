@@ -125,7 +125,8 @@ void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float hei
     /* the picture's points: pixels over the window's scale, fitted (aspect kept) or 1:1 */
     float s = cui_dpi_scale(ui) > 0 ? cui_dpi_scale(ui) : 1;
     float iw = (float)v->w / s, ih = (float)v->h / s;
-    if (v->fit && (iw > width || ih > height)) {
+    if (v->fit && iw > 0 && ih > 0) {   /* (up as well as down: a picture smaller than the area fills it, aspect kept; the
+                                         * host sends one the area's size once it has heard it, area_tell) */
         float k = width / iw < height / ih ? width / iw : height / ih;
         iw *= k;
         ih *= k;
@@ -196,9 +197,13 @@ void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float hei
     }
 }
 
-bool yr_remote_view_key(yr_remote_view *v, int mac_code, bool down) {
+bool yr_remote_view_key(yr_remote_view *v, int code, bool down) {
     if (!v->v || !v->control || v->view_only || !v->focused) return false;
-    uint16_t usage = yr_hid_from_mac(mac_code);
+#ifdef _WIN32
+    uint16_t usage = yr_hid_from_win(code);   /* (CUI's key hook on Windows: the scan code) */
+#else
+    uint16_t usage = yr_hid_from_mac(code);
+#endif
     if (!usage) return false;
     yr_input e = { 0 };
     e.type = YR_IN_KEY;

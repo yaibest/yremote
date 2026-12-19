@@ -180,6 +180,14 @@ if(YREMOTE_UI AND (APPLE OR WIN32))
     target_link_libraries(yremote PRIVATE yr_service yr_host yr_viewer cui cuikit)
     set_target_properties(yremote PROPERTIES OUTPUT_NAME YRemote MACOSX_BUNDLE_GUI_IDENTIFIER best.yai.yremote
         MACOSX_BUNDLE_BUNDLE_NAME YRemote MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in)
+    if(WIN32)   # a windowed program (no console window when it opens); main() kept; the commands attach to their console
+        set_target_properties(yremote PROPERTIES WIN32_EXECUTABLE ON)
+        if(MSVC)
+            target_link_options(yremote PRIVATE /ENTRY:mainCRTStartup)
+        else()
+            target_link_options(yremote PRIVATE -mwindows)
+        endif()
+    endif()
 endif()
 
 if(WIN32)

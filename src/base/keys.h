@@ -9,5 +9,8 @@
 uint16_t yr_hid_from_mac(int code);
 /* HID usage -> macOS virtual key code; -1 when there is none */
 int yr_mac_from_hid(uint16_t usage);
+/* Windows' PS/2 set 1 scan code (extended keys 0xE0xx) <-> HID usage; 0 / -1 when there is none */
+uint16_t yr_hid_from_win(int scan);
+int yr_win_from_hid(uint16_t usage);
 
 #endif

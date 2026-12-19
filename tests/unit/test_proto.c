@@ -205,4 +205,16 @@ void test_proto_keys(void) {
         uint16_t h = yr_hid_from_mac(code);
         if (h) CHECK_EQ(yr_mac_from_hid(h), code);
     }
+    /* Windows' scan codes (CUI's key hook there, SendInput): both ways */
+    CHECK_EQ(yr_hid_from_win(0x1e), 0x04);      /* a */
+    CHECK_EQ(yr_hid_from_win(0x1c), 0x28);      /* enter */
+    CHECK_EQ(yr_hid_from_win(0xe048), 0x52);    /* up (extended) */
+    CHECK_EQ(yr_hid_from_win(0xe05b), 0xe3);    /* left Windows key = left GUI */
+    CHECK_EQ(yr_hid_from_win(0x1d), 0xe0);      /* left ctrl */
+    CHECK_EQ(yr_hid_from_win(0), 0);
+    CHECK_EQ(yr_hid_from_win(0x7f), 0);
+    for (uint16_t u = 0x04; u <= 0xe7; u++) {
+        int sc = yr_win_from_hid(u);
+        if (sc > 0) CHECK_EQ(yr_hid_from_win(sc), u);
+    }
 }

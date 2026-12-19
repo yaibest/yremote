@@ -46,7 +46,7 @@ typedef struct {
 } yr_remote_view;
 
 /* a key from CUI's key hook (cui_app_set_key_hook): true when it went to the other computer */
-bool yr_remote_view_key(yr_remote_view *v, int mac_code, bool down);
+bool yr_remote_view_key(yr_remote_view *v, int code, bool down);   /* code: macOS's key code, Windows' scan code */
 /* everything held: up (focus lost, a page change) */
 void yr_remote_view_release(yr_remote_view *v);
 
