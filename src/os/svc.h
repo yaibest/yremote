@@ -16,4 +16,10 @@ bool yr_svc_uninstall(const char *name, char *err, size_t errcap);
 /* the service is installed (the window then leaves hosting to it) */
 bool yr_svc_installed(const char *name);
 
+/* decisions A5: the inbound firewall rule for exe (Windows: every rule for that program removed first, the blocking
+ * ones Windows adds on a "public" network when nobody answers its prompt, then one allow rule `name` for every
+ * network type); removed again at uninstall. Elsewhere nothing to do (macOS asks the person itself): true */
+bool yr_firewall_allow(const char *name, const char *exe, char *err, size_t errcap);
+void yr_firewall_remove(const char *name, const char *exe);
+
 #endif

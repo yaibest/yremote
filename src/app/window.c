@@ -6,7 +6,7 @@
  *   the pages         connect (a form, the recent ones as tiles), the computer in front (a toolbar over its
  *                     picture: path, delay, view or control, clipboard, a file, fit, disconnect), this computer
  *                     (taking connections, unattended, macOS permissions)
- *   the prompt        a viewer asking: what it may do, as boxes (last time's answer), a countdown
+ *   the prompt        a viewer asking: what it may do, as boxes (see, control, sound first: decisions A3), a countdown
  *
  * Views use cui-kit; CUI directly only for layout and canvases (cui-kit's rule). Words: S(STR_*). */
 #include <cuikit/kit.h>   /* (before app.h: see `small` below) */
@@ -662,7 +662,11 @@ static void prompt(cui_ctx *ui) {
     uv_mutex_unlock(&A.prompt_lock);
     if (!open) { A.ask_shown = false; return; }
     double now = cui_time(ui);
-    if (!A.ask_shown) { A.ask_shown = true; A.ask_since = now; }
+    if (!A.ask_shown) {   /* (decisions A3: see, control and sound ticked; the clipboard and files only when ticked here) */
+        A.ask_shown = true;
+        A.ask_since = now;
+        A.ask_perms = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_AUDIO;
+    }
     int left = PROMPT_S - (int)(now - A.ask_since);
     if (left < 0) left = 0;
     cui_request_wakeup(ui, 0.5f);

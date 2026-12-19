@@ -99,3 +99,41 @@ bool yr_svc_installed(const char *name) {
     CloseServiceHandle(m);
     return s != NULL;
 }
+
+/* netsh with these arguments, no window, up to 20 s: its exit code, -1 when it did not run or end */
+static int netsh(const char *args) {
+    char cmd[2400];
+    yr_snprintf(cmd, sizeof cmd, "netsh.exe %s", args);
+    WCHAR wcmd[2400];
+    if (!MultiByteToWideChar(CP_UTF8, 0, cmd, -1, wcmd, 2400)) return -1;
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    if (!CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) return -1;
+    DWORD code = (DWORD)-1;
+    if (WaitForSingleObject(pi.hProcess, 20000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code);
+    else TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return (int)code;
+}
+
+bool yr_firewall_allow(const char *name, const char *exe, char *err, size_t errcap) {
+    char a[1400];
+    yr_snprintf(a, sizeof a, "advfirewall firewall delete rule name=all program=\"%s\"", exe);
+    netsh(a);   /* (none there: netsh says so and fails; that is fine) */
+    yr_snprintf(a, sizeof a, "advfirewall firewall add rule name=\"%s\" dir=in action=allow program=\"%s\" enable=yes profile=any",
+                name, exe);
+    int rc = netsh(a);
+    if (rc != 0) { yr_snprintf(err, errcap, "netsh add rule: %d", rc); return false; }
+    return true;
+}
+
+void yr_firewall_remove(const char *name, const char *exe) {
+    char a[1400];
+    yr_snprintf(a, sizeof a, "advfirewall firewall delete rule name=\"%s\" program=\"%s\"", name, exe);
+    netsh(a);
+}

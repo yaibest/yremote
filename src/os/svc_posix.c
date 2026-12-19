@@ -77,3 +77,10 @@ bool yr_svc_installed(const char *name) {
     return false;
 #endif
 }
+
+bool yr_firewall_allow(const char *name, const char *exe, char *err, size_t errcap) {
+    (void)name; (void)exe; (void)err; (void)errcap;
+    return true;
+}
+
+void yr_firewall_remove(const char *name, const char *exe) { (void)name; (void)exe; }

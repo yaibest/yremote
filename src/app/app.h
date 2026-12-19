@@ -59,7 +59,7 @@ typedef struct {
     char prompt_who[160];
     unsigned prompt_answer;         /* YR_PERM_*: 0 refuse */
     bool prompt_done;
-    /* (the UI thread's) the prompt's check boxes, from the last answer (<data>/ask-perms); when it showed */
+    /* (the UI thread's) the prompt's check boxes (decisions A3: each prompt starts with see, control, sound); when it showed */
     unsigned ask_perms;
     bool ask_shown;
     double ask_since;
@@ -95,7 +95,7 @@ void app_password_set(const char *pw);        /* this computer's access password
 void app_password_clear(void);
 void app_key_renew(void);                     /* a new direct key: the old stops working at once */
 void app_recent_save(void);
-void app_ask_answer(unsigned perms);          /* the prompt answered: perms (0 refused); remembered for the next one */
+void app_ask_answer(unsigned perms);          /* the prompt answered: perms (0 refused) */
 
 /* window.c: the whole window, once a frame */
 void app_window(cui_ctx *ui, float w, float h);

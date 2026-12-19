@@ -75,7 +75,7 @@ static struct {
     int out_n;                      /* (the UI thread's) the images sent: their file names */
 } CLIP;
 
-#define CLIP_FILES_AUTO (100u << 20)   /* copied files sent by themselves up to this much in all (input.md: big ones not) */
+#define CLIP_FILES_AUTO (20u << 20)    /* copied files sent by themselves up to this much in all (decisions A4: bigger ones not) */
 
 /* a file event that is the clipboard's (any thread): kept for the UI thread; true when it was one */
 static bool clip_file_came(const yr_xfer_ev *e) {
@@ -219,12 +219,6 @@ static void data_dir(void) {
     static char json[YR_RECENT_FILE_MAX + 1];
     long n = file_get("recent.json", json, sizeof json);
     if (n > 0) yr_recent_parse(json, (size_t)n, &A.recent);
-    char t[16];
-    A.ask_perms = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_AUDIO;   /* (the first prompt's boxes) */
-    if (file_get("ask-perms", t, sizeof t) > 0) {
-        unsigned long v = strtoul(t, NULL, 10);
-        if (v & YR_PERM_VIEW) A.ask_perms = (unsigned)v & (YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO);
-    }
 }
 
 /* ---- this computer as the host ---- */
@@ -536,12 +530,6 @@ void app_recent_save(void) {
 }
 
 void app_ask_answer(unsigned perms) {
-    if (perms) {   /* (the boxes as they were: the next prompt starts from them) */
-        A.ask_perms = perms;
-        char t[16];
-        yr_snprintf(t, sizeof t, "%u", perms);
-        file_put("ask-perms", t, false);
-    }
     uv_mutex_lock(&A.prompt_lock);
     A.prompt_answer = perms;
     A.prompt_done = true;
@@ -668,11 +656,15 @@ static int service_command(int argc, char **argv) {
             fprintf(stderr, "yremote: cannot install the service: %s\n", err);
             return 1;
         }
+        /* (decisions A5: without the allow rule, a "public" network's blocking rule keeps everyone out) */
+        if (!yr_firewall_allow("YRemote", self, err, sizeof err)) fprintf(stderr, "yremote: the firewall rule: %s\n", err);
         printf("yremote: the service is installed (%s)\n", dir);
         return 0;
     }
     if (!strcmp(cmd, "--uninstall-service")) {
         if (!yr_svc_uninstall(SVC_NAME, err, sizeof err)) { fprintf(stderr, "yremote: %s\n", err); return 1; }
+        char self[1024];
+        if (yr_self_path(self, sizeof self)) yr_firewall_remove("YRemote", self);
         printf("yremote: the service is removed (its folder %s is kept)\n", dir);
         return 0;
     }
