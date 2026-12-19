@@ -120,6 +120,19 @@ Media Foundation 的硬件编码器（Intel 的 QSV 在它后面）、系统的�
 - Mac 上有 VPN 占着默认路由时，libnpf 会把 UDP 绑到它挑的物理网卡（这台是 en0），可到局域网主机的路由走 en1。直连（不经平台）不需要打洞，现在不绕 VPN、照系统路由走（`node.c` 的 `keep_route`）。
 - 结果：Mac 直连 102windev 上装好的服务（会话进程 SYSTEM、真实桌面），P2P，凭访问密码进入，收到到解码完 p50 4.5 ms。
 
+## 经平台（ycc.yai.best，2026-12-19，`yremote` 型号）
+
+| 情形 | 结果 |
+|---|---|
+| 实验台的被控端注册 | 拿到编号 730283994（型号 yremote） |
+| 控制端按编号 + 临时码 | P2P，60 fps，RTT 2–5 ms（同一台 Mac）；第二次不给码也连上（libnpf 记住的密钥） |
+| 强制中转（`--relays-only`，香港的 UDP 中转） | RTT 约 140 ms，30 fps，约 1.1 Mbit/s，900 帧全解、无丢包；按 yremote 的速率（Free 原来的 128 kbit/s 下出不了） |
+| Mac 的窗口 → 102windev 的服务（编号 161762477 + 临时码 + 访问密码） | P2P，RTT 11 ms，真实桌面 |
+| 浏览器登录 | 被控端的窗口、控制端的窗口各批准一次（平台的 admin），被控端成了账号的设备，控制端的“我的设备”里出现它（在线） |
+
+- 同一台机器换一个新身份注册会被拒（`rate_limited: the old identity was online moments ago`）：平台按硬件认出是同一台，旧身份离线 5 分钟后才给原编号；正常使用一台机器只有一个身份，测试时复用实验台的身份目录。
+- 这台 Mac 上新编的 YRemote.app 没有屏幕录制权限（`CGPreflightScreenCaptureAccess` 说有，ScreenCaptureKit 说没有）：被控端现在马上回 `{"why":"screen"}`，控制端显示“对方的电脑还没给 YRemote 屏幕录制权限”。
+
 ## 还没做的实验
 
 - **E3（4:4:4）**：ScreenCaptureKit 不出 4:4:4，这个 SDK 里也没有 HEVC 4:4:4 的 profile 常量；要先把 BGRA 转成 4:4:4 的 YUV（`VTPixelTransferSession`）再喂编码器，并从 SPS 读出 chroma_format_idc 确认。放到第 2 批做画质时再试；在那之前只报 4:2:0。

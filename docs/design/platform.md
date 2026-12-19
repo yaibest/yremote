@@ -1,5 +1,7 @@
 # 平台
 
+**做了**（2026-12-19，第 8 批，`docs/plans/08-daily.md`）：平台有 `yremote` 型号（`.well-known/ycode-platform.json?model=yremote`、`config --model`）、套餐按型号的中转速率和额度（Free 3 Mbit/s、10 GB，用量按型号记）、`device_list`；部署在测试平台。YRemote 这边：设置平台、按编号 + 临时码连、浏览器登录、“我的设备”。还没做：控制端按账号直接连（第一次也不用码，要平台签发凭证）、设备的远控属性、会话记录报给平台。
+
 [设计总览](README.md)
 
 用 ycode 的平台（`ycode-platform`，Go，单独的仓库；测试平台 ycc.yai.best）。账号、设备表、认领、分享码、打洞（第 16 批）、UDP / WS 中转、套餐都已经有。YRemote 要平台加的只有下面这些，改动在平台仓库里做、照它的规矩部署（部署要用户先同意）。

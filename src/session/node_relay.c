@@ -40,6 +40,7 @@ typedef struct {
     size_t nq, qbytes;
     uv_cond_t wcv;
     uint32_t gen;                  /* counts its attachments: a late reply to the one before is dropped */
+    bool admin;                    /* an administrator's window: may log the service into an account (REQUEST) */
 } client;
 
 typedef struct { uint32_t id; uint8_t kind; uint8_t owner; } owned;
@@ -448,7 +449,10 @@ static void serve(yr_relay *r, int ci, const yr_np_msg *m) {
     case YR_NP_REQUEST: {
         const char *type = (const char *)m->data;
         size_t tl = m->len ? strnlen(type, m->len) : 0;
-        if (!m->len || tl >= m->len || tl > 31 || !request_allowed(type)) {
+        uv_mutex_lock(&r->lock);
+        bool may = agent || r->c[ci].admin;   /* (an account owns this computer: only an administrator chooses it) */
+        uv_mutex_unlock(&r->lock);
+        if (!may || !m->len || tl >= m->len || tl > 31 || !request_allowed(type)) {
             refuse(r);
             reply(r, ci, m->id, NPF_EFORBIDDEN, 0, 0, 0, NULL, 0);
             break;
@@ -584,13 +588,15 @@ static void reap(yr_relay *r, int ci) {
     uv_mutex_unlock(&r->lock);
 }
 
-static void start(yr_relay *r, int ci, yr_ipc *p) {
+static void start(yr_relay *r, int ci, yr_ipc *p, bool admin) {
     uv_mutex_lock(&r->lock);
     client *c = &r->c[ci];
+    uint32_t gen = c->gen;   /* (kept over the reset: a late reply to the one before must not match) */
     memset(c, 0, sizeof *c);
     c->used = true;
     c->live = true;
-    c->gen++;
+    c->gen = gen + 1;
+    c->admin = admin;
     c->p = p;
     uv_cond_init(&c->wcv);
     r->args[ci].r = r;
@@ -612,7 +618,7 @@ void yr_relay_attach(yr_relay *r, yr_ipc *p) {
     uv_mutex_unlock(&r->lock);
     if (old) { yr_ipc_shutdown(old); yr_relay_wait_detached(r, 5000); }
     reap(r, AGENT);
-    start(r, AGENT, p);
+    start(r, AGENT, p, false);
 }
 
 bool yr_relay_attach_ui(yr_relay *r, yr_ipc *p) {
@@ -622,7 +628,7 @@ bool yr_relay_attach_ui(yr_relay *r, yr_ipc *p) {
     for (int i = 1; i <= YR_RELAY_CLIENTS && ci < 0; i++) if (!r->c[i].used) ci = i;
     uv_mutex_unlock(&r->lock);
     if (ci < 0) { yr_ipc_close(p); return false; }   /* (full: this window opens its own instance) */
-    start(r, ci, p);
+    start(r, ci, p, yr_ipc_peer_is_admin(p));
     return true;
 }
 

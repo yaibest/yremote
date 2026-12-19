@@ -66,6 +66,8 @@
 - **请求连接**：对话框里一张权限清单（看画面必有；控制、剪贴板、文件、声音可勾），默认是上次的选择（`<数据目录>/ask-perms`），倒计时 30 秒，Esc 或点外面算拒绝。
 - **最近连过**：`proto/recent.c`，`<数据目录>/recent.json`（名字、地址或编号、时间、路径，最多 16 条，满了丢最旧的；不存密钥、临时码、密码），第一次连上时记下；有 fuzz target（`fuzz_recent`）和单元测试。
 - 没做的（能力如实）：Ctrl+Alt+Del（Windows 的 SAS 要服务调 `SendSAS`，还没接）、声音开关（控制端还没有静音的接口）、全屏（CUI 还没有接口）、Windows 的自绘标题栏。
+- **平台和账号**（第 8 批）：本机页的“平台”填地址（取 `?model=yremote` 的配置，`platform.json`）；被控端注册拿编号，卡片上显示编号和临时码（libnpf 的配对密码，每次启动换一个，可刷新）；控制端每个目标一个身份目录（`view-<目标>`），第一次编号 + 临时码，之后只要编号。“账号”用浏览器登录（平台的链接 + 认领码）或密码；登录的是服务的节点、或窗口被控端的节点（本机就成了账号的）、都没有时窗口自己的账号节点；侧栏的“我的设备”每 30 s 列一次。被控端：主人账号来的直接放行，勾过“以后不用再问”的设备（`trusted.json`）按当时的权限放行，然后才是访问密码和确认框。等待的事（HTTP、libnpf 的线程、服务的管道）都在 `main.c` 的 worker 线程上。
+- 命令行：`--set-platform <地址>`（服务的平台，要管理员）、`--status`、`--new-code`（没有窗口的电脑）。
 - 截图：`YREMOTE_SHOT=<png>`（`YREMOTE_SHOT_S` 秒后，默认 1.5），`YREMOTE_WINDOW=WxH`、`YREMOTE_LIGHT` / `YREMOTE_DARK`、`YREMOTE_PAGE=me`、`YREMOTE_NO_SIDEBAR`；连实验台的被控端看控制页：`yremote-lab host --port 7230 --key K` 加 `YREMOTE_CONNECT="127.0.0.1:7230 K"`。
 
 ## 托盘

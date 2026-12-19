@@ -36,6 +36,9 @@ bool yr_ipc_peer_ok(yr_ipc *p);
 bool yr_ipc_peer_is_console_agent(yr_ipc *p);
 /* the peer's process id (0 unknown) */
 unsigned long yr_ipc_peer_pid(yr_ipc *p);
+/* the other end is an administrator of this computer: root or the admin group (POSIX); a member of Administrators,
+ * elevated or not (Windows: its linked token). What may log the service into an account (docs/security-review.md) */
+bool yr_ipc_peer_is_admin(yr_ipc *p);
 void yr_ipc_shutdown(yr_ipc *p);   /* ends blocked reads and writes (any thread); yr_ipc_close after */
 void yr_ipc_close(yr_ipc *p);
 

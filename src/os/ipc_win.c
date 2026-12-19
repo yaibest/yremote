@@ -217,3 +217,33 @@ unsigned long yr_ipc_peer_pid(yr_ipc *p) {
     if (!(p->server ? GetNamedPipeClientProcessId(p->h, &pid) : GetNamedPipeServerProcessId(p->h, &pid))) return 0;
     return pid;
 }
+
+/* the client's token (impersonated for a moment), or its linked one when UAC filtered it: in Administrators? */
+bool yr_ipc_peer_is_admin(yr_ipc *p) {
+    if (!p || !p->server || !ImpersonateNamedPipeClient(p->h)) return false;
+    HANDLE tok = NULL;
+    BOOL got = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &tok);
+    RevertToSelf();
+    if (!got) return false;
+    BYTE sidbuf[SECURITY_MAX_SID_SIZE];
+    DWORD sl = sizeof sidbuf;
+    BOOL member = FALSE;
+    bool admin = false;
+    if (CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, sidbuf, &sl)) {
+        HANDLE dup = NULL;   /* (CheckTokenMembership wants an impersonation token) */
+        if (DuplicateToken(tok, SecurityIdentification, &dup)) {
+            admin = CheckTokenMembership(dup, sidbuf, &member) && member;
+            CloseHandle(dup);
+        }
+        if (!admin) {   /* (an administrator's window without elevation: its linked, full token) */
+            TOKEN_LINKED_TOKEN lt;
+            DWORD rl = 0;
+            if (GetTokenInformation(tok, TokenLinkedToken, &lt, sizeof lt, &rl)) {
+                admin = CheckTokenMembership(lt.LinkedToken, sidbuf, &member) && member;
+                CloseHandle(lt.LinkedToken);
+            }
+        }
+    }
+    CloseHandle(tok);
+    return admin;
+}

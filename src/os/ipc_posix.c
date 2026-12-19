@@ -11,6 +11,8 @@
 #include <sys/types.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <grp.h>
+#include <pwd.h>
 #ifdef __APPLE__
 #include <libproc.h>
 #include <mach-o/dyld.h>
@@ -181,4 +183,29 @@ unsigned long yr_ipc_peer_pid(yr_ipc *p) {
     socklen_t cl = sizeof cr;
     return getsockopt(p->fd, SOL_SOCKET, SO_PEERCRED, &cr, &cl) == 0 ? (unsigned long)cr.pid : 0;
 #endif
+}
+
+bool yr_ipc_peer_is_admin(yr_ipc *p) {
+    uid_t uid;
+    gid_t gid;
+#if defined(__APPLE__) || defined(__FreeBSD__)
+    if (getpeereid(p->fd, &uid, &gid) < 0) return false;
+#else
+    struct ucred cr;
+    socklen_t cl = sizeof cr;
+    if (getsockopt(p->fd, SOL_SOCKET, SO_PEERCRED, &cr, &cl) < 0) return false;
+    uid = cr.uid;
+    gid = cr.gid;
+#endif
+    if (uid == 0) return true;
+    struct passwd *pw = getpwuid(uid);
+    if (!pw) return false;
+    const char *admin_groups[] = { "admin", "wheel", "sudo" };
+    for (size_t i = 0; i < sizeof admin_groups / sizeof admin_groups[0]; i++) {
+        struct group *g = getgrnam(admin_groups[i]);
+        if (!g) continue;
+        if (g->gr_gid == gid || pw->pw_gid == g->gr_gid) return true;
+        for (char **m = g->gr_mem; m && *m; m++) if (!strcmp(*m, pw->pw_name)) return true;
+    }
+    return false;
 }

@@ -4,9 +4,10 @@ A native remote-control app written in C on [CUI](https://github.com/yaibest/CUI
 being controlled and the one controlling it. Video with the system's hardware encoders, the network (hole punching,
 relays, end-to-end encryption) with libnpf, accounts and devices with the YCode platform.
 
-**Status** (2026-12-19): batches 1–4 built (macOS and Windows host and viewer, the lab), batch 5 in progress (the
-service), batch 6 in progress (files, sound, reconnecting). What is left and what waits on someone: [`docs/blockers.md`](docs/blockers.md).
-Start at [`docs/design/README.md`](docs/design/README.md) and [`docs/plans/README.md`](docs/plans/README.md).
+**Status** (2026-12-19): batches 1–6 built (macOS and Windows host and viewer, the service, files, sound, reconnecting);
+batch 8 (daily use: the platform's number and temporary code, logging in with the browser, My devices, trusted
+devices) built and tested on the test platform: [`docs/daily-use.md`](docs/daily-use.md). What is left and what waits
+on someone: [`docs/blockers.md`](docs/blockers.md).
 
 Build: `cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release && cmake --build build-rel -j8` (after `git submodule update --init`:
 CUI, cui-kit, libnpf, libuv, yyjson and Monocypher are submodules in `third_party/`). Tests: `tests/run.sh`.
