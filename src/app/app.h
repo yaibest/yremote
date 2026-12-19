@@ -5,6 +5,7 @@
 
 #include "host/host.h"
 #include "host/source.h"
+#include "proto/lists.h"
 #include "proto/recent.h"
 #include "session/auth.h"
 #include "ui/remote_view.h"
@@ -15,6 +16,9 @@
 #include <uv.h>
 
 #define CONNS_MAX 8                 /* computers connected to at once (architecture.md "上限") */
+#define TRUST_MAX 64                /* devices this computer lets in without asking: past it, the oldest goes */
+#define SAVED_MAX 32                /* access passwords remembered for other computers: past it, the oldest goes */
+#define CODE_LEN 8                  /* the temporary code's characters (libnpf: at least 8) */
 #define PROMPT_S 30                 /* a viewer's prompt not answered in this time: refused */
 
 typedef struct {
@@ -31,13 +35,15 @@ typedef struct {
     int file_pct;                 /* (under A.prompt_lock) the file going now: 0..100; -1 none going */
     double file_t;                /* (the UI thread's) when file_line last changed: the card fades a while after */
     char file_seen[200];
+    char save_pw[128];            /* the access password to remember for target once it is live ("" none) */
     /* the picture's rate, from the stats once a second */
     uint64_t rate_frames, rate_bytes;
     double rate_t;
     float fps, mbps;
 } conn_ui;
 
-enum { PAGE_HOME = 0, PAGE_CONN, PAGE_ME };   /* the content page: connect, the computer in front, this computer */
+enum { PAGE_HOME = 0, PAGE_CONN, PAGE_ME };
+   /* the content page: connect, the computer in front, this computer */
 
 typedef struct {
     char dir[1024];
@@ -57,6 +63,7 @@ typedef struct {
     uv_cond_t prompt_cv;
     bool prompt_open;
     char prompt_who[160];
+    char prompt_peer[96];           /* who asks, as libnpf names it (trusted.json's key) */
     unsigned prompt_answer;         /* YR_PERM_*: 0 refuse */
     bool prompt_done;
     /* (the UI thread's) the prompt's check boxes (decisions A3: each prompt starts with see, control, sound); when it showed */
@@ -80,6 +87,32 @@ typedef struct {
     bool screen_ok, inject_ok;
     double perms_t;
     char log_path[1100];
+    /* the platform (plans/08 Y1): its config in A.platform; its name and id for the page */
+    char plat_name[128], plat_id[17];
+    bool plat_has_cred;             /* the config carries a model credential (this computer can get a number) */
+    /* the worker (main.c work_run): everything that waits (HTTP, libnpf's thread, the service's pipe). Under
+     * A.prompt_lock: what it was asked and what it found */
+    struct {
+        bool fetch;                 /* asked: the platform's config from fetch_addr */
+        char fetch_addr[256];
+        bool fetching;
+        char fetch_err[200];
+        char *fetched;              /* found: a config checked (the UI thread takes it: app_platform_take) */
+        size_t fetched_len;
+        bool renew;                 /* asked: a new temporary code */
+        /* found, each second: this computer on the platform (the window's host, or the service's) */
+        uint64_t number, account;
+        bool online;
+        char code[160];
+    } W;
+    uv_mutex_t host_lock;           /* A.host while the worker reads its node (app_hosting_set takes it to close) */
+    yr_node *svc;                   /* the service's instance over its window pipe (by_service), for its number and code */
+    yr_trust trusted[TRUST_MAX];    /* <data>/trusted.json (under A.prompt_lock: libnpf's thread reads it) */
+    int ntrusted;
+    yr_saved saved[SAVED_MAX];      /* <data>/saved.json, 0600 */
+    int nsaved;
+    bool remember;                  /* the form's "remember the access password" */
+    bool ask_trust;                 /* the prompt's "don't ask this device again" */
     bool sidebar;
     cui_app *app;
 } yr_app;
@@ -95,7 +128,14 @@ void app_password_set(const char *pw);        /* this computer's access password
 void app_password_clear(void);
 void app_key_renew(void);                     /* a new direct key: the old stops working at once */
 void app_recent_save(void);
-void app_ask_answer(unsigned perms);          /* the prompt answered: perms (0 refused) */
+void app_ask_answer(unsigned perms);          /* the prompt answered: perms (0 refused; A.ask_trust: remembered) */
+void app_platform_fetch(const char *addr);     /* the worker fetches the config at this address (A.W.fetch_err) */
+void app_platform_take(void);                  /* the UI thread: a fetched config saved and used (hosting again) */
+void app_platform_clear(void);
+void app_code_renew(void);                     /* a new temporary code (the worker sets it) */
+void app_trust_forget(int i);
+const char *app_saved_pw(const char *target);  /* the access password remembered for it, NULL none */
+void app_saved_note(conn_ui *c);               /* the UI thread: c went live; its password remembered when asked */
 
 /* window.c: the whole window, once a frame */
 void app_window(cui_ctx *ui, float w, float h);

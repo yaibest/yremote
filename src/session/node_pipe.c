@@ -397,6 +397,7 @@ bool yr_npipe_session(yr_npipe *n, uint32_t session, yr_session_info *s) {
     if (r.rc != 1) return false;
     s->path = (int)r.a;
     s->rtt_ms = (int)r.b - 1;
+    s->owner = r.f1 != 0;
     return true;
 }
 
@@ -459,6 +460,55 @@ int yr_npipe_ask(yr_npipe *n, uint32_t session, const char *body, uint32_t *serv
     free((void *)r.data);
     if (service) *service = r.a;
     return r.rc;
+}
+
+uint64_t yr_npipe_account(yr_npipe *n) {
+    yr_np_msg m = { 0 }, r;
+    m.op = YR_NP_ACCOUNT;
+    if (!call(n, &m, &r)) return 0;
+    free((void *)r.data);
+    return (uint64_t)r.a | (uint64_t)r.b << 32;
+}
+
+int yr_npipe_pairing(yr_npipe *n, const char *set, char *out, size_t cap) {
+    yr_np_msg m = { 0 }, r;
+    m.op = YR_NP_PAIRING;
+    m.f1 = set != NULL;
+    m.data = (const uint8_t *)set;
+    m.len = set ? strlen(set) : 0;
+    if (cap) out[0] = 0;
+    if (!call(n, &m, &r)) return NPF_EUNAVAIL;
+    if (!set && cap && r.len && r.rc == 0) {
+        size_t k = r.len < cap - 1 ? r.len : cap - 1;
+        memcpy(out, r.data, k);
+        out[k] = 0;
+    }
+    free((void *)r.data);
+    return r.rc;
+}
+
+int yr_npipe_request(yr_npipe *n, const char *type, const char *json, bool key_proof, yr_node_reply_fn fn, void *u) {
+    size_t tl = strlen(type), jl = json ? strlen(json) : 2;
+    if (tl > 31 || jl > (64u << 10)) return NPF_EINVAL;
+    uint8_t *d = yr_malloc(tl + 1 + jl);
+    memcpy(d, type, tl + 1);
+    memcpy(d + tl + 1, json ? json : "{}", jl);
+    yr_np_msg m = { 0 }, r;
+    m.op = YR_NP_REQUEST;
+    m.f1 = key_proof;
+    m.data = d;
+    m.len = tl + 1 + jl;
+    bool got = call(n, &m, &r);
+    free(d);
+    if (!got) { if (fn) fn(u, false, NULL); return NPF_OK; }   /* (no answer in time: as no reply) */
+    if (r.rc != 0) { free((void *)r.data); return r.rc; }
+    char *text = yr_malloc(r.len + 1);
+    if (r.len) memcpy(text, r.data, r.len);
+    text[r.len] = 0;
+    free((void *)r.data);
+    if (fn) fn(u, r.f2 != 0, r.len ? text : NULL);
+    free(text);
+    return NPF_OK;
 }
 
 uint64_t yr_npipe_number(yr_npipe *n, bool *online) {

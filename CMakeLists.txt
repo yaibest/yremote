@@ -110,7 +110,7 @@ endfunction()
 
 set(YR_BASE src/base/util.c src/base/ring.c src/base/keys.c)
 set(YR_BASE ${YR_BASE} src/base/sha256.c)
-set(YR_PROTO src/proto/msg.c src/proto/frame.c src/proto/input.c src/proto/caps.c src/proto/policy.c src/proto/platform.c src/proto/npipe.c src/proto/files.c src/proto/audio.c src/proto/recent.c)
+set(YR_PROTO src/proto/msg.c src/proto/frame.c src/proto/input.c src/proto/caps.c src/proto/policy.c src/proto/platform.c src/proto/npipe.c src/proto/files.c src/proto/audio.c src/proto/recent.c src/proto/lists.c)
 set(YR_SESSION src/session/node.c src/session/auth.c src/session/node_pipe.c src/session/node_relay.c src/session/xfer.c)
 set(YR_SERVICE src/service/conf.c src/service/service.c src/service/agent.c)
 set(YR_HOST src/host/host.c)
@@ -118,18 +118,18 @@ set(YR_VIEWER src/viewer/viewer.c)
 list(APPEND YR_HOST src/host/source_screen.c)
 
 if(APPLE)
-    set(YR_OS src/os/time_posix.c src/os/fs_posix.c src/os/video_vt.m src/os/capture_sck.m src/os/wake_mac.m src/os/ask_mac.m src/os/net_posix.c
+    set(YR_OS src/os/time_posix.c src/os/fs_posix.c src/os/video_vt.m src/os/capture_sck.m src/os/wake_mac.m src/os/ask_mac.m src/os/http_mac.m src/os/net_posix.c
         src/os/font_mac.m src/os/inject_mac.c src/os/clipboard_mac.m src/os/cursor_mac.m src/os/ipc_posix.c src/os/proc_posix.c
         src/os/svc_posix.c src/os/audio_mac.m src/os/audio_ring.c)
     set(YR_OS_LIBS "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo" "-framework Accelerate"
         "-framework Foundation" "-framework ScreenCaptureKit" "-framework CoreGraphics" "-framework CoreText" "-framework Cocoa" "-framework ApplicationServices" "-framework AudioToolbox")
 elseif(WIN32)
-    set(YR_OS src/os/time_win.c src/os/fs_win.c src/os/net_win.c src/os/wake_win.c src/os/ask_win.c src/os/inject_win.c src/os/clipboard_win.c
+    set(YR_OS src/os/time_win.c src/os/fs_win.c src/os/net_win.c src/os/wake_win.c src/os/ask_win.c src/os/http_win.c src/os/inject_win.c src/os/clipboard_win.c
         src/os/cursor_win.c src/os/font_win.c src/os/video_mf.c src/os/capture_dxgi.c src/os/ipc_win.c src/os/proc_win.c
         src/os/svc_win.c src/os/audio_wasapi.c src/os/audio_ring.c)
-    set(YR_OS_LIBS ws2_32 iphlpapi bcrypt user32 gdi32 ole32 oleaut32 mfplat mfuuid mf strmiids d3d11 dxgi dxguid winmm advapi32 wtsapi32 userenv windowscodecs shell32)
+    set(YR_OS_LIBS ws2_32 iphlpapi bcrypt user32 gdi32 ole32 oleaut32 mfplat mfuuid mf strmiids d3d11 dxgi dxguid winmm advapi32 wtsapi32 userenv windowscodecs shell32 winhttp)
 else()
-    set(YR_OS src/os/time_posix.c src/os/fs_posix.c src/os/net_posix.c src/os/video_none.c src/os/capture_none.c src/os/ask_none.c src/os/ipc_posix.c
+    set(YR_OS src/os/time_posix.c src/os/fs_posix.c src/os/net_posix.c src/os/video_none.c src/os/capture_none.c src/os/ask_none.c src/os/http_none.c src/os/ipc_posix.c
         src/os/proc_posix.c src/os/svc_posix.c src/os/audio_none.c)
     set(YR_OS_LIBS)
 endif()
@@ -147,7 +147,7 @@ add_library(yr_os STATIC ${YR_OS})
 yr_layer(yr_os)
 target_link_libraries(yr_os PUBLIC yr_base ${YR_OS_LIBS})
 if(APPLE)
-    set_source_files_properties(src/os/video_vt.m src/os/capture_sck.m src/os/wake_mac.m src/os/font_mac.m src/os/clipboard_mac.m src/os/cursor_mac.m src/os/audio_mac.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    set_source_files_properties(src/os/video_vt.m src/os/capture_sck.m src/os/wake_mac.m src/os/font_mac.m src/os/clipboard_mac.m src/os/cursor_mac.m src/os/audio_mac.m src/os/http_mac.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
 
 add_library(yr_session STATIC ${YR_SESSION})

@@ -23,6 +23,9 @@
 #include "os/svc.h"
 #include "app/app.h"
 #include "os/capture.h"
+#include "os/http.h"
+#include "proto/lists.h"
+#include "proto/platform.h"
 #include "proto/recent.h"
 #include "ui/remote_view.h"
 #include "ui/strings.h"
@@ -39,6 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* a file line from the files engine's thread (session/xfer.h), for the UI thread to show */
 static int file_pct(const yr_xfer_ev *e) {
@@ -182,6 +186,29 @@ static void clip_apply_files_and_image(void) {
 
 static void key_make(void);
 static long file_get(const char *name, char *out, size_t cap);
+static bool file_put(const char *name, const char *text, bool secret);
+
+/* the platform's name and id for the page, from A.platform */
+static void plat_meta(void) {
+    A.plat_name[0] = A.plat_id[0] = 0;
+    A.plat_has_cred = false;
+    if (!A.platform || !A.platform_len) return;
+    yr_platform p;
+    const char *why = NULL;
+    if (!yr_platform_parse(A.platform, A.platform_len, &p, &why)) return;
+    yr_snprintf(A.plat_name, sizeof A.plat_name, "%s", p.name);
+    yr_snprintf(A.plat_id, sizeof A.plat_id, "%s", p.id);
+    A.plat_has_cred = p.model_cred[0] != 0;
+    yr_platform_free(&p);
+}
+
+static void lists_save(void) {   /* (under A.prompt_lock or on the UI thread before libnpf runs) */
+    static char json[YR_LIST_FILE_MAX];
+    size_t n = yr_trust_json(A.trusted, A.ntrusted, json, sizeof json);
+    if (n) file_put("trusted.json", json, false);
+    n = yr_saved_json(A.saved, A.nsaved, json, sizeof json);
+    if (n) file_put("saved.json", json, true);
+}
 
 static void data_dir(void) {
     const char *d = getenv("YREMOTE_DATA_DIR");
@@ -216,6 +243,15 @@ static void data_dir(void) {
                    yr_hex_get(hex + 2 * YR_SALT, 2 * YR_PWKEY, A.pw_key, YR_PWKEY);
     }
     if (strlen(A.key) < 12) key_make();
+    plat_meta();
+    {
+        static char lj[YR_LIST_FILE_MAX + 1];
+        long ln = file_get("trusted.json", lj, sizeof lj);
+        if (ln > 0) yr_trust_parse(lj, (size_t)ln, A.trusted, TRUST_MAX, &A.ntrusted);
+        ln = file_get("saved.json", lj, sizeof lj);
+        if (ln > 0) yr_saved_parse(lj, (size_t)ln, A.saved, SAVED_MAX, &A.nsaved);
+        memset(lj, 0, sizeof lj);
+    }
     static char json[YR_RECENT_FILE_MAX + 1];
     long n = file_get("recent.json", json, sizeof json);
     if (n > 0) yr_recent_parse(json, (size_t)n, &A.recent);
@@ -234,6 +270,7 @@ static unsigned host_decide(void *u, const yr_hello *h, const char *peer) {
     bool known = peer && peer[0] && strcmp(peer, "-");   /* (the address it came from: "-" when the node does not know) */
     yr_snprintf(A.prompt_who, sizeof A.prompt_who, "%s%s%s", h->name[0] ? h->name : known ? peer : "?",
                 h->name[0] && known ? " · " : "", h->name[0] && known ? peer : "");
+    yr_snprintf(A.prompt_peer, sizeof A.prompt_peer, "%s", known && !strchr(peer, ':') ? peer : "");   /* (a key or number; not an address) */
     yr_wake_ui();
     uint64_t until = yr_now_us() + (uint64_t)PROMPT_S * 1000000u;
     while (!A.prompt_done && yr_now_us() < until) uv_cond_timedwait(&A.prompt_cv, &A.prompt_lock, 250000000ull);
@@ -243,6 +280,17 @@ static unsigned host_decide(void *u, const yr_hello *h, const char *peer) {
     uv_mutex_unlock(&A.prompt_lock);
     yr_wake_ui();
     return grant;
+}
+
+/* a device the person said not to ask about again (plans/08 Y5): what it was given then */
+static unsigned host_trusted(void *u, const char *peer) {
+    (void)u;
+    if (!peer || !peer[0] || !strcmp(peer, "-") || strchr(peer, ':')) return 0;   /* (a direct connection: no key to trust) */
+    unsigned perms = 0;
+    uv_mutex_lock(&A.prompt_lock);
+    for (int i = 0; i < A.ntrusted && !perms; i++) if (!strcmp(A.trusted[i].peer, peer)) perms = A.trusted[i].perms | YR_PERM_VIEW;
+    uv_mutex_unlock(&A.prompt_lock);
+    return perms;
 }
 
 static void host_file(void *u, const yr_xfer_ev *e) {
@@ -286,7 +334,12 @@ void app_hosting_set(bool on) {
         yr_host_cfg c;
         memset(&c, 0, sizeof c);
         static char ndir[1100], name[128];
-        yr_snprintf(ndir, sizeof ndir, "%s/host-npf", A.dir);
+        /* on a platform: its own identity folder (the number is that platform's); also direct, as before */
+        if (A.plat_has_cred && A.plat_id[0]) {
+            yr_snprintf(ndir, sizeof ndir, "%s/host-%s", A.dir, A.plat_id);
+            c.node.platform_json = A.platform;
+            c.node.platform_len = A.platform_len;
+        } else yr_snprintf(ndir, sizeof ndir, "%s/host-npf", A.dir);
         static uint8_t psk[32];
         yr_node_psk_from(A.key, psk);
         c.node.data_dir = ndir;
@@ -298,6 +351,9 @@ void app_hosting_set(bool on) {
         if (!A.source) A.source = yr_source_screen();
         c.source = A.source;
         c.hooks.decide = host_decide;
+        c.hooks.trusted = host_trusted;
+        c.trust_owner = true;
+        c.screen_check = true;
         c.hooks.viewers = host_viewers;
         c.hooks.inject = host_inject;
         c.hooks.clip = clip_came;
@@ -308,12 +364,19 @@ void app_hosting_set(bool on) {
         c.log_path = A.log_path;
         yr_inject_allowed(true);   /* (macOS: Accessibility, asked once; viewing works without it) */
         c.fec = 1;
-        A.host = yr_host_open(&c, A.host_err, sizeof A.host_err);
+        yr_host *h = yr_host_open(&c, A.host_err, sizeof A.host_err);
+        uv_mutex_lock(&A.host_lock);
+        A.host = h;
+        uv_mutex_unlock(&A.host_lock);
         if (A.host) A.host_err[0] = 0;
+        if (A.host && c.node.platform_json) app_code_renew();   /* (a temporary code for each start: plans/08 Y2) */
         yr_local_ipv4(A.ip, sizeof A.ip);
     } else if (!on && A.host) {
-        yr_host_close(A.host);
+        uv_mutex_lock(&A.host_lock);   /* (the worker reads its node meanwhile) */
+        yr_host *h = A.host;
         A.host = NULL;
+        uv_mutex_unlock(&A.host_lock);
+        yr_host_close(h);
     }
     A.hosting = A.host != NULL;
 }
@@ -400,7 +463,10 @@ void app_connect(void) {
     yr_viewer_cfg vc;
     memset(&vc, 0, sizeof vc);
     static char vdir[CONNS_MAX][1100];
-    yr_snprintf(vdir[slot], sizeof vdir[slot], "%s/view-npf-%d", A.dir, slot);
+    char tname[128];   /* (the target as a folder's name: what is not a letter, a digit, '.' or '-' becomes '_') */
+    yr_snprintf(tname, sizeof tname, "%s", A.target);
+    for (char *q = tname; *q; q++) if (!((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || *q == '.' || *q == '-')) *q = '_';
+    yr_snprintf(vdir[slot], sizeof vdir[slot], "%s/view-%s", A.dir, tname);
     vc.node.data_dir = vdir[slot];
     vc.node.app_name = "yremote";
     static char hostbuf[CONNS_MAX][128];
@@ -422,7 +488,9 @@ void app_connect(void) {
     yr_host_name(me, sizeof me);
     vc.name = me;
     static char access[CONNS_MAX][128];
-    yr_snprintf(access[slot], sizeof access[slot], "%s", A.access);
+    const char *saved = A.access[0] ? NULL : app_saved_pw(A.target);
+    yr_snprintf(access[slot], sizeof access[slot], "%s", A.access[0] ? A.access : saved ? saved : "");
+    if (A.remember && A.access[0]) yr_snprintf(c->save_pw, sizeof c->save_pw, "%s", A.access);
     vc.access_password = access[slot][0] ? access[slot] : NULL;
     vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
     vc.play_audio = true;
@@ -449,6 +517,7 @@ void app_connect(void) {
     app_front_set(slot);
     A.page = PAGE_CONN;
     A.secret[0] = 0;   /* (a code is used once) */
+    memset(A.access, 0, sizeof A.access);
 }
 
 void app_conn_close(int i) {
@@ -531,6 +600,18 @@ void app_recent_save(void) {
 
 void app_ask_answer(unsigned perms) {
     uv_mutex_lock(&A.prompt_lock);
+    if (perms && A.ask_trust && A.prompt_peer[0]) {   /* (the newest first; full: the oldest goes) */
+        int at = -1;
+        for (int i = 0; i < A.ntrusted && at < 0; i++) if (!strcmp(A.trusted[i].peer, A.prompt_peer)) at = i;
+        if (at < 0) at = A.ntrusted < TRUST_MAX ? A.ntrusted++ : TRUST_MAX - 1;
+        memmove(&A.trusted[1], &A.trusted[0], (size_t)at * sizeof A.trusted[0]);
+        memset(&A.trusted[0], 0, sizeof A.trusted[0]);
+        yr_snprintf(A.trusted[0].peer, sizeof A.trusted[0].peer, "%s", A.prompt_peer);
+        yr_snprintf(A.trusted[0].name, sizeof A.trusted[0].name, "%s", A.prompt_who);
+        A.trusted[0].perms = perms;
+        A.trusted[0].at = (int64_t)time(NULL);
+        lists_save();
+    }
     A.prompt_answer = perms;
     A.prompt_done = true;
     uv_cond_broadcast(&A.prompt_cv);
@@ -547,6 +628,186 @@ static long file_get(const char *name, char *out, size_t cap) {
     out[n] = 0;
     fclose(f);
     return (long)n;
+}
+
+/* ---- the worker: what waits (plans/08): the platform's config over HTTP, the temporary code, this computer's number
+ * and account each second (the window's host node, or the service's over its pipe). Never the UI thread ---- */
+
+#define WORK_EVERY_MS 1000
+#define FETCH_TIMEOUT_S 20
+
+static struct { uv_thread_t t; uv_cond_t cv; bool stop, started; } WK;
+
+/* a config at this address (a platform's address, or its link / JSON pasted): checked, for YRemote's model */
+static char *platform_fetch(const char *addr, size_t *len, char *err, size_t errcap) {
+    yr_platform p;
+    const char *why = NULL;
+    size_t al = strlen(addr);
+    if (al && yr_platform_parse(addr, al, &p, &why)) {   /* (a link or the JSON itself) */
+        bool ok = p.model_cred[0] && !strcmp(p.model, "yremote");
+        yr_platform_free(&p);
+        if (!ok) { yr_snprintf(err, errcap, "%s", S(STR_PLAT_NOT_YREMOTE)); return NULL; }
+        *len = al;
+        return yr_strndup(addr, al);
+    }
+    char url[600];
+    if (!yr_platform_address(addr, url, sizeof url - 20)) { yr_snprintf(err, errcap, "%s", S(STR_PLAT_BAD_ADDR)); return NULL; }
+    yr_snprintf(url + strlen(url), sizeof url - strlen(url), "?model=yremote");
+    char *body = NULL, e2[200] = "";
+    size_t n = 0;
+    int st = yr_http(url, NULL, 0, FETCH_TIMEOUT_S, &body, &n, e2, sizeof e2);
+    if (st != 200) {
+        if (st < 0) yr_snprintf(err, errcap, "%s", e2);
+        else yr_snprintf(err, errcap, st == 404 ? S(STR_PLAT_NO_MODEL) : "HTTP %d", st);
+        free(body);
+        return NULL;
+    }
+    bool parsed = yr_platform_parse(body, n, &p, &why);
+    bool cred = parsed && p.model_cred[0];
+    if (parsed) yr_platform_free(&p);
+    if (!cred) {
+        yr_snprintf(err, errcap, "%s", S(STR_PLAT_NOT_YREMOTE));
+        free(body);
+        return NULL;
+    }
+    *len = n;
+    return body;
+}
+
+static void random_code(char *out) {   /* CODE_LEN of a plain alphabet (no 0 O 1 l I: read out to the other side) */
+    static const char abc[] = "23456789abcdefghjkmnpqrstuvwxyz";
+    uint8_t r[CODE_LEN];
+    yr_random(r, sizeof r);
+    for (int i = 0; i < CODE_LEN; i++) out[i] = abc[r[i] % (sizeof abc - 1)];
+    out[CODE_LEN] = 0;
+}
+
+static void work_run(void *arg) {
+    (void)arg;
+    uv_mutex_lock(&A.prompt_lock);
+    while (!WK.stop) {
+        bool fetch = A.W.fetch, renew = A.W.renew;
+        char addr[256];
+        yr_snprintf(addr, sizeof addr, "%s", A.W.fetch_addr);
+        A.W.fetch = A.W.renew = false;
+        if (fetch) A.W.fetching = true;
+        uv_mutex_unlock(&A.prompt_lock);
+        if (fetch) {
+            char err[200] = "";
+            size_t n = 0;
+            char *cfg = platform_fetch(addr, &n, err, sizeof err);
+            uv_mutex_lock(&A.prompt_lock);
+            free(A.W.fetched);
+            A.W.fetched = cfg;
+            A.W.fetched_len = n;
+            yr_snprintf(A.W.fetch_err, sizeof A.W.fetch_err, "%s", cfg ? "" : err);
+            A.W.fetching = false;
+            uv_mutex_unlock(&A.prompt_lock);
+            yr_wake_ui();
+        }
+        /* this computer on the platform: the service's instance, or the window's host */
+        uint64_t num = 0, acct = 0;
+        bool online = false;
+        char code[160] = "";
+        uv_mutex_lock(&A.host_lock);
+        yr_node *nd = A.svc ? A.svc : A.host && A.plat_has_cred ? yr_host_node(A.host) : NULL;
+        if (nd) {
+            if (renew) {
+                char fresh[CODE_LEN + 1];
+                random_code(fresh);
+                if (getenv("YREMOTE_CODE") && strlen(getenv("YREMOTE_CODE")) == CODE_LEN) memcpy(fresh, getenv("YREMOTE_CODE"), CODE_LEN);   /* (tests) */
+                yr_node_pairing_set(nd, fresh);
+            }
+            num = yr_node_number(nd, &online);
+            acct = yr_node_account(nd);
+            if (num) yr_node_pairing_get(nd, code, sizeof code);
+        }
+        uv_mutex_unlock(&A.host_lock);
+        uv_mutex_lock(&A.prompt_lock);
+        bool changed = A.W.number != num || A.W.online != online || A.W.account != acct || strcmp(A.W.code, code);
+        A.W.number = num;
+        A.W.online = online;
+        A.W.account = acct;
+        yr_snprintf(A.W.code, sizeof A.W.code, "%s", code);
+        if (changed) yr_wake_ui();
+        if (!WK.stop && !A.W.fetch && !A.W.renew) uv_cond_timedwait(&WK.cv, &A.prompt_lock, (uint64_t)WORK_EVERY_MS * 1000000u);
+    }
+    uv_mutex_unlock(&A.prompt_lock);
+}
+
+static void work_poke(void) { uv_cond_signal(&WK.cv); }   /* (under A.prompt_lock) */
+
+void app_platform_fetch(const char *addr) {
+    uv_mutex_lock(&A.prompt_lock);
+    yr_snprintf(A.W.fetch_addr, sizeof A.W.fetch_addr, "%s", addr);
+    A.W.fetch = true;
+    A.W.fetch_err[0] = 0;
+    work_poke();
+    uv_mutex_unlock(&A.prompt_lock);
+}
+
+void app_platform_take(void) {
+    uv_mutex_lock(&A.prompt_lock);
+    char *cfg = A.W.fetched;
+    size_t n = A.W.fetched_len;
+    A.W.fetched = NULL;
+    uv_mutex_unlock(&A.prompt_lock);
+    if (!cfg) return;
+    if (!file_put("platform.json", cfg, false)) { free(cfg); return; }
+    free(A.platform);
+    A.platform = cfg;
+    A.platform_len = n;
+    plat_meta();
+    hosting_restart();
+}
+
+void app_platform_clear(void) {
+    char p[1100];
+    yr_snprintf(p, sizeof p, "%s/platform.json", A.dir);
+    yr_remove(p);
+    free(A.platform);
+    A.platform = NULL;
+    A.platform_len = 0;
+    plat_meta();
+    hosting_restart();
+}
+
+void app_code_renew(void) {
+    uv_mutex_lock(&A.prompt_lock);
+    A.W.renew = true;
+    work_poke();
+    uv_mutex_unlock(&A.prompt_lock);
+}
+
+void app_trust_forget(int i) {
+    uv_mutex_lock(&A.prompt_lock);
+    if (i >= 0 && i < A.ntrusted) {
+        memmove(&A.trusted[i], &A.trusted[i + 1], (size_t)(A.ntrusted - i - 1) * sizeof A.trusted[0]);
+        A.ntrusted--;
+        lists_save();
+    }
+    uv_mutex_unlock(&A.prompt_lock);
+}
+
+const char *app_saved_pw(const char *target) {
+    for (int i = 0; i < A.nsaved; i++) if (!strcmp(A.saved[i].target, target)) return A.saved[i].pw;
+    return NULL;
+}
+
+/* (the UI thread) a connection went live with "remember": its password kept for its target */
+void app_saved_note(conn_ui *c) {
+    if (!c->save_pw[0]) return;
+    int at = -1;
+    for (int i = 0; i < A.nsaved && at < 0; i++) if (!strcmp(A.saved[i].target, c->target)) at = i;
+    if (at < 0) at = A.nsaved < SAVED_MAX ? A.nsaved++ : SAVED_MAX - 1;
+    memmove(&A.saved[1], &A.saved[0], (size_t)at * sizeof A.saved[0]);
+    yr_snprintf(A.saved[0].target, sizeof A.saved[0].target, "%s", c->target);
+    yr_snprintf(A.saved[0].pw, sizeof A.saved[0].pw, "%s", c->save_pw);
+    A.saved[0].at = (int64_t)time(NULL);
+    memset(c->save_pw, 0, sizeof c->save_pw);
+    uv_mutex_lock(&A.prompt_lock);
+    lists_save();
+    uv_mutex_unlock(&A.prompt_lock);
 }
 
 /* ---- the service's commands (host.md): --service, --agent, --install-service, --uninstall-service ---- */
@@ -661,6 +922,44 @@ static int service_command(int argc, char **argv) {
         printf("yremote: the service is installed (%s)\n", dir);
         return 0;
     }
+    if (!strcmp(cmd, "--status") || !strcmp(cmd, "--new-code")) {   /* (the service's number and code: a computer with no window) */
+        static const yr_node_hooks none;
+        char upipe[1100], e2[200] = "";
+        yr_conf_ui_pipe(upipe, sizeof upipe);
+        yr_node *n = yr_node_open(&(yr_node_cfg){ .pipe = upipe, .hooks = &none }, e2, sizeof e2);
+        if (!n) { fprintf(stderr, "yremote: the service is not reachable: %s\n", e2); return 1; }
+        if (!strcmp(cmd, "--new-code")) {
+            char fresh[CODE_LEN + 1];
+            random_code(fresh);
+            if (yr_node_pairing_set(n, fresh) != 0) fprintf(stderr, "yremote: the code was not changed\n");
+        }
+        bool online = false;
+        uint64_t num = yr_node_number(n, &online);
+        char code[160] = "";
+        if (num) yr_node_pairing_get(n, code, sizeof code);
+        printf("number %llu%s\ncode %s\naccount %llu\n", (unsigned long long)num, online ? "" : " (not online)", code[0] ? code : "-",
+               (unsigned long long)yr_node_account(n));
+        yr_node_close(n);
+        return 0;
+    }
+    if (!strcmp(cmd, "--set-platform") && argc > 2) {   /* (plans/08: the service's computer on a platform) */
+        strings_init();
+        char perr[200] = "";
+        size_t pn = 0;
+        char *cfg = platform_fetch(argv[2], &pn, perr, sizeof perr);
+        if (!cfg) { fprintf(stderr, "yremote: %s\n", perr); return 1; }
+        char p[1200], tmp[1210];
+        yr_snprintf(p, sizeof p, "%s/platform.json", dir);
+        yr_snprintf(tmp, sizeof tmp, "%s.tmp", p);
+        FILE *f = yr_fopen(tmp, "wb");
+        bool ok = f && fwrite(cfg, 1, pn, f) == pn;
+        if (f) ok = fclose(f) == 0 && ok;
+        free(cfg);
+        if (!ok || yr_rename(tmp, p) != 0) { fprintf(stderr, "yremote: cannot write %s (an administrator?)\n", p); return 1; }
+        if (yr_svc_installed(SVC_NAME) && !yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
+        printf("yremote: the service's platform is set (%s)\n", p);
+        return 0;
+    }
     if (!strcmp(cmd, "--uninstall-service")) {
         if (!yr_svc_uninstall(SVC_NAME, err, sizeof err)) { fprintf(stderr, "yremote: %s\n", err); return 1; }
         char self[1024];
@@ -677,6 +976,8 @@ int main(int argc, char **argv) {
     strings_init();
     data_dir();
     uv_mutex_init(&A.prompt_lock);
+    uv_mutex_init(&A.host_lock);
+    uv_cond_init(&WK.cv);
     uv_mutex_init(&CLIP.lock);
     CLIP.seen = CLIP.ours = yr_clip_count();   /* (what was copied before the start is not sent) */
     uv_cond_init(&A.prompt_cv);
@@ -718,6 +1019,16 @@ int main(int argc, char **argv) {
     }
     cui_app_set_key_hook(app, on_key, NULL);
     A.by_service = yr_svc_installed(SVC_NAME);
+    if (A.by_service) {   /* (the service's instance: its number and temporary code for the card, over its window pipe) */
+        static const yr_node_hooks none;
+        static char upipe[1100];
+        yr_conf_ui_pipe(upipe, sizeof upipe);
+        char e2[200] = "";
+        A.svc = yr_node_open(&(yr_node_cfg){ .pipe = upipe, .hooks = &none }, e2, sizeof e2);
+        if (!A.svc) fprintf(stderr, "yremote: the service's pipe: %s\n", e2);
+    }
+    WK.started = uv_thread_create(&WK.t, work_run, NULL) == 0;
+    if (getenv("YREMOTE_PLATFORM") && !A.platform) app_platform_fetch(getenv("YREMOTE_PLATFORM"));   /* (tests: "Use" on the page) */
     if (getenv("YREMOTE_HOST") && !A.by_service) app_hosting_set(true);
     if (getenv("YREMOTE_PAGE") && !strcmp(getenv("YREMOTE_PAGE"), "me")) A.page = PAGE_ME;   /* (tests: the page shown first) */
     if (getenv("YREMOTE_NO_SIDEBAR")) A.sidebar = false;   /* (tests: the sidebar folded away) */   /* (tests and demos: take connections from the start) */
@@ -806,7 +1117,15 @@ int main(int argc, char **argv) {
         }
     }
     for (int i = 0; i < CONNS_MAX; i++) app_conn_close(i);
+    if (WK.started) {   /* (the worker ends within a second; an HTTP fetch at most its timeout) */
+        uv_mutex_lock(&A.prompt_lock);
+        WK.stop = true;
+        uv_cond_signal(&WK.cv);
+        uv_mutex_unlock(&A.prompt_lock);
+        uv_thread_join(&WK.t);
+    }
     app_hosting_set(false);
+    if (A.svc) yr_node_close(A.svc);
     cui_app_destroy(app);
     return 0;
 }

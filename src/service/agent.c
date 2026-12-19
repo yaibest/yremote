@@ -114,6 +114,8 @@ int yr_agent_run_as(const char *dir, const char *pipe, yr_source *src, int mode)
     hc.hooks.inject = agent_inject;
     hc.hooks.viewers = agent_viewers;
     hc.hooks.clip = agent_clip;
+    hc.trust_owner = true;
+    hc.screen_check = !src;
     hc.has_password = c.has_pw;
     memcpy(hc.pw_salt, c.pw_salt, sizeof hc.pw_salt);
     memcpy(hc.pw_key, c.pw_key, sizeof hc.pw_key);

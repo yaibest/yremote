@@ -137,3 +137,18 @@ void yr_firewall_remove(const char *name, const char *exe) {
     yr_snprintf(a, sizeof a, "advfirewall firewall delete rule name=\"%s\" program=\"%s\"", name, exe);
     netsh(a);
 }
+
+bool yr_svc_restart(const char *name, char *err, size_t errcap) {
+    SC_HANDLE m = OpenSCManagerA(NULL, NULL, SC_MANAGER_CONNECT);
+    if (!m) { yr_snprintf(err, errcap, "the service manager: %lu (an administrator?)", GetLastError()); return false; }
+    SC_HANDLE s = OpenServiceA(m, name, SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS);
+    if (!s) { yr_snprintf(err, errcap, "OpenService: %lu", GetLastError()); CloseServiceHandle(m); return false; }
+    SERVICE_STATUS st;
+    ControlService(s, SERVICE_CONTROL_STOP, &st);
+    for (int i = 0; i < 100 && QueryServiceStatus(s, &st) && st.dwCurrentState != SERVICE_STOPPED; i++) Sleep(100);
+    bool ok = StartServiceA(s, 0, NULL) != 0;
+    if (!ok) yr_snprintf(err, errcap, "StartService: %lu", GetLastError());
+    CloseServiceHandle(s);
+    CloseServiceHandle(m);
+    return ok;
+}

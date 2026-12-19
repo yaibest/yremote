@@ -84,3 +84,12 @@ bool yr_firewall_allow(const char *name, const char *exe, char *err, size_t errc
 }
 
 void yr_firewall_remove(const char *name, const char *exe) { (void)name; (void)exe; }
+
+bool yr_svc_restart(const char *name, char *err, size_t errcap) {
+    (void)name;
+    if (system("launchctl kickstart -k system/best.yai.yremote.service") != 0) {
+        yr_snprintf(err, errcap, "launchctl kickstart failed (root?)");
+        return false;
+    }
+    return true;
+}

@@ -1,4 +1,5 @@
 #include "host/host.h"
+#include "os/capture.h"
 #include "base/util.h"
 #include "os/fs.h"
 #include "os/net.h"
@@ -563,7 +564,12 @@ static void decide_run(void *arg) {
         uv_mutex_lock(&h->lock);
         bool has_pw = h->cfg.has_password;
         uv_mutex_unlock(&h->lock);
-        if (has_pw) grant = password_check(h, c, &hello, pw_why, sizeof pw_why);
+        yr_session_info osi;
+        bool owner = h->cfg.trust_owner && yr_node_session(h->node, c->session, &osi) && osi.owner;   /* (not under the lock) */
+        unsigned trusted = !owner && h->cfg.hooks.trusted ? h->cfg.hooks.trusted(h->cfg.hooks.u, c->peer) : 0;
+        if (owner) grant = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
+        else if (trusted) grant = trusted | YR_PERM_VIEW;
+        else if (has_pw) grant = password_check(h, c, &hello, pw_why, sizeof pw_why);
         else grant = h->cfg.hooks.decide ? h->cfg.hooks.decide(h->cfg.hooks.u, &hello, c->peer) : YR_PERM_VIEW;
     }
     grant &= hello.want | YR_PERM_VIEW;
@@ -572,6 +578,15 @@ static void decide_run(void *arg) {
     int pick = ok ? yr_codec_pick(h->enc_caps, h->nenc, hello.decode, hello.ndecode, &w, &hh, &fps) : -1;
     char body[4096] = "", err[160] = "";
     uint32_t chan = 0;
+    if ((grant & YR_PERM_VIEW) && pick >= 0 && h->cfg.screen_check && !yr_capture_allowed(false)) {
+        yr_node_answer(h->node, c->service, false, "{\"why\":\"screen\"}", 0, 0, NULL);
+        fprintf(stderr, "yremote host: refused: no Screen Recording permission here\n");
+        uv_mutex_lock(&h->lock);
+        c->dead = true;
+        uv_mutex_unlock(&h->lock);
+        free(j);
+        return;
+    }
     if (!(grant & YR_PERM_VIEW) || pick < 0) {
         if (pw_why[0] && ok && pick >= 0) yr_snprintf(body, sizeof body, "%s", pw_why);
         else yr_snprintf(body, sizeof body, "{\"why\":\"%s\"}", !ok ? "hello" : pick < 0 ? "codec" : "refused");
@@ -651,7 +666,10 @@ static void decide_run(void *arg) {
         }
     } else if (!fine) {
         fprintf(stderr, "yremote host: no encoder: %s\n", err);
-        yr_node_answer(h->node, c->service, false, "{\"why\":\"encoder\"}", 0, 0, NULL);
+        uv_mutex_lock(&h->lock);
+        bool no_screen = h->cfg.screen_check && !h->src_running;   /* (the screen did not start: its permission, mostly) */
+        uv_mutex_unlock(&h->lock);
+        yr_node_answer(h->node, c->service, false, no_screen ? "{\"why\":\"screen\"}" : "{\"why\":\"encoder\"}", 0, 0, NULL);
     }
     uv_mutex_lock(&h->lock);
     if (rc == NPF_OK && media) {

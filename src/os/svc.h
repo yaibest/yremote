@@ -15,6 +15,8 @@ bool yr_svc_install(const char *name, const char *display, const char *exe, char
 bool yr_svc_uninstall(const char *name, char *err, size_t errcap);
 /* the service is installed (the window then leaves hosting to it) */
 bool yr_svc_installed(const char *name);
+/* stopped and started again (its settings changed: --set-platform). Needs an administrator / root */
+bool yr_svc_restart(const char *name, char *err, size_t errcap);
 
 /* decisions A5: the inbound firewall rule for exe (Windows: every rule for that program removed first, the blocking
  * ones Windows adds on a "public" network when nobody answers its prompt, then one allow rule `name` for every

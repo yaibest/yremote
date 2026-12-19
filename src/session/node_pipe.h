@@ -27,6 +27,11 @@ bool yr_npipe_media_stats(yr_npipe *n, uint32_t media, yr_media_stats *s);
 bool yr_npipe_session(yr_npipe *n, uint32_t session, yr_session_info *s);
 void yr_npipe_session_peer(yr_npipe *n, uint32_t session, char *out, size_t cap);
 uint64_t yr_npipe_number(yr_npipe *n, bool *online);
+uint64_t yr_npipe_account(yr_npipe *n);
+/* set NULL: the pairing password into out; else set it. 0 or NPF_E* */
+int yr_npipe_pairing(yr_npipe *n, const char *set, char *out, size_t cap);
+/* waits for the service's answer (as call() does) and calls fn before it returns */
+int yr_npipe_request(yr_npipe *n, const char *type, const char *json, bool key_proof, yr_node_reply_fn fn, void *u);
 /* a window's viewer (the service's instance does the connecting) */
 uint32_t yr_npipe_connect_direct(yr_npipe *n, const char *host, uint16_t port, const uint8_t psk[32], char *err, size_t errcap);
 uint32_t yr_npipe_connect_number(yr_npipe *n, uint64_t number, const char *password, char *err, size_t errcap);

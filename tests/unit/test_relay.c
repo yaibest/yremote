@@ -67,12 +67,23 @@ void test_session_relay(void) {
         put(cli, YR_NP_ANSWER, 1, 42);           /* the host's answer: never a window's */
         put(cli, YR_NP_OPEN_CHANNEL, 2, 42);     /* opening streams: the host's */
         put(cli, YR_NP_END, 0, 42);              /* a service it did not ask for */
+        {   /* a platform request not of the four a window may make (plans/08): refused */
+            yr_np_msg m = { 0 };
+            m.op = YR_NP_REQUEST;
+            m.id = 3;
+            static const char d[] = "node_retire\0{}";
+            m.data = (const uint8_t *)d;
+            m.len = sizeof d - 1;
+            uint8_t b[128];
+            size_t n = yr_np_write(&m, b, sizeof b);
+            yr_ipc_write(cli, b, n);
+        }
         yr_sleep_us(300000);
     }
     yr_relay_stats st;
     yr_relay_stats_get(r, &st);
     CHECK_EQ(st.windows, 1);
-    CHECK(st.refused >= 5);
+    CHECK(st.refused >= 6);
     if (cli) yr_ipc_close(cli);   /* (the window goes: the relay forgets it) */
     yr_sleep_us(200000);
     yr_relay_stats_get(r, &st);

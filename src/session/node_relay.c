@@ -39,6 +39,7 @@ typedef struct {
     wmsg *head, *tail;
     size_t nq, qbytes;
     uv_cond_t wcv;
+    uint32_t gen;                  /* counts its attachments: a late reply to the one before is dropped */
 } client;
 
 typedef struct { uint32_t id; uint8_t kind; uint8_t owner; } owned;
@@ -296,6 +297,33 @@ static void reply(yr_relay *r, int ci, uint32_t id, int32_t rc, uint32_t a, uint
     queue_to(r, ci, &m);
 }
 
+/* a platform request's answer to the client that asked, when it is still the one attached */
+typedef struct { yr_relay *r; int ci; uint32_t gen, id; } req_back;
+static void request_back(void *u, bool ok, const char *reply_json) {
+    req_back *b = u;
+    yr_relay *r = b->r;
+    uv_mutex_lock(&r->lock);
+    bool same = r->c[b->ci].live && r->c[b->ci].gen == b->gen;
+    uv_mutex_unlock(&r->lock);
+    if (same) {
+        yr_np_msg m = { 0 };
+        m.op = YR_NP_REPLY;
+        m.id = b->id;
+        m.f2 = ok;
+        m.data = (const uint8_t *)reply_json;
+        m.len = reply_json ? strlen(reply_json) : 0;
+        if (m.len > YR_NP_MAX) m.len = 0;
+        queue_to(r, b->ci, &m);
+    }
+    free(b);
+}
+
+static bool request_allowed(const char *type) {   /* (what a window or the session process may ask the service's node) */
+    static const char *const ok[] = { "account_login", "account_logout", "account_get", "device_list" };
+    for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++) if (!strcmp(type, ok[i])) return true;
+    return false;
+}
+
 static bool check(yr_relay *r, int ci, uint8_t kind, uint32_t id) {
     uv_mutex_lock(&r->lock);
     bool ok = may(r, ci, kind, id);
@@ -383,7 +411,7 @@ static void serve(yr_relay *r, int ci, const yr_np_msg *m) {
         yr_session_info si;
         memset(&si, 0, sizeof si);
         bool ok = check(r, ci, K_SESSION, m->a) && yr_node_session(n, m->a, &si);
-        reply(r, ci, m->id, ok ? 1 : 0, (uint32_t)si.path, (uint32_t)(si.rtt_ms + 1), 0, NULL, 0);
+        reply(r, ci, m->id, ok ? 1 : 0, (uint32_t)si.path, (uint32_t)(si.rtt_ms + 1), si.owner, NULL, 0);
         break;
     }
     case YR_NP_SESSION_PEER: {
@@ -396,6 +424,45 @@ static void serve(yr_relay *r, int ci, const yr_np_msg *m) {
         bool online = false;
         uint64_t num = yr_node_number(n, &online);
         reply(r, ci, m->id, 0, (uint32_t)num, (uint32_t)(num >> 32), online, NULL, 0);
+        break;
+    }
+    case YR_NP_ACCOUNT: {
+        uint64_t acct = yr_node_account(n);
+        reply(r, ci, m->id, 0, (uint32_t)acct, (uint32_t)(acct >> 32), 0, NULL, 0);
+        break;
+    }
+    case YR_NP_PAIRING: {   /* (the temporary code: the person at this computer reads it to the viewer, or renews it) */
+        char pw[160] = "";
+        int rc;
+        if (m->f1) {
+            if (m->len >= 8 && m->len < sizeof pw) { memcpy(pw, m->data, m->len); pw[m->len] = 0; rc = yr_node_pairing_set(n, pw); }
+            else rc = NPF_EINVAL;
+            memset(pw, 0, sizeof pw);
+            reply(r, ci, m->id, rc, 0, 0, 0, NULL, 0);
+        } else {
+            rc = yr_node_pairing_get(n, pw, sizeof pw);
+            reply(r, ci, m->id, rc, 0, 0, 0, pw, strlen(pw));
+        }
+        break;
+    }
+    case YR_NP_REQUEST: {
+        const char *type = (const char *)m->data;
+        size_t tl = m->len ? strnlen(type, m->len) : 0;
+        if (!m->len || tl >= m->len || tl > 31 || !request_allowed(type)) {
+            refuse(r);
+            reply(r, ci, m->id, NPF_EFORBIDDEN, 0, 0, 0, NULL, 0);
+            break;
+        }
+        char *json = yr_malloc(m->len - tl);
+        memcpy(json, type + tl + 1, m->len - tl - 1);
+        json[m->len - tl - 1] = 0;
+        req_back *b = yr_malloc(sizeof *b);
+        uv_mutex_lock(&r->lock);
+        *b = (req_back){ r, ci, r->c[ci].gen, m->id };
+        uv_mutex_unlock(&r->lock);
+        int rc = yr_node_request(n, type, json, m->f1 != 0, request_back, b);
+        free(json);
+        if (rc != NPF_OK) { free(b); reply(r, ci, m->id, rc, 0, 0, 0, NULL, 0); }
         break;
     }
     case YR_NP_CONNECT_DIRECT:
@@ -523,6 +590,7 @@ static void start(yr_relay *r, int ci, yr_ipc *p) {
     memset(c, 0, sizeof *c);
     c->used = true;
     c->live = true;
+    c->gen++;
     c->p = p;
     uv_cond_init(&c->wcv);
     r->args[ci].r = r;

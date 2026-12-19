@@ -43,6 +43,9 @@ typedef struct {
     /* the permissions a viewer gets: 0 refuses. peer: libnpf's name for it (a number or a key). May block (a prompt)
      * up to 30 s: it runs on its own thread, not libnpf's */
     unsigned (*decide)(void *u, const yr_hello *h, const char *peer);
+    /* a peer this computer trusts (the person ticked "don't ask again" once): its grant, 0 not trusted. Asked before the
+     * access password and decide (any thread: libnpf's); NULL none */
+    unsigned (*trusted)(void *u, const char *peer);
     /* inject one input event (only called with YR_PERM_CONTROL granted); any thread */
     void (*inject)(void *u, const yr_input *e);
     /* a viewer with the clipboard granted sent its clipboard's text (len bytes, UTF-8 checked) */
@@ -62,6 +65,10 @@ typedef struct {
     yr_host_hooks hooks;
     uint16_t max_fps;               /* 0: 60 */
     /* the access password (security.md): set, every viewer needs it (no prompt then: unattended) */
+    bool screen_check;              /* the source is the screen: no Screen Recording permission (macOS), a viewer is refused
+                                     * at once ({"why":"screen"}) instead of waiting on the system's prompt */
+    bool trust_owner;               /* a caller logged in to this computer's owner account (the platform's) gets in without
+                                     * the password or the decide hook: the same person's other computer (plans/08 Y4) */
     bool has_password;
     uint8_t pw_salt[16], pw_key[32];
     /* the session log (security.md "记录"): one JSON line when a viewer comes and when it goes; NULL none */

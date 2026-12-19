@@ -65,6 +65,18 @@ static void paint_dot(cui_ctx *ui, cui_rect r, void *u) {
     }
     cui_draw_rect(ui, (cui_rect){ cx - s / 2, cy - s / 2, s, s }, CUI_CORNERS(s / 2), c);
 }
+/* a number in threes ("730 283 994"): read out to the other side */
+static void number_text(uint64_t n, char *out, size_t cap) {
+    char d[24];
+    yr_snprintf(d, sizeof d, "%llu", (unsigned long long)n);
+    size_t len = strlen(d), o = 0;
+    for (size_t i = 0; i < len && o + 2 < cap; i++) {
+        if (i && (len - i) % 3 == 0) out[o++] = ' ';
+        out[o++] = d[i];
+    }
+    out[o] = 0;
+}
+
 static void dot(cui_ctx *ui, const char *id, int t) {
     dot_paint d = { t };
     cui_canvas(ui, id, CUI_PX(14), CUI_PX(14), paint_dot, &d, sizeof d);
@@ -92,8 +104,9 @@ static void key_text(cui_ctx *ui, const char *id, const char *key, float size) {
     memset(&k, 0, sizeof k);
     k.size = size;
     size_t o = 0;
+    bool group = !strchr(key, ' ');
     for (size_t i = 0; key[i] && o + 2 < sizeof k.text; i++) {
-        if (i && i % 4 == 0) k.text[o++] = ' ';
+        if (group && i && i % 4 == 0) k.text[o++] = ' ';
         k.text[o++] = key[i];
     }
     float w = cui_measure_text(ui, CUI_FONT_MONO, size, k.text, -1).width + 2;
@@ -164,6 +177,15 @@ static const char *state_text(const conn_ui *c) {
     }
 }
 
+/* a refusal's reason as the host gave it ({"why": ...}), in words; libnpf's own text as it is */
+static const char *why_text(const char *why) {
+    static const struct { const char *k; str_id s; } m[] = { { "screen", STR_WHY_SCREEN }, { "password", STR_WHY_PASSWORD },
+        { "codec", STR_WHY_CODEC }, { "encoder", STR_WHY_ENCODER }, { "hello", STR_WHY_HELLO } };
+    if (!strcmp(why, "refused")) return "";   /* (the state says so already) */
+    for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) if (!strcmp(why, m[i].k)) return S(m[i].s);
+    return why;
+}
+
 /* when, as a person says it: the time today, "Yesterday", else the day */
 static void when_text(int64_t t, char *out, size_t cap) {
     out[0] = 0;
@@ -200,11 +222,43 @@ static void me_card(cui_ctx *ui) {
         char title[200];
         yr_snprintf(title, sizeof title, S(STR_ME_TITLE), A.name);
         cui_row(ui, .width = CUI_FILL, .gap = 6, .align = CUI_ALIGN_CENTER) {
-            dot(ui, "me-dot", A.by_service || A.hosting ? 1 : A.host_err[0] ? 2 : 3);
+            int dt = A.by_service || A.hosting ? 1 : A.host_err[0] ? 2 : 3;
+            uv_mutex_lock(&A.prompt_lock);
+            if (dt == 1 && A.plat_has_cred && !A.W.online) dt = 2;   /* (on a platform and not reaching it) */
+            uv_mutex_unlock(&A.prompt_lock);
+            dot(ui, "me-dot", dt);
             cui_box(ui, .width = CUI_FILL) kit_text(ui, title, .medium = true, .nowrap = true);
             if (!A.by_service && kit_switch(ui, "me-switch", A.hosting)) app_hosting_set(!A.hosting);
         }
-        if (A.hosting) {
+        uv_mutex_lock(&A.prompt_lock);
+        uint64_t num = A.W.number;
+        bool online = A.W.online;
+        char code[160];
+        yr_snprintf(code, sizeof code, "%s", A.W.code);
+        uv_mutex_unlock(&A.prompt_lock);
+        bool on_platform = A.plat_has_cred && (A.svc || A.hosting);
+        if (on_platform && num) {   /* (plans/08 Y2: what the other side types: the number, the code the first time) */
+            char nt[32];
+            number_text(num, nt, sizeof nt);
+            cui_gap(ui, 6);
+            kit_text(ui, online ? S(STR_NUMBER_LABEL) : S(STR_PLAT_OFFLINE), .tone = online ? KIT_TONE_DIM : KIT_TONE_WARNING, .small = true);
+            cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER) {
+                cui_box(ui, .width = CUI_FILL, .clip = true) key_text(ui, "me-num", nt, 17);
+                char raw[24];
+                yr_snprintf(raw, sizeof raw, "%llu", (unsigned long long)num);
+                kit_copy_button(ui, "copy-num", raw);
+            }
+            cui_gap(ui, 4);
+            kit_text(ui, S(STR_CODE_LABEL), .tone = KIT_TONE_DIM, .small = true);
+            cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER) {
+                cui_box(ui, .width = CUI_FILL, .clip = true) key_text(ui, "me-code", code[0] ? code : "—", 17);
+                if (code[0]) kit_copy_button(ui, "copy-code", code);
+                if (kit_icon_button(ui, CUI_ICON_REFRESH_CW, S(STR_NEW_CODE))) app_code_renew();
+            }
+        } else if (on_platform) {
+            cui_gap(ui, 4);
+            kit_text(ui, S(STR_GETTING_NUMBER), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
+        } else if (A.hosting) {
             char addr[96];
             yr_snprintf(addr, sizeof addr, "%s:%d", A.ip[0] ? A.ip : "127.0.0.1", YR_DIRECT_PORT);
             cui_gap(ui, 6);
@@ -255,7 +309,8 @@ static void conn_row(cui_ctx *ui, int i) {
                     i != A.front ? " · " : "", i != A.front ? S(STR_PAUSED) : "");
         w.tone = st.path == YR_PATH_P2P ? 1 : 2;
     } else {
-        yr_snprintf(w.sub, sizeof w.sub, "%s%s%s", state_text(c), c->why[0] ? " · " : "", c->why);
+        const char *wt = why_text(c->why);
+        yr_snprintf(w.sub, sizeof w.sub, "%s%s%s", state_text(c), wt[0] ? " · " : "", wt);
         w.tone = c->state == YR_VS_REFUSED || c->state == YR_VS_CLOSED ? 3 : 2;
     }
     char id[32];
@@ -300,12 +355,15 @@ static void home_page(cui_ctx *ui) {
                 kit_text(ui, S(STR_CONNECT_HINT), .tone = KIT_TONE_MUTED, .fill = true);
                 cui_gap(ui, 8);
                 int go = 0;
-                go |= kit_input(ui, "target", A.target, sizeof A.target, .placeholder = S(STR_HOST_FIELD), .framed = true, .height = 34);
-                go |= kit_input(ui, "secret", A.secret, sizeof A.secret, .placeholder = S(STR_KEY_FIELD), .framed = true, .height = 34);
-                if (A.want_access)
+                go |= kit_input(ui, "target", A.target, sizeof A.target, .placeholder = S(A.platform ? STR_HOST_FIELD2 : STR_HOST_FIELD),
+                                .framed = true, .height = 34);
+                go |= kit_input(ui, "secret", A.secret, sizeof A.secret, .placeholder = S(A.platform ? STR_KEY_FIELD2 : STR_KEY_FIELD),
+                                .framed = true, .height = 34);
+                if (A.want_access) {
                     go |= kit_input(ui, "access", A.access, sizeof A.access, .placeholder = S(STR_PW_FIELD), .framed = true, .height = 34,
                                     .password = true);
-                else if (kit_link(ui, "want-access", S(STR_HAS_PW))) {
+                    kit_checkbox(ui, "remember-pw", S(STR_REMEMBER_PW), &A.remember);
+                } else if (kit_link(ui, "want-access", S(STR_HAS_PW))) {
                     A.want_access = true;
                     cui_request_component_focus(ui, cui_make_id(ui, "access"));
                 }
@@ -493,7 +551,7 @@ static void conn_page(cui_ctx *ui, float w, float h) {
         yr_remote_view_build(ui, &c->view, w, sh);
         if (c->state != YR_VS_LIVE) {   /* (connecting, asking, reconnecting, ended: a card over the last picture) */
             cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER) {
-                const char *sub = c->state == YR_VS_CONNECTING ? (c->was_live ? S(STR_RECONNECT_BODY) : S(STR_CONNECTING_BODY)) : c->why;
+                const char *sub = c->state == YR_VS_CONNECTING ? (c->was_live ? S(STR_RECONNECT_BODY) : S(STR_CONNECTING_BODY)) : why_text(c->why);
                 over_card(ui, state_text(c), sub, -1, 1);
                 if (c->state == YR_VS_CLOSED || c->state == YR_VS_REFUSED) {
                     cui_gap(ui, 10);
@@ -580,6 +638,33 @@ static void me_page(cui_ctx *ui) {
                         kit_setting_end(ui);
                     }
                 }
+                kit_section(ui, S(STR_SEC_PLATFORM)) {   /* (plans/08 Y1) */
+                    uv_mutex_lock(&A.prompt_lock);
+                    bool fetching = A.W.fetching || A.W.fetch;
+                    char ferr[200];
+                    yr_snprintf(ferr, sizeof ferr, "%s", A.W.fetch_err);
+                    uint64_t pnum = A.W.number;
+                    uv_mutex_unlock(&A.prompt_lock);
+                    if (A.by_service) kit_section_note(ui, S(STR_PLAT_BY_SERVICE));
+                    if (A.plat_name[0]) {
+                        char desc[300];
+                        char nt[32] = "";
+                        if (pnum) number_text(pnum, nt, sizeof nt);
+                        yr_snprintf(desc, sizeof desc, "%s%s%s", S(STR_PLAT_DESC), nt[0] ? " · " : "", nt);
+                        kit_setting_begin_ex(ui, "plat", A.plat_name, &(kit_setting_opts){ .description = desc });
+                        if (!A.by_service && kit_button(ui, "plat-remove", S(STR_REMOVE), KIT_BUTTON_GHOST, true)) app_platform_clear();
+                        kit_setting_end(ui);
+                    } else if (!A.by_service) {
+                        static char addr[256];
+                        kit_setting_begin_ex(ui, "plat", S(STR_PLAT_LABEL), &(kit_setting_opts){ .description = fetching ? S(STR_FETCHING) : ferr[0] ? ferr : S(STR_PLAT_DESC) });
+                        cui_box(ui, .width = CUI_PX(220)) {
+                            int r = kit_input(ui, "plat-addr", addr, sizeof addr, .placeholder = S(STR_PLAT_ADDR_FIELD), .framed = true);
+                            if ((r & CUI_SUBMITTED) && addr[0] && !fetching) app_platform_fetch(addr);
+                        }
+                        if (kit_button(ui, "plat-use", S(STR_USE), KIT_BUTTON_PRIMARY, addr[0] && !fetching)) app_platform_fetch(addr);
+                        kit_setting_end(ui);
+                    }
+                }
                 kit_section(ui, S(STR_SEC_ACCEPT)) {
                     if (A.by_service) kit_section_note(ui, S(STR_BY_SERVICE));
                     else {
@@ -590,7 +675,7 @@ static void me_page(cui_ctx *ui) {
                     if (A.hosting) {
                         char addr[96];
                         yr_snprintf(addr, sizeof addr, "%s:%d", A.ip[0] ? A.ip : "127.0.0.1", YR_DIRECT_PORT);
-                        kit_setting_begin_ex(ui, "address", S(STR_ADDRESS), &(kit_setting_opts){ .description = S(STR_ADDRESS_DESC) });
+                        kit_setting_begin_ex(ui, "address", A.plat_has_cred ? S(STR_DIRECT_LABEL) : S(STR_ADDRESS), &(kit_setting_opts){ .description = S(STR_ADDRESS_DESC) });
                         kit_text(ui, addr, .mono = true, .nowrap = true);
                         kit_copy_button(ui, "copy-addr2", addr);
                         kit_setting_end(ui);
@@ -630,6 +715,27 @@ static void me_page(cui_ctx *ui) {
                     status(ui, A.by_service ? S(STR_INSTALLED) : S(STR_NOT_INSTALLED), A.by_service ? 1 : 0);
                     kit_setting_end(ui);
                 }
+                kit_section(ui, S(STR_SEC_TRUSTED)) {   /* (plans/08 Y5: those let in without asking) */
+                    uv_mutex_lock(&A.prompt_lock);
+                    int nt = A.ntrusted;
+                    yr_trust tl[TRUST_MAX];
+                    memcpy(tl, A.trusted, (size_t)nt * sizeof tl[0]);
+                    uv_mutex_unlock(&A.prompt_lock);
+                    if (!nt) kit_setting_empty(ui, S(STR_NO_TRUSTED));
+                    int forget = -1;
+                    for (int i = 0; i < nt; i++) {   /* (at most TRUST_MAX) */
+                        char id[24], when[32] = "", desc[200];
+                        yr_snprintf(id, sizeof id, "trust-%d", i);
+                        when_text(tl[i].at, when, sizeof when);
+                        yr_snprintf(desc, sizeof desc, "%s%s%s", tl[i].peer, when[0] ? " · " : "", when);
+                        kit_setting_begin_ex(ui, id, tl[i].name[0] ? tl[i].name : tl[i].peer, &(kit_setting_opts){ .description = desc });
+                        yr_snprintf(id, sizeof id, "trust-x-%d", i);
+                        if (kit_button(ui, id, S(STR_FORGET_TRUST), KIT_BUTTON_GHOST, true)) forget = i;
+                        kit_setting_end(ui);
+                    }
+                    if (forget >= 0) app_trust_forget(forget);
+                    if (nt) kit_section_note(ui, S(STR_TRUSTED_DESC));
+                }
 #ifdef __APPLE__
                 kit_section(ui, S(STR_SEC_PERMS)) {
                     kit_setting_begin_ex(ui, "perm-screen", S(STR_PERM_SCREEN), &(kit_setting_opts){ .description = S(STR_PERM_SCREEN_DESC) });
@@ -666,6 +772,7 @@ static void prompt(cui_ctx *ui) {
         A.ask_shown = true;
         A.ask_since = now;
         A.ask_perms = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_AUDIO;
+        A.ask_trust = false;
     }
     int left = PROMPT_S - (int)(now - A.ask_since);
     if (left < 0) left = 0;
@@ -687,6 +794,10 @@ static void prompt(cui_ctx *ui) {
             yr_snprintf(id, sizeof id, "ask-%u", boxes[i].bit);
             if (kit_checkbox(ui, id, S(boxes[i].label), &on)) A.ask_perms = on ? A.ask_perms | boxes[i].bit : A.ask_perms & ~boxes[i].bit;
         }
+        uv_mutex_lock(&A.prompt_lock);
+        bool can_trust = A.prompt_peer[0] != 0;
+        uv_mutex_unlock(&A.prompt_lock);
+        if (can_trust) { cui_gap(ui, 4); kit_checkbox(ui, "ask-trust", S(STR_ASK_TRUST), &A.ask_trust); }
         kit_dialog_footer(ui) {
             char cd[64];
             yr_snprintf(cd, sizeof cd, S(STR_ASK_COUNTDOWN), left);
@@ -715,12 +826,17 @@ static void recent_note(void) {   /* (a connection first live: into the recent l
         uv_mutex_unlock(&A.prompt_lock);
         yr_recent_touch(&A.recent, name, c->target, (int64_t)time(NULL), st.path);
         app_recent_save();
+        app_saved_note(c);
     }
 }
 
 void app_window(cui_ctx *ui, float w, float h) {
     const yc_palette *p = ui_pal();
     recent_note();
+    uv_mutex_lock(&A.prompt_lock);
+    bool fetched = A.W.fetched != NULL;
+    uv_mutex_unlock(&A.prompt_lock);
+    if (fetched) app_platform_take();
     if (A.page == PAGE_CONN && (A.front < 0 || !A.conns[A.front].used)) A.page = PAGE_HOME;
     if (cui_shortcut(ui, CUI_MOD_PRIMARY | CUI_MOD_SHIFT, CUI_KEY_S)) A.sidebar = !A.sidebar;
     if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_N)) { A.page = PAGE_HOME; cui_request_component_focus(ui, cui_make_id(ui, "target")); }

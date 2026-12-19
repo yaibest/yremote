@@ -97,6 +97,8 @@ typedef struct {
     int path;                      /* proto/policy.h's YR_PATH_* */
     int rtt_ms;                    /* -1 not known */
     uint32_t peer;                 /* the peer this side connected to (yr_node_connect_*); 0: someone calling here */
+    bool owner;                    /* incoming: the caller is logged in to this computer's owner account (npf's role) */
+    uint64_t account;              /* incoming: the account the caller's credential named; 0 none */
 } yr_session_info;
 bool yr_node_session(yr_node *n, uint32_t session, yr_session_info *s);
 /* the peer's number (or key) as libnpf names it, "" when unknown */
@@ -104,6 +106,19 @@ void yr_node_session_peer(yr_node *n, uint32_t session, char *out, size_t cap);
 
 /* platform: this node's number (0 none yet) and whether it is online */
 uint64_t yr_node_number(yr_node *n, bool *online);
+/* platform: the account logged in here (0 none): a host's owner, a viewer's account */
+uint64_t yr_node_account(yr_node *n);
+
+/* platform, a host: its pairing password (the temporary code a viewer gives the first time: number + code; libnpf pins
+ * the keys after, so later calls need none). 0 or an NPF_E* (*out "" then) */
+int yr_node_pairing_get(yr_node *n, char *out, size_t cap);
+/* a new one (8 .. 127 bytes): the old stops working for new pairings, the pinned peers are kept */
+int yr_node_pairing_set(yr_node *n, const char *password);
+
+/* platform requests (account_login, account_logout, device_list...: ycode-platform's CONTRACT.md): the reply's JSON
+ * ({"data":...} or {"error":...}) to fn on libnpf's thread, NULL when none came. key_proof: the login's. 0 or NPF_E* */
+typedef void (*yr_node_reply_fn)(void *u, bool ok, const char *reply);
+int yr_node_request(yr_node *n, const char *type, const char *json, bool key_proof, yr_node_reply_fn fn, void *u);
 
 /* a node over the pipe whose service went away (the session process ends) */
 bool yr_node_lost(yr_node *n);

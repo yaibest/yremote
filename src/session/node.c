@@ -6,6 +6,7 @@
 
 #include <monocypher.h>
 #include <npf.h>
+#include <npf/module.h>
 #include <npf/sys.h>
 
 #include <stdio.h>
@@ -24,6 +25,11 @@ struct yr_node {
  * (2026-12-19: with a VPN on the default route libnpf bound them to en0, while this Mac's route to the LAN host was
  * en1, and nothing came back) */
 static int keep_route(int fd, int family, void *arg) { (void)fd; (void)family; (void)arg; return 0; }
+
+/* a platform node's owner is the account logged in on it (ycode-platform CONTRACT.md "by_login"): a model-credential
+ * host takes the platform's owner only so; harmless for a viewer (its peers are NPF_CONFIGURED) */
+static int by_login_create(npf_t *n, char *err, size_t errcap) { (void)err; (void)errcap; n->by_login = 1; return 0; }
+static const npf_module yremote_module = { .name = "yremote", .create = by_login_create };
 
 static void cb_log(void *user, int level, const char *line) {
     (void)user;
@@ -127,6 +133,8 @@ yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
     memset(&pl, 0, sizeof pl);
     bool platform = c->platform_json && c->platform_len;
     if (!platform) npf_udp_hook_set(keep_route, NULL);   /* (process-wide: a platform node opened later sets none back) */
+    static bool registered;   /* (process-wide, once, before the first npf_create) */
+    if (platform && !registered) { npf_register_module(&yremote_module); registered = true; }
     if (platform) {
         const char *why = NULL;
         if (!yr_platform_parse(c->platform_json, c->platform_len, &pl, &why)) {
@@ -326,6 +334,8 @@ bool yr_node_session(yr_node *n, uint32_t session, yr_session_info *s) {
             : si.path == NPF_PATH_WS_RELAY ? YR_PATH_WS_RELAY : YR_PATH_NONE;
     s->rtt_ms = si.srtt_ms;
     s->peer = si.outgoing ? si.peer : 0;
+    s->owner = !si.outgoing && si.role == NPF_SESSION_OWNER;
+    s->account = si.outgoing ? 0 : si.account;
     return true;
 }
 
@@ -352,6 +362,43 @@ uint64_t yr_node_number(yr_node *n, bool *online) {
     if (npf_node_get(n->n, &ni) != NPF_OK) { if (online) *online = false; return 0; }
     if (online) *online = ni.online != 0;
     return ni.number;
+}
+
+uint64_t yr_node_account(yr_node *n) {
+    npf_node_info ni;
+    if (n->pipe) return yr_npipe_account(n->pipe);
+    return npf_node_get(n->n, &ni) == NPF_OK ? ni.account_id : 0;
+}
+
+int yr_node_pairing_get(yr_node *n, char *out, size_t cap) {
+    out[0] = 0;
+    if (n->pipe) return yr_npipe_pairing(n->pipe, NULL, out, cap);
+    int rc = npf_pairing_password_get(n->n, out, cap);
+    if (rc != NPF_OK) out[0] = 0;
+    return rc;
+}
+
+int yr_node_pairing_set(yr_node *n, const char *password) {
+    if (n->pipe) { char none[2]; return yr_npipe_pairing(n->pipe, password, none, sizeof none); }
+    char err[160] = "";
+    return npf_pairing_password_set(n->n, password, err, sizeof err);
+}
+
+typedef struct { yr_node_reply_fn fn; void *u; } req_ctx;
+static void cb_reply(void *user, int ok, const char *reply) {
+    req_ctx *r = user;
+    if (r->fn) r->fn(r->u, ok != 0, reply);
+    free(r);
+}
+
+int yr_node_request(yr_node *n, const char *type, const char *json, bool key_proof, yr_node_reply_fn fn, void *u) {
+    if (n->pipe) return yr_npipe_request(n->pipe, type, json, key_proof, fn, u);
+    req_ctx *r = yr_malloc(sizeof *r);
+    r->fn = fn;
+    r->u = u;
+    int rc = npf_request(n->n, type, json ? json : "{}", key_proof ? 1 : 0, cb_reply, r);
+    if (rc != NPF_OK) free(r);
+    return rc;
 }
 
 void yr_node_psk_from(const char *pass, uint8_t psk[32]) {

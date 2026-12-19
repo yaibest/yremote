@@ -126,7 +126,13 @@ int lab_host(const lab_opts *o) {
         for (int i = 0; i < 300; i++) {   /* (enrolment and login: up to 30 s) */
             bool online = false;
             uint64_t num = yr_node_number(yr_host_node(h), &online);
-            if (num && online) { fprintf(stderr, "lab host: on the platform as %llu\n", (unsigned long long)num); break; }
+            if (num && online) {
+                char pw[160] = "";
+                if (getenv("YREMOTE_LAB_CODE")) yr_node_pairing_set(yr_host_node(h), getenv("YREMOTE_LAB_CODE"));
+                yr_node_pairing_get(yr_host_node(h), pw, sizeof pw);
+                fprintf(stderr, "lab host: on the platform as %llu, pairing password %s\n", (unsigned long long)num, pw);
+                break;
+            }
             yr_sleep_us(100000);
         }
     } else fprintf(stderr, "lab host: %s %dx%d @%d, listening on udp %d\n", c.source->start ? o->src : "", o->w, o->h, o->fps, o->port);
