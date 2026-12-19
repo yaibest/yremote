@@ -237,3 +237,20 @@ void yr_capture_stop(yr_capture *c) {
 }
 
 bool yr_capture_allowed(bool ask) { (void)ask; return true; }   /* (Desktop Duplication needs no permission) */
+
+/* (os/capture.h) a display's rectangle on the desktop by its index in yr_capture_displays: what the injection maps a
+ * viewer's point by (inject_win.c), so the picture and the input count the displays the same way. The list kept a
+ * second (each pointer move asks) */
+bool yr_capture_display_rect(int index, int32_t *x, int32_t *y, uint16_t *w, uint16_t *h) {
+    static yr_capture_display list[YR_CAPTURE_DISPLAYS];
+    static int n;
+    static ULONGLONG at;
+    static SRWLOCK lk = SRWLOCK_INIT;
+    AcquireSRWLockExclusive(&lk);
+    ULONGLONG now = GetTickCount64();
+    if (!at || now - at > 1000) { n = yr_capture_displays(list, YR_CAPTURE_DISPLAYS); at = now; }
+    bool ok = index >= 0 && index < n;
+    if (ok) { *x = list[index].x; *y = list[index].y; *w = list[index].w; *h = list[index].h; }
+    ReleaseSRWLockExclusive(&lk);
+    return ok;
+}

@@ -20,6 +20,10 @@ typedef struct {
 int yr_capture_displays(yr_capture_display *out, int max);
 /* whether this app may capture the screen (macOS: Screen Recording); ask: the system's prompt. Elsewhere: true */
 bool yr_capture_allowed(bool ask);
+#ifdef _WIN32
+/* a display's place by its index in yr_capture_displays' list (the injection's map: inject_win.c) */
+bool yr_capture_display_rect(int index, int32_t *x, int32_t *y, uint16_t *w, uint16_t *h);
+#endif
 
 typedef void (*yr_capture_fn)(void *u, void *image, uint64_t t_capture);   /* image lent for the call */
 typedef struct yr_capture yr_capture;

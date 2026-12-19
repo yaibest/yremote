@@ -29,7 +29,13 @@ static int s_displays(yr_source *s, yr_display *out, int max) {
     int n = yr_capture_displays(d, YR_CAPTURE_DISPLAYS);
     int k = 0;
     for (int i = 0; i < n && k < max; i++) {
-        out[k].id = (uint8_t)i;
+        /* its id: from the system's (kept when another display comes or goes), 0..250, the next free one on a clash */
+        uint8_t id = (uint8_t)(d[i].id % 251);
+        for (bool clash = true; clash;) {
+            clash = false;
+            for (int j = 0; j < k; j++) if (out[j].id == id) { clash = true; id = (uint8_t)((id + 1) % 251); }
+        }
+        out[k].id = id;
         out[k].x = d[i].x;
         out[k].y = d[i].y;
         out[k].w = d[i].w;

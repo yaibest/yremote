@@ -53,7 +53,8 @@ typedef struct conn {
     uint16_t w, h;
     yr_ltr ltr;
     bool paused;
-    uint8_t display;
+    uint8_t display;                /* its display: an index into the list last sent (h->disp) */
+    uint8_t display_id;             /* that display's id, to find it again when the list changes */
     yr_tier_params tier;
     uint32_t kbps, frame_cap, target_kbps;
     uint16_t fps;
@@ -83,6 +84,12 @@ struct yr_host {
     bool src_running;
     int src_display;
     uint16_t src_w, src_h;
+    bool src_restart;               /* the source's display changed its size: start it again (source_apply) */
+    /* the displays, as last told to the viewers: compared every DISP_EVERY_US while someone watches (hot plugging, a
+     * new resolution) */
+    yr_display disp[YR_DISPLAYS_MAX];
+    int ndisp;
+    uint64_t disp_at;
     uv_thread_t tick;
     bool stop;
     uv_mutex_t stop_lock;
@@ -248,6 +255,8 @@ static void enc_out(void *u, const yr_venc_out *o) {
     uv_mutex_unlock(&h->lock);
 }
 
+static bool disp_same(const yr_display *a, int na, const yr_display *b, int nb);
+
 /* ---- the source's pictures ---- */
 
 static void on_picture(void *u, void *image, uint64_t t_capture) {
@@ -299,7 +308,8 @@ static void source_apply(yr_host *h) {
     if (want < 0 && running) {
         h->src->stop(h->src);
         running = false;
-    } else if (want >= 0 && (!running || want != display)) {
+    } else if (want >= 0 && (!running || want != display || h->src_restart)) {
+        h->src_restart = false;
         if (running) h->src->stop(h->src);
         char err[160] = "";
         uint16_t fps = h->cfg.max_fps ? h->cfg.max_fps : 60;
@@ -393,7 +403,11 @@ static int on_main(void *u, const yr_msg *m) {
         if (yr_view_parse((const char *)m->body, m->len, &v)) {
             bool was = c->paused;
             c->paused = v.pause;
-            c->display = v.display;
+            if (v.display < h->ndisp && v.display != c->display) {   /* (another display: a refresh at its first picture) */
+                c->display = v.display;
+                c->display_id = h->disp[v.display].id;
+                yr_ltr_lost(&c->ltr, now);
+            }
             if (was && !v.pause) yr_ltr_lost(&c->ltr, now + YR_RECOVER_GAP_US);   /* (back in front: a refresh) */
             /* (the source follows at the next tick: not here, under the engine's lock) */
         }
@@ -604,7 +618,7 @@ static void decide_run(void *arg) {
     c->grant = grant;
     c->codec = h->enc_caps[pick].codec;
     c->chroma = h->enc_caps[pick].chroma;
-    c->display = 0;
+    c->display = 0;   /* (the main one: see the welcome below) */
     if (have_si) { c->path = si.path; c->rtt_ms = si.rtt_ms; }
     c->live = true;   /* (so the source starts and gives its size) */
     c->paused = false;
@@ -620,6 +634,11 @@ static void decide_run(void *arg) {
     wl.codec = c->codec;
     wl.chroma = c->chroma;
     wl.ndisplays = h->src->displays(h->src, wl.displays, YR_DISPLAYS_MAX);
+    uv_mutex_lock(&h->lock);   /* (the list this viewer knows; its display: the main one) */
+    if (!h->ndisp) { memcpy(h->disp, wl.displays, sizeof wl.displays); h->ndisp = wl.ndisplays; }
+    else if (!disp_same(h->disp, h->ndisp, wl.displays, wl.ndisplays)) h->disp_at = 0;   /* (changed meanwhile: everyone told at the next tick) */
+    for (int i = 0; i < wl.ndisplays; i++) if (wl.displays[i].main) { c->display = (uint8_t)i; c->display_id = wl.displays[i].id; }
+    uv_mutex_unlock(&h->lock);
     yr_welcome_json(&wl, body, sizeof body);
     bool fine = conn_encoder(h, c, err, sizeof err);
     int rc = fine ? yr_node_answer(h->node, c->service, true, body, 0, 0, &chan) : -1;
@@ -865,6 +884,77 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
     return change;
 }
 
+#define DISP_EVERY_US 3000000u   /* the displays compared this often while someone watches */
+
+static bool disp_same(const yr_display *a, int na, const yr_display *b, int nb) {
+    if (na != nb) return false;
+    for (int i = 0; i < na; i++)
+        if (a[i].id != b[i].id || a[i].x != b[i].x || a[i].y != b[i].y || a[i].w != b[i].w || a[i].h != b[i].h || a[i].main != b[i].main)
+            return false;
+    return true;
+}
+
+/* the displays changed (one plugged in or out, a new resolution): the viewers told, each one's display found again by
+ * its id (gone: the main one), the source started again when its display's size changed (the tick's thread) */
+static void displays_check(yr_host *h, uint64_t now) {
+    uv_mutex_lock(&h->lock);
+    bool due = live_count(h) > 0 && now - h->disp_at >= DISP_EVERY_US;
+    if (due) h->disp_at = now;
+    uv_mutex_unlock(&h->lock);
+    if (!due) return;
+    yr_display d[YR_DISPLAYS_MAX];
+    int n = h->src->displays(h->src, d, YR_DISPLAYS_MAX);   /* (not under the lock: the system's call may take a while) */
+    if (n <= 0) return;
+    uv_mutex_lock(&h->lock);
+    if (disp_same(h->disp, h->ndisp, d, n)) { uv_mutex_unlock(&h->lock); return; }
+    int main_i = 0;
+    for (int i = 0; i < n; i++) if (d[i].main) main_i = i;
+    bool resized = false;
+    for (int i = 0; i < YR_HOST_CONNS; i++) {
+        conn *c = &h->conns[i];
+        if (!c->used) continue;
+        int to = main_i;
+        for (int k = 0; k < n; k++) if (d[k].id == c->display_id) to = k;
+        if (to != c->display) yr_ltr_lost(&c->ltr, now);
+        c->display = (uint8_t)to;
+        c->display_id = d[to].id;
+    }
+    for (int k = 0; k < n; k++)   /* (the display the source shows: its size changed?) */
+        if (k == h->src_display && (d[k].w != h->src_w || d[k].h != h->src_h)) resized = true;
+    memcpy(h->disp, d, sizeof d);
+    h->ndisp = n;
+    if (resized) h->src_restart = true;
+    uint32_t chans[YR_HOST_CONNS];
+    int nc = 0;
+    for (int i = 0; i < YR_HOST_CONNS; i++) if (h->conns[i].live && !h->conns[i].dead && h->conns[i].chan) chans[nc++] = h->conns[i].chan;
+    uv_mutex_unlock(&h->lock);
+    char js[2048];
+    uint8_t buf[2100];
+    size_t jn = yr_displays_json(d, n, js, sizeof js);
+    size_t k = jn ? yr_msg_put(buf, sizeof buf, YR_MSG_DISPLAYS, 0, js, jn) : 0;
+    for (int i = 0; k && i < nc; i++) yr_node_send(h->node, chans[i], buf, k);
+    fprintf(stderr, "yremote host: the displays changed (%d now)\n", n);
+}
+
+/* a viewer's encoder sized for another picture (its display changed, or its resolution): made again at the new size
+ * (its first frame a key frame; the viewer's decoder follows the new parameters) */
+static void encoder_fit(yr_host *h, conn *c) {
+    uv_mutex_lock(&h->lock);
+    bool due = c->live && !c->dead && h->src_running && c->display == h->src_display && h->src_w && h->src_h;
+    uv_mutex_unlock(&h->lock);
+    if (!due) return;
+    uv_mutex_lock(&c->enc_lock);
+    bool other = c->enc && (c->w != h->src_w || c->h != h->src_h);
+    yr_venc *old = other ? c->enc : NULL;
+    if (other) c->enc = NULL;
+    uv_mutex_unlock(&c->enc_lock);
+    if (!other) return;
+    yr_venc_close(old);   /* (outside the locks: its close waits for its callbacks) */
+    char err[160] = "";
+    if (!conn_encoder(h, c, err, sizeof err)) fprintf(stderr, "yremote host: the encoder for the new size: %s\n", err);
+    else fprintf(stderr, "yremote host: the picture is %ux%u now\n", h->src_w, h->src_h);
+}
+
 static void tick_run(void *arg) {
     yr_host *h = arg;
     for (;;) {
@@ -874,10 +964,12 @@ static void tick_run(void *arg) {
         uv_mutex_unlock(&h->stop_lock);
         if (stop) break;
         uint64_t now = yr_now_us();
+        displays_check(h, now);
         source_apply(h);
         audio_apply(h);
         for (int i = 0; i < YR_HOST_CONNS; i++) {
             conn *c = &h->conns[i];
+            encoder_fit(h, c);
             uv_mutex_lock(&h->lock);
             bool alive = c->live && !c->dead;
             uint32_t session = c->session, media = c->media, chan = c->chan;

@@ -415,6 +415,8 @@ static void conn_file(void *u, const yr_xfer_ev *e) {
     yr_wake_ui();
 }
 
+static void conn_displays(void *u) { (void)u; yr_wake_ui(); }   /* (the toolbar's display menu follows) */
+
 static void conn_cursor(void *u, int kind) {
     conn_ui *c = u;
     c->view.cursor_kind = kind;
@@ -451,8 +453,7 @@ void app_front_set(int i) {
     }
     for (int k = 0; k < CONNS_MAX; k++) {
         if (!A.conns[k].used || !A.conns[k].v) continue;
-        yr_view v = { 0, 0, 0, true, k != i };
-        yr_viewer_view(A.conns[k].v, &v);   /* (not in front: paused, app.md "同时连多台") */
+        yr_viewer_pause(A.conns[k].v, k != i);   /* (not in front: paused, its display kept; app.md "同时连多台") */
     }
     A.front = i;
 }
@@ -508,6 +509,7 @@ void app_connect(void) {
     vc.hooks.welcome = conn_welcome;
     vc.hooks.clip = clip_came;
     vc.hooks.cursor = conn_cursor;
+    vc.hooks.displays = conn_displays;
     vc.hooks.u = c;
     char err[256] = "";
     /* (the service installed: its one instance of this computer does the connecting, architecture.md; not reachable:

@@ -1,4 +1,5 @@
 #include "os/inject.h"
+#include "os/capture.h"
 #include "base/keys.h"
 #include "os/win_util.h"
 
@@ -24,9 +25,27 @@ static BOOL CALLBACK mon_cb(HMONITOR m, HDC dc, LPRECT r, LPARAM lp) {
 }
 
 /* a point over the display (0..65535) as SendInput's absolute coordinates over the whole virtual desktop */
+/* the process aware of each monitor's DPI (once): DXGI's display rectangles are in pixels, and GetSystemMetrics must be
+ * too, or a scaled display's points land elsewhere (the window's process already is: CUI sets it; the session process
+ * is not otherwise) */
+static void dpi_aware_once(void) {
+    static LONG done;
+    if (InterlockedExchange(&done, 1)) return;
+    typedef BOOL(WINAPI * set_ctx_fn)(HANDLE);
+    HMODULE u = GetModuleHandleA("user32.dll");
+    set_ctx_fn f = u ? (set_ctx_fn)(void *)GetProcAddress(u, "SetProcessDpiAwarenessContext") : NULL;
+    if (f) f((HANDLE)-4);   /* (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2; refused when it is set already: fine) */
+}
+
 static bool to_abs(int display, uint16_t x, uint16_t y, LONG *ax, LONG *ay) {
+    dpi_aware_once();
     mon_find f = { display, 0, { 0, 0, 0, 0 } };
-    EnumDisplayMonitors(NULL, NULL, mon_cb, (LPARAM)&f);
+    int32_t dx, dy;
+    uint16_t dw, dh;
+    if (yr_capture_display_rect(display, &dx, &dy, &dw, &dh)) {   /* (the capture's order: the viewer's index means it) */
+        f.r.left = dx; f.r.top = dy; f.r.right = dx + dw; f.r.bottom = dy + dh;
+        f.at = display + 1;
+    } else EnumDisplayMonitors(NULL, NULL, mon_cb, (LPARAM)&f);
     if (f.at <= display) return false;
     int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
     int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN), vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);

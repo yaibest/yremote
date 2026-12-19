@@ -3,7 +3,7 @@
  *   yremote-lab host  [--port 7200 --key K | --platform cfg.json] [--src synth|screen] [--size 1920x1080] [--fps 60]
  *                     [--motion 1] [--fec -1|0|1] [--seconds N] [--dir D] [--relays-only]
  *   yremote-lab view  [--connect 127.0.0.1:7200 --key K | --platform cfg.json --number N [--code C]] [--seconds N]
- *                     [--dir D] [--same-clock] [--relays-only]
+ *                     [--dir D] [--same-clock] [--relays-only] [--display-at T:N (another display T s after live)]
  *   yremote-lab netem --listen 7201 --to 7200 [--loss 2] [--delay 40] [--jitter 10] [--rate 20]
  *
  * A line every 2 s and a summary at the end; --same-clock (host and viewer on one machine): capture -> decoded too. */
@@ -183,6 +183,8 @@ static vstats VS;
 
 static void on_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
     (void)u;
+    static uint16_t lw, lh;   /* (the decoder's thread) a new picture size: printed (displays-check.sh reads it) */
+    if (pic->w != lw || pic->h != lh) { lw = pic->w; lh = pic->h; printf("lab view: picture %ux%u\n", lw, lh); fflush(stdout); }
     uv_mutex_lock(&VS.lock);
     if (VS.n < SAMPLES) {
         VS.decode[VS.n] = (float)((double)(m->t_decoded - m->t_recv) / 1000.0);
@@ -191,6 +193,15 @@ static void on_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
     }
     uv_mutex_unlock(&VS.lock);
     yr_vdec_release(pic);
+}
+
+static yr_viewer *VIEWER;
+static void on_displays(void *u) {
+    (void)u;
+    yr_display d[YR_DISPLAYS_MAX];
+    int cur = 0, n = VIEWER ? yr_viewer_displays(VIEWER, d, YR_DISPLAYS_MAX, &cur) : 0;
+    printf("lab view: displays %d, showing %d\n", n, cur);
+    fflush(stdout);
 }
 
 static void on_state(void *u, int st, const char *why) {
@@ -238,6 +249,7 @@ int lab_view(const lab_opts *o) {
     c.play_audio = o->play;
     c.hooks.file = file_ev;
     c.hooks.u = "lab view";
+    c.hooks.displays = on_displays;
     c.hooks.picture = on_picture;
     c.hooks.state = on_state;
     VS.total = yr_calloc(SAMPLES, sizeof(float));
@@ -247,6 +259,7 @@ int lab_view(const lab_opts *o) {
     char err[256] = "";
     yr_viewer *v = yr_viewer_open(&c, err, sizeof err);
     if (!v) { fprintf(stderr, "lab view: %s\n", err); return 2; }
+    VIEWER = v;
     uint64_t t0 = yr_now_us(), last = t0, t_live = 0;
     int warm = 0;
     uint64_t lb = 0, ld = 0, last_in = 0;
@@ -262,7 +275,18 @@ int lab_view(const lab_opts *o) {
             yr_viewer_input(v, &e);
             last_in = now;
         }
-        if (!t_live && yr_viewer_state(v) == YR_VS_LIVE) t_live = now;
+        if (!t_live && yr_viewer_state(v) == YR_VS_LIVE) {
+            t_live = now;
+            yr_display d[YR_DISPLAYS_MAX];
+            int cur = 0, n = yr_viewer_displays(v, d, YR_DISPLAYS_MAX, &cur);
+            printf("lab view: displays %d, showing %d\n", n, cur);
+        }
+        static bool switched;
+        if (o->display_at > 0 && t_live && !switched && now - t_live > (uint64_t)(o->display_at * 1e6)) {
+            switched = true;
+            printf("lab view: asking for display %d\n", o->display_to);
+            yr_viewer_display(v, o->display_to);
+        }
         static uint32_t file_id;
         if (o->send && t_live && !file_id && now - t_live > 500000u) {   /* (the files channel opens with the answer) */
             file_id = yr_viewer_send_file(v, o->send);
@@ -439,6 +463,7 @@ int main(int argc, char **argv) {
         else if (ARG("--pipe")) o.pipe = v;
         else if (ARG("--via")) o.via = v;
         else if (ARG("--send")) o.send = v;
+        else if (ARG("--display-at")) { o.display_at = atof(v); const char *c = strchr(v, ':'); o.display_to = c ? atoi(c + 1) : 1; }
         else if (ARG("--files-dir")) o.files_dir = v;
         else if (ARG("--platform")) o.platform = v;
         else if (ARG("--number")) o.number = strtoull(v, NULL, 10);

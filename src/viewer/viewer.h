@@ -35,6 +35,7 @@ typedef struct {
 typedef struct {
     void (*state)(void *u, int state, const char *why);
     void (*welcome)(void *u, const yr_welcome *w);
+    void (*displays)(void *u);       /* the host's displays changed (yr_viewer_displays has the new list) */
     /* a decoded picture: the callee owns pic (yr_vdec_release it) */
     void (*picture)(void *u, yr_vpic *pic, const yr_pic_meta *m);
     /* the host's clipboard text (len bytes, UTF-8 checked); on libnpf's thread */
@@ -72,6 +73,12 @@ int yr_viewer_state(yr_viewer *v);
 /* input (any thread): seq and ms are filled in here */
 void yr_viewer_input(yr_viewer *v, yr_input *e);
 void yr_viewer_view(yr_viewer *v, const yr_view *view);
+/* the host's displays as last told (at most max), the one shown in *current: their count (0 before the welcome) */
+int yr_viewer_displays(yr_viewer *v, yr_display *out, int max, int *current);
+/* show another of them (an index of that list); the host restarts its capture there */
+void yr_viewer_display(yr_viewer *v, int index);
+/* not in front: the host stops the picture, keeping this display (app.md "同时连多台") */
+void yr_viewer_pause(yr_viewer *v, bool pause);
 /* this side's clipboard text to the host (it takes it only with the clipboard granted) */
 void yr_viewer_clip(yr_viewer *v, const char *text, size_t len);
 

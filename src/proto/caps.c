@@ -192,7 +192,7 @@ static int displays_get(yyjson_val *a, yr_display *ds) {
         if (n == YR_DISPLAYS_MAX) break;
         if (!yyjson_is_obj(e)) continue;
         yr_display x = { 0 };
-        x.id = (uint8_t)int_get(e, "id", 0, YR_DISPLAYS_MAX - 1, 255);
+        x.id = (uint8_t)int_get(e, "id", 0, 250, 255);   /* (a display's own id, kept when others come and go) */
         x.x = (int32_t)int_get(e, "x", -100000, 100000, 0);
         x.y = (int32_t)int_get(e, "y", -100000, 100000, 0);
         x.w = (uint16_t)int_get(e, "w", 16, YR_DIM_MAX, 0);

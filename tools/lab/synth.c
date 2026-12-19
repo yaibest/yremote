@@ -4,6 +4,7 @@
 #include "lab.h"
 #include "base/util.h"
 #include "os/video.h"
+#include "os/time.h"
 
 #include <stdbool.h>
 #include <stdlib.h>
@@ -101,8 +102,19 @@ static void synth_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int
         }
 }
 
+/* more displays for the multi-display check (tools/lab/displays-check.sh): YREMOTE_LAB_DISPLAYS=N (1..3; the second
+ * 1280x720, the third 1024x768, each with its own title bar's color), YREMOTE_LAB_UNPLUG_S=T: after T seconds only the
+ * first is left (a display unplugged); YREMOTE_LAB_RESIZE_S=T: after T seconds the first is 1600x900 (a new resolution) */
+static bool lab_resized(uint64_t born) {
+    const char *r = getenv("YREMOTE_LAB_RESIZE_S");
+    return r && yr_now_us() - born > (uint64_t)atoi(r) * 1000000u;
+}
+static const struct { int w, h; uint8_t r, g, b; } extra[2] = { { 1280, 720, 170, 40, 40 }, { 1024, 768, 40, 140, 60 } };
+
 typedef struct {
     int w, h, motion;
+    int base_w, base_h, display;
+    uint64_t born;
     uv_thread_t t;
     uv_mutex_t lock;
     bool run;
@@ -129,6 +141,9 @@ static void synth_run(void *arg) {
         if (next > now) yr_sleep_us(next - now);
         else next = now;
         synth_paint(px, s->w, s->h, s->w * 4, seq, s->motion);
+        if (s->display > 0)   /* (another display: its title bar in its own color) */
+            for (int y = 0; y < 40 && y < s->h; y++)
+                for (int x = 0; x < s->w; x++) put(px + (size_t)y * s->w * 4 + (size_t)x * 4, extra[s->display - 1].r, extra[s->display - 1].g, extra[s->display - 1].b);
         void *img = imgs[seq % 4];
         if (img && yr_image_write(img, px, s->w * 4)) s->fn(s->u, img, yr_now_us());
     }
@@ -138,7 +153,10 @@ static void synth_run(void *arg) {
 
 static int y_start(yr_source *src, int display, uint16_t max_h, uint16_t fps, yr_source_fn fn, void *u, char *err, size_t cap) {
     synth *s = src->impl;
-    (void)display; (void)max_h; (void)err; (void)cap;
+    (void)max_h; (void)err; (void)cap;
+    s->display = display > 0 && display <= 2 ? display : 0;
+    s->w = s->display ? extra[s->display - 1].w : lab_resized(s->born) ? 1600 : s->base_w;
+    s->h = s->display ? extra[s->display - 1].h : lab_resized(s->born) ? 900 : s->base_h;
     s->fn = fn;
     s->u = u;
     s->fps = fps;
@@ -157,8 +175,16 @@ static void y_stop(yr_source *src) {
 static int y_displays(yr_source *src, yr_display *out, int max) {
     synth *s = src->impl;
     if (max < 1) return 0;
-    out[0] = (yr_display){ 0, 0, 0, (uint16_t)s->w, (uint16_t)s->h, 1, true };
-    return 1;
+    int n = getenv("YREMOTE_LAB_DISPLAYS") ? atoi(getenv("YREMOTE_LAB_DISPLAYS")) : 1;
+    n = n < 1 ? 1 : n > 3 ? 3 : n;
+    const char *u = getenv("YREMOTE_LAB_UNPLUG_S");
+    if (u && yr_now_us() - s->born > (uint64_t)atoi(u) * 1000000u) n = 1;
+    if (n > max) n = max;
+    bool rz = lab_resized(s->born);
+    out[0] = (yr_display){ 10, 0, 0, (uint16_t)(rz ? 1600 : s->base_w), (uint16_t)(rz ? 900 : s->base_h), 1, true };
+    for (int i = 1; i < n; i++)
+        out[i] = (yr_display){ (uint8_t)(10 + i), s->base_w + (i - 1) * 1280, 0, (uint16_t)extra[i - 1].w, (uint16_t)extra[i - 1].h, 1, false };
+    return n;
 }
 
 static void y_size(yr_source *src, uint16_t *w, uint16_t *h) {
@@ -170,9 +196,10 @@ static void y_size(yr_source *src, uint16_t *w, uint16_t *h) {
 yr_source *lab_synth_source(int w, int h, int motion) {
     yr_source *src = yr_calloc(1, sizeof *src);
     synth *s = yr_calloc(1, sizeof *s);
-    s->w = w;
-    s->h = h;
+    s->w = s->base_w = w;
+    s->h = s->base_h = h;
     s->motion = motion;
+    s->born = yr_now_us();
     uv_mutex_init(&s->lock);
     src->impl = s;
     src->start = y_start;

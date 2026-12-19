@@ -519,6 +519,25 @@ static void toolbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w)
             int i = c->view.view_only ? 0 : 1;
             if (kit_segmented(ui, "view-control", vc, 2, &i)) c->view.view_only = i == 0;
         }
+        /* the other computer's displays: a menu when it has more than one (the picture's input follows the one shown) */
+        yr_display ds[YR_DISPLAYS_MAX];
+        int cur = 0, nd = c->v && c->state == YR_VS_LIVE ? yr_viewer_displays(c->v, ds, YR_DISPLAYS_MAX, &cur) : 0;
+        c->view.display = (uint8_t)(cur >= 0 ? cur : 0);
+        static bool test_switched;   /* (tests: YREMOTE_TEST_DISPLAY=N: that display once live, as the menu does) */
+        if (!test_switched && nd > 1 && getenv("YREMOTE_TEST_DISPLAY")) { test_switched = true; yr_viewer_display(c->v, atoi(getenv("YREMOTE_TEST_DISPLAY")) - 1); }
+        if (nd > 1) {
+            static int test_open;   /* (tests: YREMOTE_TEST_MENU: the menu open, for its screenshot) */
+            if (getenv("YREMOTE_TEST_MENU") && test_open++ == 30) cui_popover_open(ui, "displays-menu");
+            char label[48];
+            yr_snprintf(label, sizeof label, S(STR_DISPLAY_N), cur + 1);
+            kit_dropdown(ui, "displays", .label = label, .tip = S(STR_DISPLAYS_TIP), .width = 240) {
+                for (int i = 0; i < nd; i++) {
+                    char item[96];
+                    yr_snprintf(item, sizeof item, S(STR_DISPLAY_ITEM), i + 1, (unsigned)ds[i].w, (unsigned)ds[i].h, ds[i].main ? S(STR_DISPLAY_MAIN) : "");
+                    if (kit_menu_item(ui, item, .checked = i == cur, .icon = CUI_ICON_MONITOR) && i != cur) yr_viewer_display(c->v, i);
+                }
+            }
+        }
         if (c->state == YR_VS_LIVE) {
             if (cui_icon_button(ui, CUI_ICON_CLIPBOARD, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM, .selected = A.clip_on,
                                 .tooltip = S(STR_CLIP_SYNC)))

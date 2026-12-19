@@ -58,6 +58,13 @@ struct yr_viewer {
     uint64_t reask_at;
     int reask_n;
     uint64_t last_rx_us;             /* bytes from the host last (channel or media): 5 s of nothing shows "reconnecting" */
+    /* the host's displays (its welcome, then its displays messages) and the one shown, by index and id */
+    yr_display disp[YR_DISPLAYS_MAX];
+    int ndisp, disp_cur;
+    uint32_t disp_gen;               /* bumped at each list the host sends */
+    bool disp_tell;                  /* a new list: hooks.displays to be called (outside the lock) */
+    uint8_t disp_id;
+    bool paused;
     bool stalled;
     bool told;                       /* hooks.state has the state as it is */
     uint32_t files;                  /* the host's files channel (files granted) */
@@ -227,6 +234,11 @@ static void hook_answered(void *u, uint32_t service, int rc, uint32_t channel, c
     if (service == v->service) {
         if (ok) {
             v->chan = channel;
+            memcpy(v->disp, w.displays, sizeof w.displays);   /* (the host starts on its main display) */
+            v->ndisp = w.ndisplays;
+            v->disp_cur = 0;
+            for (int i = 0; i < w.ndisplays; i++) if (w.displays[i].main) v->disp_cur = i;
+            v->disp_id = v->ndisp ? v->disp[v->disp_cur].id : 0;
             v->reask_n = 0;
             v->last_rx_us = yr_now_us();
             v->stalled = false;
@@ -265,6 +277,22 @@ static int on_main(void *u, const yr_msg *m) {
         service_reset(v);
         reask_later(v, "the host is updating");
     } else if (m->type == YR_MSG_BYE) set_state(v, YR_VS_CLOSED, "the host ended it");
+    if (m->type == YR_MSG_DISPLAYS) {   /* (the host's displays changed: the one shown found again by its id, as the host does;
+                                         * on_main runs under v->lock: the hook is told after it, in hook_channel_data) */
+        yr_display d[YR_DISPLAYS_MAX];
+        int n = 0;
+        if (yr_displays_parse((const char *)m->body, m->len, d, &n) && n > 0) {
+            int to = 0;
+            for (int i = 0; i < n; i++) if (d[i].main) to = i;
+            for (int i = 0; i < n; i++) if (d[i].id == v->disp_id) to = i;
+            memcpy(v->disp, d, sizeof d);
+            v->ndisp = n;
+            v->disp_cur = to;
+            v->disp_id = d[to].id;
+            v->disp_gen++;
+            v->disp_tell = true;
+        }
+    }
     if (m->type == YR_MSG_CLIP_TEXT && m->len && m->len <= YR_CLIP_INLINE && yr_utf8_valid((const char *)m->body, m->len) &&
         v->cfg.hooks.clip)
         v->cfg.hooks.clip(v->cfg.hooks.u, (const char *)m->body, m->len);
@@ -324,7 +352,10 @@ static void hook_channel_data(void *u, uint32_t channel, const void *buf, size_t
         if (v->stalled) { v->stalled = false; if (v->state == YR_VS_CONNECTING && v->chan) set_state(v, YR_VS_LIVE, NULL); }
         if (yr_msg_feed(&v->main_rd, buf, len, on_main, v) < 0) set_state(v, YR_VS_CLOSED, "bad messages");
     }
+    bool tell = v->disp_tell;
+    v->disp_tell = false;
     uv_mutex_unlock(&v->lock);
+    if (tell && v->cfg.hooks.displays) v->cfg.hooks.displays(v->cfg.hooks.u);
 }
 
 static void hook_channel_closed(void *u, uint32_t channel) {
@@ -665,6 +696,37 @@ void yr_viewer_view(yr_viewer *v, const yr_view *view) {
     uv_mutex_unlock(&v->lock);
     size_t k = yr_msg_put(buf, sizeof buf, YR_MSG_VIEW, 0, js, n);
     if (k && ch) yr_node_send(v->node, ch, buf, k);
+}
+
+int yr_viewer_displays(yr_viewer *v, yr_display *out, int max, int *current) {
+    uv_mutex_lock(&v->lock);
+    int n = v->ndisp < max ? v->ndisp : max;
+    if (n > 0) memcpy(out, v->disp, (size_t)n * sizeof out[0]);
+    if (current) *current = v->disp_cur;
+    uv_mutex_unlock(&v->lock);
+    return n;
+}
+
+static void view_send(yr_viewer *v) {
+    uv_mutex_lock(&v->lock);
+    yr_view vw = { (uint8_t)v->disp_cur, 0, 0, true, v->paused };
+    uv_mutex_unlock(&v->lock);
+    yr_viewer_view(v, &vw);
+}
+
+void yr_viewer_display(yr_viewer *v, int index) {
+    uv_mutex_lock(&v->lock);
+    bool ok = index >= 0 && index < v->ndisp;
+    if (ok) { v->disp_cur = index; v->disp_id = v->disp[index].id; }
+    uv_mutex_unlock(&v->lock);
+    if (ok) view_send(v);
+}
+
+void yr_viewer_pause(yr_viewer *v, bool pause) {
+    uv_mutex_lock(&v->lock);
+    v->paused = pause;
+    uv_mutex_unlock(&v->lock);
+    view_send(v);
 }
 
 void yr_viewer_clip(yr_viewer *v, const char *text, size_t len) {

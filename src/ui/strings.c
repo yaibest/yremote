@@ -168,6 +168,10 @@ static const char *const en[STR_COUNT] = {
     [STR_LINK_WAITING] = "Allow it in the browser: the page shows %s",
     [STR_PW_LOGIN] = "Log in with a password",
     [STR_LINK_OPEN_AGAIN] = "Open the page again",
+    [STR_DISPLAY_N] = "Display %d",
+    [STR_DISPLAY_ITEM] = "Display %d · %u×%u%s",
+    [STR_DISPLAY_MAIN] = " · main",
+    [STR_DISPLAYS_TIP] = "Which of its displays to show",
 };
 
 static const char *const zh[STR_COUNT] = {
@@ -335,6 +339,10 @@ static const char *const zh[STR_COUNT] = {
     [STR_LINK_WAITING] = "在浏览器里允许：页面上显示的是 %s",
     [STR_PW_LOGIN] = "用密码登录",
     [STR_LINK_OPEN_AGAIN] = "再打开一次页面",
+    [STR_DISPLAY_N] = "显示器 %d",
+    [STR_DISPLAY_ITEM] = "显示器 %d · %u×%u%s",
+    [STR_DISPLAY_MAIN] = " · 主屏",
+    [STR_DISPLAYS_TIP] = "看对方的哪块屏幕",
 };
 
 static const char *const *table = en;

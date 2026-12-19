@@ -75,13 +75,26 @@ static SCShareableContent *content_now(NSError **err) {
     return content;
 }
 
+/* the displays in CGGetActiveDisplayList's order: the one the injection counts by (inject_mac.c display_point), so a
+ * viewer's display index means the same display for the picture and for the input */
+static NSArray<SCDisplay *> *in_order(SCShareableContent *c) {
+    CGDirectDisplayID ids[16];
+    uint32_t n = 0;
+    if (CGGetActiveDisplayList(16, ids, &n) != kCGErrorSuccess) return c.displays;
+    NSMutableArray<SCDisplay *> *out = [NSMutableArray array];
+    for (uint32_t i = 0; i < n; i++)
+        for (SCDisplay *d in c.displays) if (d.displayID == ids[i]) [out addObject:d];
+    for (SCDisplay *d in c.displays) if (![out containsObject:d]) [out addObject:d];   /* (one CG did not list: last) */
+    return out;
+}
+
 int yr_capture_displays(yr_capture_display *out, int max) {
     @autoreleasepool {
         SCShareableContent *c = content_now(NULL);
         if (!c) return -1;
         int n = 0;
         CGDirectDisplayID mainid = CGMainDisplayID();
-        for (SCDisplay *d in c.displays) {
+        for (SCDisplay *d in in_order(c)) {
             if (n == max) break;
             CGDisplayModeRef mode = CGDisplayCopyDisplayMode(d.displayID);
             int pw = mode ? (int)CGDisplayModeGetPixelWidth(mode) : (int)d.width;
@@ -106,12 +119,12 @@ yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture
     @autoreleasepool {
         NSError *e = nil;
         SCShareableContent *c = content_now(&e);
-        if (!c || (int)c.displays.count <= index || index < 0) {
+        if (!c || (int)in_order(c).count <= index || index < 0) {
             yr_snprintf(err, errcap, "%s", c ? "no such display" : e ? e.localizedDescription.UTF8String
                                                                      : "Screen Recording is not allowed for this app");
             return NULL;
         }
-        SCDisplay *d = c.displays[(NSUInteger)index];
+        SCDisplay *d = in_order(c)[(NSUInteger)index];
         CGDisplayModeRef mode = CGDisplayCopyDisplayMode(d.displayID);
         int pw = mode ? (int)CGDisplayModeGetPixelWidth(mode) : (int)d.width * 2;
         int ph = mode ? (int)CGDisplayModeGetPixelHeight(mode) : (int)d.height * 2;

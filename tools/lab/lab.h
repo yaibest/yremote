@@ -24,6 +24,8 @@ typedef struct {
     const char *pipe;                /* agent: the service's pipe */
     const char *via;                 /* view: through this service's pipe for windows (its libnpf instance) */
     const char *send, *files_dir;    /* view: a file to send; where received files go (NULL: downloads) */
+    double display_at;               /* view: at this second after live, show display display_to (0: never) */
+    int display_to;
     bool audio, play;                /* host: the tone as sound; view: want sound, and play it */
     double outage_at, outage_for;    /* netem: seconds after its start, nothing passes for outage_for seconds */
     bool spawn;                      /* service: start the agent itself */
