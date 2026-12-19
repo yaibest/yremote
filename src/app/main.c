@@ -609,8 +609,13 @@ static void content(cui_ctx *ui, float w, float h) {
             cui_text(ui, c->name);
             char line[256];
             if (c->state == YR_VS_LIVE)
-                yr_snprintf(line, sizeof line, "%s · RTT %d ms · %.1f ms", path_text(st.path), st.rtt_ms > 0 ? st.rtt_ms : 0,
-                            c->view.last_total_ms);
+            {
+                /* (capture -> decoded holds only on one clock, this computer's own: two computers' clocks differ) */
+                double tot = c->view.last_total_ms;
+                if (tot > 0 && tot < 2000)
+                    yr_snprintf(line, sizeof line, "%s · RTT %d ms · %.1f ms", path_text(st.path), st.rtt_ms > 0 ? st.rtt_ms : 0, tot);
+                else yr_snprintf(line, sizeof line, "%s · RTT %d ms", path_text(st.path), st.rtt_ms > 0 ? st.rtt_ms : 0);
+            }
             else yr_snprintf(line, sizeof line, "%s %s", state_text(c), c->why);
             cui_secondary(ui, line);
             uv_mutex_lock(&A.prompt_lock);
