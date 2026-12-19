@@ -118,6 +118,14 @@ bool yr_image_write(void *image, const uint8_t *bgra, int stride) {
     return true;
 }
 
+bool yr_image_size(void *image, int *w, int *h) {
+    yr_win_image *im = image;
+    if (!im || !im->w || !im->h) return false;
+    *w = im->w;
+    *h = im->h;
+    return true;
+}
+
 void yr_image_release(void *image) {
     yr_win_image *im = image;
     if (!im) return;

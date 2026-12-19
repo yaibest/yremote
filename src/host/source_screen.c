@@ -11,10 +11,16 @@ typedef struct {
     uint16_t w, h;
 } screen;
 
-static int s_start(yr_source *s, int display, uint16_t max_h, uint16_t fps, yr_source_fn fn, void *u, char *err, size_t cap) {
+static int s_start(yr_source *s, int display, uint16_t max_w, uint16_t max_h, uint16_t fps, yr_source_fn fn, void *u, char *err,
+                   size_t cap) {
     screen *x = s->impl;
-    x->cap = yr_capture_start(display, max_h, fps, (yr_capture_fn)fn, u, &x->w, &x->h, err, cap);
+    x->cap = yr_capture_start(display, max_w, max_h, fps, (yr_capture_fn)fn, u, &x->w, &x->h, err, cap);
     return x->cap ? 0 : -1;
+}
+
+static int s_resize(yr_source *s, uint16_t max_w, uint16_t max_h) {
+    screen *x = s->impl;
+    return x->cap ? yr_capture_resize(x->cap, max_w, max_h, &x->w, &x->h) : -1;
 }
 
 static void s_stop(yr_source *s) {
@@ -57,6 +63,7 @@ yr_source *yr_source_screen(void) {
     yr_source *s = yr_calloc(1, sizeof *s);
     s->impl = yr_calloc(1, sizeof(screen));
     s->start = s_start;
+    s->resize = s_resize;
     s->stop = s_stop;
     s->displays = s_displays;
     s->size = s_size;

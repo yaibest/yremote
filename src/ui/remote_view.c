@@ -3,6 +3,7 @@
 #include "os/wake.h"
 
 #include "base/util.h"
+#include "base/codec.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -89,8 +90,33 @@ static void paint_pic(cui_ctx *ui, cui_rect rect, void *user) {
         cui_draw_rect_border(ui, rect, CUI_CORNERS(0), CUI_RGBA(0x00000000), p->ring, 2);
 }
 
+#define AREA_SETTLE_S 0.4   /* a window being resized: its size told once it stood this long */
+
+/* the picture area in this screen's pixels, told to the host when it settled and moved enough (the host fits its
+ * capture into it, never larger than its display: a sharp picture with the bits spent where they show) */
+static void area_tell(cui_ctx *ui, yr_remote_view *v, float width, float height) {
+    if (!v->v) return;
+    float s = cui_dpi_scale(ui) > 0 ? cui_dpi_scale(ui) : 1;
+    uint16_t w = YR_DIM_MAX, h = YR_DIM_MAX;   /* (1:1: the display's own) */
+    if (v->fit) {
+        float fw = width * s, fh = height * s;
+        w = (uint16_t)(fw < 16 ? 16 : fw > YR_DIM_MAX - 1 ? YR_DIM_MAX - 1 : fw);
+        h = (uint16_t)(fh < 16 ? 16 : fh > YR_DIM_MAX - 1 ? YR_DIM_MAX - 1 : fh);
+    }
+    double now = cui_time(ui);
+    if (w != v->pend_w || h != v->pend_h) { v->pend_w = w; v->pend_h = h; v->pend_t = now; }
+    if (now - v->pend_t < AREA_SETTLE_S) { cui_request_wakeup(ui, (float)AREA_SETTLE_S); return; }
+    bool moved = !v->sent_w || (w >= YR_DIM_MAX) != (v->sent_w >= YR_DIM_MAX) ||
+                 abs((int)w - v->sent_w) * 100 > v->sent_w * 4 || abs((int)h - v->sent_h) * 100 > v->sent_h * 4;
+    if (!moved) return;
+    v->sent_w = w;
+    v->sent_h = h;
+    yr_viewer_size(v->v, w, h);
+}
+
 void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float height) {
     take(ui, v);
+    area_tell(ui, v, width, height);
     cui_texture t = v->tex[v->ti] ? v->tex[v->ti] : v->soft;
     if (!t || !v->w || !v->h) {
         cui_skeleton(ui, CUI_PX(width), height);   /* (no picture yet: a placeholder, never a blank frame) */

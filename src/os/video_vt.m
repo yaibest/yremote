@@ -365,6 +365,13 @@ bool yr_image_write(void *image, const uint8_t *bgra, int stride) {
     return true;
 }
 
+bool yr_image_size(void *image, int *w, int *h) {
+    if (!image) return false;
+    *w = (int)CVPixelBufferGetWidth((CVPixelBufferRef)image);
+    *h = (int)CVPixelBufferGetHeight((CVPixelBufferRef)image);
+    return true;
+}
+
 void yr_image_release(void *image) {
     if (image) CVPixelBufferRelease((CVPixelBufferRef)image);
 }

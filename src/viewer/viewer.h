@@ -79,6 +79,10 @@ int yr_viewer_displays(yr_viewer *v, yr_display *out, int max, int *current);
 void yr_viewer_display(yr_viewer *v, int index);
 /* not in front: the host stops the picture, keeping this display (app.md "同时连多台") */
 void yr_viewer_pause(yr_viewer *v, bool pause);
+/* the picture area here in pixels (the window's points times its screen's scale): the host fits its capture into it,
+ * never larger than its display's own; 0 x 0 not said; YR_DIM_MAX x YR_DIM_MAX the display's own size (1:1). Sent when
+ * it changed */
+void yr_viewer_size(yr_viewer *v, uint16_t w, uint16_t h);
 /* this side's clipboard text to the host (it takes it only with the clipboard granted) */
 void yr_viewer_clip(yr_viewer *v, const char *text, size_t len);
 

@@ -77,6 +77,8 @@ void yr_vdec_close(yr_vdec *d);
 /* an image of w x h from BGRA pixels (stride bytes a row), the caller's reference: release with yr_image_release */
 void *yr_image_from_bgra(const uint8_t *bgra, int w, int h, int stride);
 void yr_image_release(void *image);
+/* a captured or made image's size (a picture from before a resize is told apart by it): false when unknown */
+bool yr_image_size(void *image, int *w, int *h);
 /* new pixels into an image made by yr_image_from_bgra (same size): false when it is not one */
 bool yr_image_write(void *image, const uint8_t *bgra, int stride);
 

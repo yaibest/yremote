@@ -207,9 +207,9 @@ static DWORD WINAPI cap_thread(LPVOID p) {
     return 0;
 }
 
-yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture_fn fn, void *u, uint16_t *w, uint16_t *h,
+yr_capture *yr_capture_start(int index, uint16_t max_w, uint16_t max_h, uint16_t fps, yr_capture_fn fn, void *u, uint16_t *w, uint16_t *h,
                              char *err, size_t errcap) {
-    (void)max_h;
+    (void)max_w; (void)max_h;   /* (not scaled here yet: the display's own size; docs/blockers.md) */
     if (!yr_win_device()) { yr_snprintf(err, errcap, "no D3D11 device"); return NULL; }
     yr_win_follow_input_desktop();
     yr_capture *c = yr_calloc(1, sizeof *c);
@@ -225,6 +225,12 @@ yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture
     c->thread = CreateThread(NULL, 0, cap_thread, c, 0, NULL);
     if (!c->thread) { yr_snprintf(err, errcap, "no capture thread"); yr_capture_stop(c); return NULL; }
     return c;
+}
+
+/* (DXGI's duplication gives the display's own size: no scaling here yet) */
+int yr_capture_resize(yr_capture *c, uint16_t max_w, uint16_t max_h, uint16_t *w, uint16_t *h) {
+    (void)c; (void)max_w; (void)max_h; (void)w; (void)h;
+    return -1;
 }
 
 void yr_capture_stop(yr_capture *c) {

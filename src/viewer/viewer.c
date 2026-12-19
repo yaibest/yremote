@@ -65,6 +65,7 @@ struct yr_viewer {
     bool disp_tell;                  /* a new list: hooks.displays to be called (outside the lock) */
     uint8_t disp_id;
     bool paused;
+    uint16_t want_w, want_h;        /* (under lock) the picture area asked for: yr_viewer_size */
     bool stalled;
     bool told;                       /* hooks.state has the state as it is */
     uint32_t files;                  /* the host's files channel (files granted) */
@@ -84,6 +85,8 @@ struct yr_viewer {
 #define REASK_MAX_MS 5000
 #define STALL_US 5000000u
 #define GONE_US 8000000u                 /* (the host drops a viewer after 5 s of silence: host.c) */
+
+static void view_send(yr_viewer *v);
 
 static void set_state(yr_viewer *v, int st, const char *why) {
     if (v->state != st || strcmp(v->why, why ? why : "")) v->told = false;   /* (told by the decode thread's loop) */
@@ -254,7 +257,9 @@ static void hook_answered(void *u, uint32_t service, int rc, uint32_t channel, c
     int st = v->state;
     char why2[200];
     yr_snprintf(why2, sizeof why2, "%s", v->why);
+    bool sized = ok && service == v->service && v->want_w && v->want_h;
     uv_mutex_unlock(&v->lock);
+    if (sized) view_send(v);   /* (the picture area said before the channel was there: the host fits to it now) */
     if (ok && v->cfg.hooks.welcome) v->cfg.hooks.welcome(v->cfg.hooks.u, &w);
     if (v->cfg.hooks.state) v->cfg.hooks.state(v->cfg.hooks.u, st, why2);
 }
@@ -709,7 +714,7 @@ int yr_viewer_displays(yr_viewer *v, yr_display *out, int max, int *current) {
 
 static void view_send(yr_viewer *v) {
     uv_mutex_lock(&v->lock);
-    yr_view vw = { (uint8_t)v->disp_cur, 0, 0, true, v->paused };
+    yr_view vw = { (uint8_t)v->disp_cur, v->want_w, v->want_h, true, v->paused };
     uv_mutex_unlock(&v->lock);
     yr_viewer_view(v, &vw);
 }
@@ -720,6 +725,15 @@ void yr_viewer_display(yr_viewer *v, int index) {
     if (ok) { v->disp_cur = index; v->disp_id = v->disp[index].id; }
     uv_mutex_unlock(&v->lock);
     if (ok) view_send(v);
+}
+
+void yr_viewer_size(yr_viewer *v, uint16_t w, uint16_t h) {
+    uv_mutex_lock(&v->lock);
+    bool same = v->want_w == w && v->want_h == h;
+    v->want_w = w;
+    v->want_h = h;
+    uv_mutex_unlock(&v->lock);
+    if (!same) view_send(v);
 }
 
 void yr_viewer_pause(yr_viewer *v, bool pause) {

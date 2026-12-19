@@ -21,8 +21,12 @@
 /* a source of pictures: the screen (os/capture_*), or the lab's synthetic one */
 typedef void (*yr_source_fn)(void *u, void *image, uint64_t t_capture);   /* image: the system's, lent for the call */
 typedef struct yr_source {
-    /* starts sending pictures of display `display` at most max_h tall and fps a second; 0, or -1 (err) */
-    int (*start)(struct yr_source *s, int display, uint16_t max_h, uint16_t fps, yr_source_fn fn, void *u, char *err, size_t cap);
+    /* starts sending pictures of display `display` fitted into max_w x max_h (0: no limit that way) and fps a second;
+     * 0, or -1 (err) */
+    int (*start)(struct yr_source *s, int display, uint16_t max_w, uint16_t max_h, uint16_t fps, yr_source_fn fn, void *u,
+                 char *err, size_t cap);
+    /* the running source fitted into another box, without a restart: 0, or -1 (NULL, or it cannot: stopped and started) */
+    int (*resize)(struct yr_source *s, uint16_t max_w, uint16_t max_h);
     void (*stop)(struct yr_source *s);
     int (*displays)(struct yr_source *s, yr_display *out, int max);
     /* the size of the pictures sent since the last start */

@@ -151,9 +151,10 @@ static void synth_run(void *arg) {
     free(px);
 }
 
-static int y_start(yr_source *src, int display, uint16_t max_h, uint16_t fps, yr_source_fn fn, void *u, char *err, size_t cap) {
+static int y_start(yr_source *src, int display, uint16_t max_w, uint16_t max_h, uint16_t fps, yr_source_fn fn, void *u, char *err,
+                   size_t cap) {
     synth *s = src->impl;
-    (void)max_h; (void)err; (void)cap;
+    (void)max_w; (void)max_h; (void)err; (void)cap;
     s->display = display > 0 && display <= 2 ? display : 0;
     s->w = s->display ? extra[s->display - 1].w : lab_resized(s->born) ? 1600 : s->base_w;
     s->h = s->display ? extra[s->display - 1].h : lab_resized(s->born) ? 900 : s->base_h;

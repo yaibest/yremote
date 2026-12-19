@@ -27,9 +27,13 @@ bool yr_capture_display_rect(int index, int32_t *x, int32_t *y, uint16_t *w, uin
 
 typedef void (*yr_capture_fn)(void *u, void *image, uint64_t t_capture);   /* image lent for the call */
 typedef struct yr_capture yr_capture;
-/* index into yr_capture_displays' list; the pictures at most max_h tall (the aspect kept); NULL and why in err */
-yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture_fn fn, void *u, uint16_t *w, uint16_t *h,
-                             char *err, size_t errcap);
+/* index into yr_capture_displays' list; the pictures fitted into max_w x max_h (the aspect kept, never larger than
+ * the display's pixels; 0 for either: no limit that way); NULL and why in err */
+yr_capture *yr_capture_start(int index, uint16_t max_w, uint16_t max_h, uint16_t fps, yr_capture_fn fn, void *u, uint16_t *w,
+                             uint16_t *h, char *err, size_t errcap);
+/* the running capture fitted into another box (a viewer's window changed), the stream kept: 0 and the new size, or -1
+ * when this system cannot (then stop and start again) */
+int yr_capture_resize(yr_capture *c, uint16_t max_w, uint16_t max_h, uint16_t *w, uint16_t *h);
 void yr_capture_stop(yr_capture *c);
 
 #endif

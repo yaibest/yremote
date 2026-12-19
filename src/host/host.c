@@ -53,6 +53,7 @@ typedef struct conn {
     uint16_t w, h;
     yr_ltr ltr;
     bool paused;
+    uint16_t want_w, want_h;        /* its picture area in pixels (YR_MSG_VIEW): 0 not said, YR_DIM_MAX the display's own */
     uint8_t display;                /* its display: an index into the list last sent (h->disp) */
     uint8_t display_id;             /* that display's id, to find it again when the list changes */
     yr_tier_params tier;
@@ -86,6 +87,8 @@ struct yr_host {
     int src_display;
     uint16_t src_w, src_h;
     bool src_restart;               /* the source's display changed its size: start it again (source_apply) */
+    uint16_t box_w, box_h;          /* the box the source is fitted into now (pick_box) */
+    uint64_t box_at;                /* when it last changed: not more often than BOX_EVERY_US */
     /* the displays, as last told to the viewers: compared every DISP_EVERY_US while someone watches (hot plugging, a
      * new resolution) */
     yr_display disp[YR_DISPLAYS_MAX];
@@ -263,10 +266,12 @@ static bool disp_same(const yr_display *a, int na, const yr_display *b, int nb);
 static void on_picture(void *u, void *image, uint64_t t_capture) {
     yr_host *h = u;
     uint64_t now = yr_now_us();
+    int iw = 0, ih = 0;   /* (a picture from before a resize, or after one before encoder_fit: not for that encoder) */
+    bool sized = yr_image_size(image, &iw, &ih);
     for (int i = 0; i < YR_HOST_CONNS; i++) {
         conn *c = &h->conns[i];
         uv_mutex_lock(&h->lock);
-        bool go = c->live && !c->dead && !c->paused && c->enc && c->display == h->src_display;
+        bool go = c->live && !c->dead && !c->paused && c->enc && c->display == h->src_display && (!sized || (iw == c->w && ih == c->h));
         /* the tier's frame rate, when below the source's: on a running beat (a picture arriving a little early is not
          * skipped, so the source's own jitter costs no frames) */
         uint16_t src_fps = h->cfg.max_fps ? h->cfg.max_fps : 60;
@@ -294,6 +299,40 @@ static void on_picture(void *u, void *image, uint64_t t_capture) {
     }
 }
 
+#define BOX_LEGACY_H 1440          /* a viewer that says no size: the pictures at most this tall (as before) */
+#define BOX_MIN_H 480              /* a smaller window still gets this many rows (scaled up there, not a smudge) */
+#define BOX_EVERY_US 1500000u      /* the box follows a window at most this often (each change costs a key frame) */
+
+/* the box the pictures are fitted into for the viewers watching display d (with the engine's lock): the largest picture
+ * area among them, in their pixels; "1:1" (YR_DIM_MAX) the display's own; none said: BOX_LEGACY_H tall. The capture
+ * never scales up (a 4K panel shown at "looks like 1080p" to a window of 1500 x 850 pixels: 1500 x 844, not 2560 x 1440
+ * shrunk again there, 2026-12-19) */
+static void pick_box(yr_host *h, int d, uint16_t *bw, uint16_t *bh) {
+    uint32_t w = 0, hh = 0;
+    bool any = false, native = false;
+    for (int i = 0; i < YR_HOST_CONNS; i++) {
+        conn *c = &h->conns[i];
+        if (!c->live || c->dead || c->paused || c->display != d || !c->want_w || !c->want_h) continue;
+        any = true;
+        if (c->want_w >= YR_DIM_MAX || c->want_h >= YR_DIM_MAX) native = true;
+        if (c->want_w > w) w = c->want_w;
+        if (c->want_h > hh) hh = c->want_h;
+    }
+    if (!any) { *bw = 0; *bh = BOX_LEGACY_H; return; }
+    if (native) { *bw = 0; *bh = 0; return; }
+    if (hh < BOX_MIN_H) { w = w * BOX_MIN_H / (hh ? hh : 1); hh = BOX_MIN_H; }
+    *bw = (uint16_t)(w > YR_DIM_MAX ? YR_DIM_MAX : w);
+    *bh = (uint16_t)hh;
+}
+
+/* the box moved enough to be worth a key frame: 8 % either way, or to or from no limit */
+static bool box_moved(uint16_t aw, uint16_t ah, uint16_t bw, uint16_t bh) {
+    if ((aw == 0) != (bw == 0) || (ah == 0) != (bh == 0)) return true;
+    if (aw && (aw > bw ? aw - bw : bw - aw) * 100 > (uint32_t)aw * 8) return true;
+    if (ah && (ah > bh ? ah - bh : bh - ah) * 100 > (uint32_t)ah * 8) return true;
+    return false;
+}
+
 /* The source runs while anyone watches; restarted for another display. Started and stopped with the engine's lock
  * let go (its pictures take that lock: a stop that waits for them would wait for ever); src_lock keeps the starts and
  * stops in order. */
@@ -305,11 +344,32 @@ static void source_apply(yr_host *h) {
         if (h->conns[i].live && !h->conns[i].dead && !h->conns[i].paused) { want = h->conns[i].display; break; }
     bool running = h->src_running;
     int display = h->src_display;
+    uint16_t bw = 0, bh = 0;
+    if (want >= 0) pick_box(h, want, &bw, &bh);
+    uint64_t now = yr_now_us();
+    bool reshape = running && want == display && !h->src_restart && box_moved(h->box_w, h->box_h, bw, bh) &&
+                   now - h->box_at >= BOX_EVERY_US;
+    uv_mutex_unlock(&h->lock);
+    if (reshape) {   /* (a viewer's window changed: the same stream fitted again, else started again below) */
+        uint16_t w = 0, hh = 0;
+        bool ok = h->src->resize && h->src->resize(h->src, bw, bh) == 0;
+        if (ok) h->src->size(h->src, &w, &hh);
+        uv_mutex_lock(&h->lock);
+        h->box_w = bw;
+        h->box_h = bh;
+        h->box_at = now;
+        if (ok) { h->src_w = w; h->src_h = hh; }
+        else h->src_restart = true;
+        uv_mutex_unlock(&h->lock);
+        if (ok) fprintf(stderr, "yremote host: the picture fitted to %ux%u (the viewers' box %ux%u)\n", w, hh, bw, bh);
+    }
+    uv_mutex_lock(&h->lock);
+    bool restart = h->src_restart;
     uv_mutex_unlock(&h->lock);
     if (want < 0 && running) {
         h->src->stop(h->src);
         running = false;
-    } else if (want >= 0 && (!running || want != display || h->src_restart)) {
+    } else if (want >= 0 && (!running || want != display || restart)) {
         h->src_restart = false;
         if (running) h->src->stop(h->src);
         char err[160] = "";
@@ -318,11 +378,16 @@ static void source_apply(yr_host *h) {
         uv_mutex_lock(&h->lock);
         h->src_display = want;   /* (before the first picture comes) */
         uv_mutex_unlock(&h->lock);
-        running = h->src->start(h->src, want, 1440, fps, on_picture, h, err, sizeof err) == 0;
+        uv_mutex_lock(&h->lock);
+        h->box_w = bw;
+        h->box_h = bh;
+        h->box_at = now;
+        uv_mutex_unlock(&h->lock);
+        running = h->src->start(h->src, want, bw, bh, fps, on_picture, h, err, sizeof err) == 0;
         if (!running) {   /* (once more after a moment: ScreenCaptureKit fails now and then just after a wake or a grant) */
             fprintf(stderr, "yremote host: the source did not start: %s (trying again)\n", err);
             yr_sleep_us(400000);
-            running = h->src->start(h->src, want, 1440, fps, on_picture, h, err, sizeof err) == 0;
+            running = h->src->start(h->src, want, bw, bh, fps, on_picture, h, err, sizeof err) == 0;
         }
         if (!running) fprintf(stderr, "yremote host: the source did not start: %s\n", err);
         else h->src->size(h->src, &w, &hh);
@@ -410,6 +475,8 @@ static int on_main(void *u, const yr_msg *m) {
         if (yr_view_parse((const char *)m->body, m->len, &v)) {
             bool was = c->paused;
             c->paused = v.pause;
+            c->want_w = v.w;   /* (the source follows at the next tick: pick_box) */
+            c->want_h = v.h;
             if (v.display < h->ndisp && v.display != c->display) {   /* (another display: a refresh at its first picture) */
                 c->display = v.display;
                 c->display_id = h->disp[v.display].id;
@@ -938,8 +1005,10 @@ static void displays_check(yr_host *h, uint64_t now) {
         c->display = (uint8_t)to;
         c->display_id = d[to].id;
     }
-    for (int k = 0; k < n; k++)   /* (the display the source shows: its size changed?) */
-        if (k == h->src_display && (d[k].w != h->src_w || d[k].h != h->src_h)) resized = true;
+    for (int k = 0; k < n; k++)   /* (the display the source shows: its own size changed? the capture may be scaled) */
+        if (k == h->src_display)
+            for (int j = 0; j < h->ndisp; j++)
+                if (h->disp[j].id == d[k].id && (h->disp[j].w != d[k].w || h->disp[j].h != d[k].h)) resized = true;
     memcpy(h->disp, d, sizeof d);
     h->ndisp = n;
     if (resized) h->src_restart = true;

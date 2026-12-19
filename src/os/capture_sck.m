@@ -62,7 +62,31 @@
 
 struct yr_capture {
     YRCapture *obj;   /* (ARC: kept by this struct through a retained bridge) */
+    int pw, ph;       /* the display's pixels */
+    uint16_t fps;
 };
+
+/* the display's pw x ph fitted into max_w x max_h (0: no limit that way), never larger, even */
+static void fit_box(int pw, int ph, uint16_t max_w, uint16_t max_h, int *w, int *h) {
+    double k = 1;
+    if (max_w && pw > max_w) k = (double)max_w / pw;
+    if (max_h && ph * k > max_h) k = (double)max_h / ph;
+    *w = (int)(pw * k) & ~1;
+    *h = (int)(ph * k) & ~1;
+    if (*w < 2) *w = 2;
+    if (*h < 2) *h = 2;
+}
+
+static SCStreamConfiguration *config_for(int w, int h, uint16_t fps) {
+    SCStreamConfiguration *cfg = [SCStreamConfiguration new];
+    cfg.width = (size_t)w;
+    cfg.height = (size_t)h;
+    cfg.minimumFrameInterval = CMTimeMake(1, fps ? fps : 60);
+    cfg.pixelFormat = kCVPixelFormatType_32BGRA;
+    cfg.queueDepth = 4;
+    cfg.showsCursor = NO;   /* (input.md: the viewer draws the pointer) */
+    return cfg;
+}
 
 static SCShareableContent *content_now(NSError **err) {
     __block SCShareableContent *content = nil;
@@ -128,8 +152,8 @@ int yr_capture_displays(yr_capture_display *out, int max) {
     return n;
 }
 
-yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture_fn fn, void *u, uint16_t *w, uint16_t *h,
-                             char *err, size_t errcap) {
+yr_capture *yr_capture_start(int index, uint16_t max_w, uint16_t max_h, uint16_t fps, yr_capture_fn fn, void *u, uint16_t *w,
+                             uint16_t *h, char *err, size_t errcap) {
     @autoreleasepool {
         NSError *e = nil;
         SCShareableContent *c = content_now(&e);
@@ -143,17 +167,10 @@ yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture
         int pw = mode ? (int)CGDisplayModeGetPixelWidth(mode) : (int)d.width * 2;
         int ph = mode ? (int)CGDisplayModeGetPixelHeight(mode) : (int)d.height * 2;
         if (mode) CGDisplayModeRelease(mode);
-        if (max_h && ph > max_h) { pw = (int)((long)pw * max_h / ph); ph = max_h; }
-        pw &= ~1;
-        ph &= ~1;
+        int native_w = pw, native_h = ph;
+        fit_box(native_w, native_h, max_w, max_h, &pw, &ph);
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:d excludingWindows:@[]];
-        SCStreamConfiguration *cfg = [SCStreamConfiguration new];
-        cfg.width = (size_t)pw;
-        cfg.height = (size_t)ph;
-        cfg.minimumFrameInterval = CMTimeMake(1, fps ? fps : 60);
-        cfg.pixelFormat = kCVPixelFormatType_32BGRA;
-        cfg.queueDepth = 4;
-        cfg.showsCursor = NO;   /* (input.md: the viewer draws the pointer) */
+        SCStreamConfiguration *cfg = config_for(pw, ph, fps);
         YRCapture *obj = [YRCapture new];
         obj.fn = fn;
         obj.u = u;
@@ -181,9 +198,33 @@ yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture
         dispatch_resume(obj.repeat);
         yr_capture *cap = yr_calloc(1, sizeof *cap);
         cap->obj = obj;
+        cap->pw = native_w;
+        cap->ph = native_h;
+        cap->fps = fps;
         *w = (uint16_t)pw;
         *h = (uint16_t)ph;
         return cap;
+    }
+}
+
+int yr_capture_resize(yr_capture *c, uint16_t max_w, uint16_t max_h, uint16_t *w, uint16_t *h) {
+    if (!c || !c->obj) return -1;
+    @autoreleasepool {
+        int nw, nh;
+        fit_box(c->pw, c->ph, max_w, max_h, &nw, &nh);
+        __block NSError *se = nil;
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        [c->obj.stream updateConfiguration:config_for(nw, nh, c->fps) completionHandler:^(NSError *x) {
+            se = x;
+            dispatch_semaphore_signal(sem);
+        }];
+        if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)WAIT_S * NSEC_PER_SEC)) || se) {
+            fprintf(stderr, "yremote capture: resize to %dx%d: %s\n", nw, nh, se ? se.localizedDescription.UTF8String : "no answer");
+            return -1;
+        }
+        *w = (uint16_t)nw;
+        *h = (uint16_t)nh;
+        return 0;
     }
 }
 
