@@ -9,6 +9,7 @@
  *   the prompt        a viewer asking: what it may do, as boxes (last time's answer), a countdown
  *
  * Views use cui-kit; CUI directly only for layout and canvases (cui-kit's rule). Words: S(STR_*). */
+#include <cuikit/kit.h>   /* (before app.h: see `small` below) */
 #include "app/app.h"
 #include "base/util.h"
 #include "os/capture.h"
@@ -28,6 +29,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+
+/* (Windows: rpcndr.h, through uv.h and windows.h, makes `small` a macro; cui-kit's kit_text_opts has a field of that
+ * name. The kit's headers come first here (their own include of kit.h sees no macro when uv.h came later)) */
+#ifdef small
+#undef small
+#endif
 
 #define SIDE_W 264.0f         /* the sidebar's card */
 #define FORM_W 440.0f         /* the connect form */

@@ -9,9 +9,10 @@ else()
     project(yremote C)
 endif()
 
-foreach(sub cui cui-kit libnpf libuv yyjson monocypher)
-    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/${sub}/.git")
-        message(FATAL_ERROR "third_party/${sub} is empty: git submodule update --init")
+foreach(f cui/CMakeLists.txt cui-kit/CMakeLists.txt libnpf/CMakeLists.txt libuv/CMakeLists.txt yyjson/src/yyjson.c
+          monocypher/src/monocypher.c)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/${f}")   # (a checkout without them, or a tarball short of one)
+        message(FATAL_ERROR "third_party/${f} is missing: git submodule update --init")
     endif()
 endforeach()
 set(TP ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
