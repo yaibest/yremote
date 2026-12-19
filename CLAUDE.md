@@ -69,4 +69,5 @@
 | `docs/service.md` | 系统服务和会话进程：进程、管道协议、重起、日志、安装和卸载、测试 |
 | `docs/audio.md` | 声音：截取、Opus、tag 12、播放队列、测试 |
 | `docs/files.md` | 文件传输：通道、消息、引擎、续传、名字的清理、测试 |
+| `docs/decisions.md` | 等用户决定的事（产品行为、平台和发布、以后做不做） |
 | `docs/blockers.md` | 卡住的和要用户做的 |
