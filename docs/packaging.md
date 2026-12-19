@@ -37,7 +37,7 @@
 
 ## 图标
 
-`tools/gen-icons.py`（`make icons`）画的：蓝色圆角方块上一块屏幕和伸进去的指针；出 `packaging/icons/yremote-1024.png`、`packaging/macos/YRemote.icns`、`packaging/windows/yremote.ico`、dmg 的背景（1x、2x）。产物进版本管理。
+`tools/gen-icons.py`（`make icons`）画的（2026-12-19 定的 E 版，`research/icons/` 里有几个候选）：照 ycode 的深色圆角底和银色笔画，系列的标志 Y（ycode 的 Y 原样）放在一块屏幕上，鼠标指针压在屏幕右下角（ycode 是 Y + 终端，YRemote 是 Y + 远程控制）；出 `packaging/icons/yremote-1024.png`、`packaging/macos/YRemote.icns`、`packaging/windows/yremote.ico`、dmg 的背景（1x、2x）、托盘图标 `src/app/tray_icon.c`（同一个图形，macOS 黑色模板、Windows 白色带描边）。产物进版本管理。
 
 ## 签名卡住
 

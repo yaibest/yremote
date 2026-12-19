@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""YRemote's icons and the disk image's background, drawn here (no source artwork): a rounded square in YRemote's
-blue, a screen on it and a pointer reaching into it (one computer reaching another).
+"""YRemote's icons and the disk image's background, drawn here (no source artwork), in ycode's look: its dark tile and
+silver strokes, and ycode's Y (the family's mark) on a screen with a mouse pointer over the screen's corner (ycode adds a
+terminal to the Y, YRemote remote control). Chosen 2026-12-19 (version E of research/icons/).
 
     python3 -I tools/gen-icons.py      -> packaging/icons/yremote-1024.png, packaging/macos/YRemote.icns,
                                           packaging/windows/yremote.ico, packaging/macos/dmg-background.png (@1x, @2x),
@@ -23,69 +24,84 @@ def lerp(a, b, t):
     return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(len(a)))
 
 
-def icon(size=S):
-    k = size / S
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    # the tile: macOS's grid (an 824 square in 1024, radius 185), a top-to-bottom gradient
-    m, r = int(100 * k), int(185 * k)
-    tile = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    grad = Image.new("RGBA", (size, size))
-    gd = ImageDraw.Draw(grad)
-    top, bottom = (74, 144, 255), (32, 82, 206)
+TILE_TOP, TILE_BOT = (39, 40, 43), (12, 13, 15)        # ycode's tile
+SIL_TOP, SIL_BOT = (255, 255, 255), (198, 201, 206)     # ycode's silver
+Y_PTS = [(91, 82), (148, 139), (215, 72), (245, 72), (106, 211), (76, 211), (133, 154), (76, 97)]   # ycode's Y
+
+
+def gradient(size, top, bot):
+    """ycode's diagonal gradient, from the top left"""
+    g = Image.new("RGB", (size, size))
+    d = ImageDraw.Draw(g)
     for y in range(size):
-        gd.line([(0, y), (size, y)], fill=lerp(top, bottom, y / size) + (255,))
-    mask = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([m, m, size - m, size - m], radius=r, fill=255)
-    tile.paste(grad, (0, 0), mask)
-    # a soft shadow under the tile
-    sh = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    ImageDraw.Draw(sh).rounded_rectangle([m, m + int(14 * k), size - m, size - m + int(14 * k)], radius=r, fill=(0, 0, 0, 90))
-    sh = sh.filter(ImageFilter.GaussianBlur(18 * k))
-    img.alpha_composite(sh)
-    img.alpha_composite(tile)
-    d = ImageDraw.Draw(img)
-    # the screen: a white outline with a dark glass, its stand
-    sx0, sy0, sx1, sy1 = int(250 * k), int(285 * k), int(774 * k), int(640 * k)
-    lw = max(1, int(34 * k))
-    d.rounded_rectangle([sx0, sy0, sx1, sy1], radius=int(46 * k), fill=(18, 36, 86, 255), outline=(255, 255, 255, 255), width=lw)
-    d.rounded_rectangle([int(452 * k), int(640 * k), int(572 * k), int(720 * k)], radius=int(6 * k), fill=(255, 255, 255, 255))
-    d.rounded_rectangle([int(372 * k), int(706 * k), int(652 * k), int(744 * k)], radius=int(19 * k), fill=(255, 255, 255, 255))
-    # the pointer reaching into the screen, white with a blue edge
-    p = [(560, 390), (560, 630), (614, 578), (650, 664), (688, 648), (652, 562), (726, 560)]
-    pts = [(int(x * k), int(y * k)) for x, y in p]
-    d.polygon(pts, fill=(255, 255, 255, 255))
-    d.line(pts + [pts[0]], fill=(32, 82, 206, 255), width=max(1, int(14 * k)), joint="curve")
-    # a short trail: from somewhere else into the screen
-    for i, a in enumerate((60, 110, 170)):
-        x = int((380 + i * 44) * k)
-        y = int((452 + i * 26) * k)
-        rr = int((12 + i * 3) * k)
-        d.ellipse([x - rr, y - rr, x + rr, y + rr], fill=(255, 255, 255, a))
-    return img
+        for x0 in range(0, size, 8):
+            t = min(1, max(0, (y + x0 * 0.7) / (size * 1.7)))
+            d.line([(x0, y), (x0 + 7, y)], fill=lerp(top, bot, t))
+    return g
+
+
+def glyph_mask(size):
+    """the glyph as a mask on ycode's 512 grid (its tile spans 50..462): the screen, its stand, the Y, the pointer with a
+    gap cut around it where it lies over the screen"""
+    k = size / 512
+    m = Image.new("L", (size, size), 0)
+    d = ImageDraw.Draw(m)
+
+    def poly(pts, fill=255):
+        d.polygon([(x * k, y * k) for x, y in pts], fill=fill)
+
+    poly([(110, 130), (402, 130), (402, 346), (110, 346)])
+    poly([(132, 152), (380, 152), (380, 324), (132, 324)], 0)
+    poly([(232, 346), (280, 346), (280, 372), (232, 372)])
+    poly([(186, 372), (326, 372), (326, 390), (186, 390)])
+    poly([(x * 0.95 + 103, y * 0.95 + 104) for x, y in Y_PTS])
+    u = [(0, 0), (0, 1), (0.27, 0.76), (0.45, 1.13), (0.61, 1.05), (0.44, 0.69), (0.77, 0.68)]
+    ptr = [(304 + x * 112, 262 + y * 112) for x, y in u]
+    q = [(x * k, y * k) for x, y in ptr]
+    gap = 9 * k
+    d.polygon(q, fill=0)
+    d.line(q + [q[0]], fill=0, width=int(2 * gap), joint="curve")
+    for x, y in q:
+        d.ellipse([x - gap, y - gap, x + gap, y + gap], fill=0)
+    d.polygon(q, fill=255)
+    return m
+
+
+def icon(size=S):
+    big = size * 4   # (drawn at 4x, scaled down)
+    k = big / 512
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    sh = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([50 * k, 58 * k, 462 * k, 470 * k], radius=88 * k, fill=(0, 0, 0, 110))
+    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(10 * k)))
+    tm = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(tm).rounded_rectangle([50 * k, 50 * k, 462 * k, 462 * k], radius=88 * k, fill=255)
+    img.paste(gradient(big, TILE_TOP, TILE_BOT), (0, 0), tm)
+    ImageDraw.Draw(img).rounded_rectangle([51 * k, 51 * k, 461 * k, 461 * k], radius=87 * k, outline=(255, 255, 255, 18),
+                                          width=max(1, int(k)))
+    layer = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    layer.paste(gradient(big, SIL_TOP, SIL_BOT).convert("RGBA"), (0, 0), glyph_mask(big))
+    img.alpha_composite(layer)
+    return img.resize((size, size), Image.LANCZOS)
 
 
 def tray_glyph(px, color):
-    """the tray's icon, px square: the screen's outline and the pointer, in one color (black: macOS's template, drawn in
+    """the tray's icon, px square: the glyph alone, cropped to its box, in one color (black: macOS's template, drawn in
     the menu bar's color; white with a dark rim for Windows' taskbar)"""
-    k = 4 * px / 36   # (a 36 grid, drawn at 4x)
-    big = px * 4
-    m = Image.new("L", (big, big), 0)
-    d = ImageDraw.Draw(m)
-    d.rounded_rectangle([2 * k, 5 * k, 34 * k, 27 * k], radius=4 * k, outline=255, width=int(3.2 * k))
-    d.rectangle([13 * k, 27 * k, 23 * k, 30 * k], fill=255)
-    d.rounded_rectangle([9 * k, 30 * k, 27 * k, 33 * k], radius=1.5 * k, fill=255)
-    ptr = [(17, 10), (17, 25), (20.6, 21.6), (23, 27), (25.6, 25.9), (23.2, 20.6), (28, 20.4)]
-    cut = Image.new("L", (big, big), 0)
-    ImageDraw.Draw(cut).polygon([(x * k, y * k) for x, y in ptr], fill=255)
-    cut = cut.filter(ImageFilter.MaxFilter(int(2.4 * k) | 1))   # (a gap around the pointer where it crosses the screen)
-    m.paste(0, (0, 0), cut)
-    ImageDraw.Draw(m).polygon([(x * k, y * k) for x, y in ptr], fill=255)
-    m = m.resize((px, px), Image.LANCZOS)
+    m = glyph_mask(512 * 4)
+    g = m.crop(m.getbbox())
+    side = max(g.size)
+    sq = Image.new("L", (side, side), 0)
+    sq.paste(g, ((side - g.size[0]) // 2, (side - g.size[1]) // 2))
+    pad = px // 18   # (a pixel or two of room, as the system's own icons have)
+    m = sq.resize((px - 2 * pad, px - 2 * pad), Image.LANCZOS)
+    full = Image.new("L", (px, px), 0)
+    full.paste(m, (pad, pad))
     out = Image.new("RGBA", (px, px), color + (0,))
-    out.putalpha(m)
+    out.putalpha(full)
     if color != (0, 0, 0):   # (a dark rim: it shows on a light taskbar too)
         rim = Image.new("RGBA", (px, px), (20, 22, 26, 0))
-        rim.putalpha(m.filter(ImageFilter.MaxFilter(3)).point(lambda a: int(a * 0.85)))
+        rim.putalpha(full.filter(ImageFilter.MaxFilter(3)).point(lambda a: int(a * 0.85)))
         rim.alpha_composite(out)
         out = rim
     return out
