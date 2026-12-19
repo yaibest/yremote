@@ -20,3 +20,5 @@ void yr_locale(char *out, int cap) {
     if (GetUserDefaultLocaleName(w, LOCALE_NAME_MAX_LENGTH) > 0) yr_from_wide(w, out, (size_t)cap);
     else yr_snprintf(out, (size_t)cap, "en-US");
 }
+
+void yr_keep_awake(bool on) { (void)on; }

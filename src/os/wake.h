@@ -3,9 +3,14 @@
 #ifndef YR_OS_WAKE_H
 #define YR_OS_WAKE_H
 
+#include <stdbool.h>
+
 void yr_wake_ui(void);
 /* Windows: CUI's window (cui_app_native_window), once at the start; elsewhere nothing */
 void yr_wake_window(void *native);
+/* while connected or hosting: the system must not throttle this program (macOS App Nap: timers held back in the
+ * background, the other side drops us after 5 s of silence). Elsewhere nothing */
+void yr_keep_awake(bool on);
 /* the system's language as a BCP 47 tag ("zh-CN", "en-US") into out */
 void yr_locale(char *out, int cap);
 

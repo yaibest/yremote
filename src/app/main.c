@@ -828,6 +828,9 @@ int main(int argc, char **argv) {
         cui_ctx *ui = cui_app_ui(app);
         bool video = A.front >= 0 && A.conns[A.front].used && A.conns[A.front].state == YR_VS_LIVE;
         cui_app_set_low_latency(app, video);   /* (a video in front: frames out as soon as drawn) */
+        bool busy = A.host != NULL;
+        for (int i = 0; i < CONNS_MAX; i++) busy |= A.conns[i].used;
+        yr_keep_awake(busy);   /* (no App Nap while connected or hosting: the other side would drop us) */
         cui_vec2 sz = cui_app_size(app);
         static int test_step;   /* (tests: YREMOTE_TEST_CLICK: a move and a click in the middle of the picture once live) */
         if (getenv("YREMOTE_TEST_CLICK") && video && test_step < 200) {

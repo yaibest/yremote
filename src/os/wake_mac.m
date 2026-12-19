@@ -18,3 +18,14 @@ void yr_locale(char *out, int cap) {
         yr_snprintf(out, (size_t)cap, "%s", l.UTF8String);
     }
 }
+
+void yr_keep_awake(bool on) {
+    static id activity;   /* (the UI thread's) */
+    if (on && !activity)
+        activity = [[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical
+                                                                  reason:@"remote control"];
+    else if (!on && activity) {
+        [[NSProcessInfo processInfo] endActivity:activity];
+        activity = nil;
+    }
+}
