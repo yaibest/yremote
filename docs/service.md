@@ -35,6 +35,7 @@ yremote --agent（会话进程：Windows 是控制台会话里的 SYSTEM；macOS
 ## macOS
 
 - `--install-service`（要 root）写 `/Library/LaunchDaemons/best.yai.yremote.service.plist`（`--service`）和 `/Library/LaunchAgents/best.yai.yremote.agent.plist`（`--agent`，`LimitLoadToSessionType = Aqua`），`launchctl bootstrap`。服务不起会话进程，等 launchd 起的 LaunchAgent 来连套接字。
+- 会话进程以用户身份运行，读不到 root 的服务目录：服务在会话进程连上时先发一条 `YR_NP_EV_CONF`（有没有访问密码、盐和密钥），会话进程的管道在拿到它、设好密码（`yr_host_set_access`）之前不放行任何 hook（`pipe_hold`），所以不会有请求赶在密码之前被处理。读不到目录时会话记录不写（服务那边以后补）。本机测过：会话进程指向一个不存在的目录，凭服务发来的密码，对的进、错的拒。
 - 没在这台机器上装过（要 root 和屏幕录制权限，见 `blockers.md`）；同一套代码用 `yremote-lab service` 在本机测过。
 
 ## 日志

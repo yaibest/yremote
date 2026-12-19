@@ -67,10 +67,12 @@ static void agent_clip(void *u, const char *text, size_t len) {
 int yr_agent_run(const char *dir, const char *pipe, yr_source *src) {
     uv_mutex_init(&G.lock);
     yr_conf c;
-    if (!yr_conf_load(dir, &c)) { fprintf(stderr, "yremote agent: cannot use %s\n", dir); return 1; }
+    /* (macOS: a LaunchAgent runs as the person and cannot read root's folder: the settings come over the pipe) */
+    bool readable = yr_conf_load(dir, &c);
     yr_host_cfg hc;
     memset(&hc, 0, sizeof hc);
     hc.node.pipe = pipe;
+    hc.node.pipe_hold = true;   /* (no request before the password is in: yr_node_pipe_release below) */
     static char name[128];
     yr_host_name(name, sizeof name);
     hc.name = name;
@@ -82,7 +84,7 @@ int yr_agent_run(const char *dir, const char *pipe, yr_source *src) {
     hc.has_password = c.has_pw;
     memcpy(hc.pw_salt, c.pw_salt, sizeof hc.pw_salt);
     memcpy(hc.pw_key, c.pw_key, sizeof hc.pw_key);
-    hc.log_path = c.log_path;
+    hc.log_path = readable ? c.log_path : NULL;
     hc.fec = 1;
     char err[256] = "";
     yr_host *h = yr_host_open(&hc, err, sizeof err);
@@ -92,6 +94,11 @@ int yr_agent_run(const char *dir, const char *pipe, yr_source *src) {
         yr_conf_free(&c);
         return 1;
     }
+    bool has = false;
+    uint8_t salt[16], key[32];
+    if (yr_node_pipe_conf(yr_host_node(h), &has, salt, key)) yr_host_set_access(h, has, salt, key);   /* (the service's) */
+    else if (!readable) fprintf(stderr, "yremote agent: no settings from the service, none readable: unattended refused\n");
+    yr_node_pipe_release(yr_host_node(h));
     int64_t seen = yr_clip_count(), ours = seen;
     int kind = -1;
     uint64_t last_clip = 0;

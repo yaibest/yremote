@@ -560,7 +560,10 @@ static void decide_run(void *arg) {
     unsigned grant = 0;
     char pw_why[256] = "";
     if (ok && hello.v == YR_PROTO_VERSION) {
-        if (h->cfg.has_password) grant = password_check(h, c, &hello, pw_why, sizeof pw_why);
+        uv_mutex_lock(&h->lock);
+        bool has_pw = h->cfg.has_password;
+        uv_mutex_unlock(&h->lock);
+        if (has_pw) grant = password_check(h, c, &hello, pw_why, sizeof pw_why);
         else grant = h->cfg.hooks.decide ? h->cfg.hooks.decide(h->cfg.hooks.u, &hello, c->peer) : YR_PERM_VIEW;
     }
     grant &= hello.want | YR_PERM_VIEW;
@@ -975,6 +978,13 @@ void yr_host_clip(yr_host *h, const char *text, size_t len) {
     uv_mutex_unlock(&h->lock);
     for (int i = 0; i < k; i++) yr_node_send(h->node, chans[i], buf, n);   /* (outside the lock: node.h) */
     free(buf);
+}
+
+void yr_host_set_access(yr_host *h, bool has, const uint8_t salt[16], const uint8_t key[32]) {
+    uv_mutex_lock(&h->lock);
+    h->cfg.has_password = has;
+    if (has) { memcpy(h->cfg.pw_salt, salt, 16); memcpy(h->cfg.pw_key, key, 32); }
+    uv_mutex_unlock(&h->lock);
 }
 
 void yr_host_set_bye(yr_host *h, int reason) {

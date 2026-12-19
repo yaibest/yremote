@@ -38,6 +38,7 @@ enum {
     YR_NP_EV_MEDIA_FRAME,   /* a media, b frame number, c lost before, f1 key, data */
     YR_NP_EV_MEDIA_CLOSED,  /* a media */
     YR_NP_EV_SERVICE_END,   /* a service */
+    YR_NP_EV_CONF,          /* the first message after attaching: f1 has a password, data salt (16) + key (32) */
 };
 
 typedef struct {

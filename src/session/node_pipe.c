@@ -46,12 +46,17 @@ struct yr_npipe {
     ev *head, *tail;
     size_t nev, evbytes;
     bool lost, stop;
+    bool hold;                     /* hooks wait (yr_npipe_release) */
+    bool conf, has_pw;             /* the service's settings came */
+    uint8_t salt[16], key[32];
+    uv_cond_t confcv;
     uv_thread_t reader, hooker;
 };
 
 static void set_lost(yr_npipe *n) {
     uv_mutex_lock(&n->lock);
     n->lost = true;
+    uv_cond_broadcast(&n->confcv);
     for (int i = 0; i < PENDING; i++) if (n->pend[i].used) uv_cond_signal(&n->pend[i].cv);
     uv_cond_signal(&n->evcv);
     uv_mutex_unlock(&n->lock);
@@ -88,6 +93,15 @@ static void reader_run(void *arg) {
                 break;
             }
             (void)taken;   /* (a reply nobody waits for: the call timed out) */
+            uv_mutex_unlock(&n->lock);
+            free(buf);
+            continue;
+        }
+        if (m.op == YR_NP_EV_CONF) {
+            n->conf = true;
+            n->has_pw = m.f1 && m.len == 48;
+            if (n->has_pw) { memcpy(n->salt, m.data, 16); memcpy(n->key, m.data + 16, 32); }
+            uv_cond_broadcast(&n->confcv);
             uv_mutex_unlock(&n->lock);
             free(buf);
             continue;
@@ -140,7 +154,8 @@ static void hooker_run(void *arg) {
     yr_npipe *n = arg;
     uv_mutex_lock(&n->lock);
     for (;;) {
-        while (!n->head && !n->stop && !n->lost) uv_cond_wait(&n->evcv, &n->lock);
+        while ((!n->head || n->hold) && !n->stop && !n->lost) uv_cond_wait(&n->evcv, &n->lock);
+        if (n->hold && !n->stop) break;   /* (lost while held) */
         if (!n->head) break;   /* (stopped or lost, and nothing left) */
         ev *e = n->head;
         n->head = e->next;
@@ -155,7 +170,7 @@ static void hooker_run(void *arg) {
     uv_mutex_unlock(&n->lock);
 }
 
-yr_npipe *yr_npipe_open(const char *name, const yr_node_hooks *hooks, void *u, char *err, size_t errcap) {
+yr_npipe *yr_npipe_open(const char *name, const yr_node_hooks *hooks, void *u, bool hold, char *err, size_t errcap) {
     yr_ipc *p = yr_ipc_connect(name, err, errcap);
     if (!p) return NULL;
     if (!yr_ipc_peer_ok(p)) { yr_snprintf(err, errcap, "the pipe's other end is not the service"); yr_ipc_close(p); return NULL; }
@@ -163,13 +178,38 @@ yr_npipe *yr_npipe_open(const char *name, const yr_node_hooks *hooks, void *u, c
     n->p = p;
     n->hooks = *hooks;
     n->u = u;
+    n->hold = hold;
+    uv_cond_init(&n->confcv);
     uv_mutex_init(&n->lock);
     uv_mutex_init(&n->wlock);
     uv_cond_init(&n->evcv);
     for (int i = 0; i < PENDING; i++) uv_cond_init(&n->pend[i].cv);
     uv_thread_create(&n->reader, reader_run, n);
     uv_thread_create(&n->hooker, hooker_run, n);
+    uv_mutex_lock(&n->lock);   /* (the service sends its settings first: an older one does not, 2 s then) */
+    uint64_t deadline = uv_hrtime() + 2000000000ull;
+    while (!n->conf && !n->lost) {
+        uint64_t now = uv_hrtime();
+        if (now >= deadline || uv_cond_timedwait(&n->confcv, &n->lock, deadline - now) == UV_ETIMEDOUT) break;
+    }
+    uv_mutex_unlock(&n->lock);
     return n;
+}
+
+bool yr_npipe_conf(yr_npipe *n, bool *has_pw, uint8_t salt[16], uint8_t key[32]) {
+    uv_mutex_lock(&n->lock);
+    bool c = n->conf;
+    *has_pw = n->has_pw;
+    if (n->has_pw) { memcpy(salt, n->salt, 16); memcpy(key, n->key, 32); }
+    uv_mutex_unlock(&n->lock);
+    return c;
+}
+
+void yr_npipe_release(yr_npipe *n) {
+    uv_mutex_lock(&n->lock);
+    n->hold = false;
+    uv_cond_signal(&n->evcv);
+    uv_mutex_unlock(&n->lock);
 }
 
 bool yr_npipe_lost(yr_npipe *n) {
@@ -192,6 +232,7 @@ void yr_npipe_close(yr_npipe *n) {
     for (ev *e = n->head; e;) { ev *x = e->next; free(e); e = x; }
     for (int i = 0; i < PENDING; i++) uv_cond_destroy(&n->pend[i].cv);
     uv_cond_destroy(&n->evcv);
+    uv_cond_destroy(&n->confcv);
     uv_mutex_destroy(&n->wlock);
     uv_mutex_destroy(&n->lock);
     free(n);

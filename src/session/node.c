@@ -90,7 +90,7 @@ static void cb_media_closed(void *user, uint32_t media) {
 yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
     yr_node *n = yr_calloc(1, sizeof *n);
     if (c->pipe) {
-        n->pipe = yr_npipe_open(c->pipe, c->hooks, c->u, err, errcap);
+        n->pipe = yr_npipe_open(c->pipe, c->hooks, c->u, c->pipe_hold, err, errcap);
         if (!n->pipe) { free(n); return NULL; }
         n->host = true;
         return n;
@@ -348,3 +348,7 @@ void yr_node_psk_from(const char *pass, uint8_t psk[32]) {
 }
 
 bool yr_node_lost(yr_node *n) { return n->pipe && yr_npipe_lost(n->pipe); }
+bool yr_node_pipe_conf(yr_node *n, bool *has_pw, uint8_t salt[16], uint8_t key[32]) {
+    return n->pipe && yr_npipe_conf(n->pipe, has_pw, salt, key);
+}
+void yr_node_pipe_release(yr_node *n) { if (n->pipe) yr_npipe_release(n->pipe); }

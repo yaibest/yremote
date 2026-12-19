@@ -52,6 +52,7 @@ typedef struct {
     const char *app_name, *app_ver;
     /* a session process (host.md): no libnpf here, every call over the service's pipe of this name (os/ipc.h) */
     const char *pipe;
+    bool pipe_hold;                /* the pipe's hooks wait for yr_node_pipe_release (settings first: yr_node_pipe_conf) */
     const yr_node_hooks *hooks;
     void *u;
 } yr_node_cfg;
@@ -105,6 +106,9 @@ uint64_t yr_node_number(yr_node *n, bool *online);
 
 /* a node over the pipe whose service went away (the session process ends) */
 bool yr_node_lost(yr_node *n);
+/* over the pipe: the service's access password settings (the first thing it sends): false when none came */
+bool yr_node_pipe_conf(yr_node *n, bool *has_pw, uint8_t salt[16], uint8_t key[32]);
+void yr_node_pipe_release(yr_node *n);   /* the hooks held (pipe_hold) start now */
 
 /* a key from a passphrase, for the lab and tests (direct mode): BLAKE2b of it */
 void yr_node_psk_from(const char *pass, uint8_t psk[32]);

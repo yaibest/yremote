@@ -87,6 +87,8 @@ typedef struct {
 void yr_host_stats_get(yr_host *h, yr_host_stats *s);
 /* a file to the first viewer with files granted: its id, or 0 (none, the queue full) */
 uint32_t yr_host_send_file(yr_host *h, const char *path);
+/* the access password changed (or came late: a session process gets it from the service) */
+void yr_host_set_access(yr_host *h, bool has, const uint8_t salt[16], const uint8_t key[32]);
 /* the reason the viewers are told when the host closes (YR_BYE_UPDATE: they come back; default YR_BYE_HOST) */
 void yr_host_set_bye(yr_host *h, int reason);
 /* this computer's clipboard changed: its text to every viewer with the clipboard granted */

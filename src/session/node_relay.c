@@ -40,6 +40,8 @@ struct yr_relay {
     struct { uint32_t id; bool media; } owned[OWNED];   /* what it opened, not closed yet (an accepted service ends
                                                            with its main channel: closing these ends the viewers') */
     bool closing;
+    bool has_pw;
+    uint8_t conf[48];              /* salt + key */
     uint64_t events, calls, overflows;
 };
 
@@ -328,7 +330,16 @@ void yr_relay_attach(yr_relay *r, yr_ipc *p) {
     uv_mutex_lock(&r->lock);
     r->cur.p = p;
     r->cur.running = true;
+    bool has = r->has_pw;
+    uint8_t conf[48];
+    memcpy(conf, r->conf, sizeof conf);
     uv_mutex_unlock(&r->lock);
+    yr_np_msg m = { 0 };   /* (first: before any hook) */
+    m.op = YR_NP_EV_CONF;
+    m.f1 = has;
+    m.data = has ? conf : NULL;
+    m.len = has ? sizeof conf : 0;
+    queue(r, &m);
     uv_thread_create(&r->cur.writer, writer_run, r);
     uv_thread_create(&r->cur.reader, reader_run, r);
 }
@@ -367,6 +378,13 @@ yr_relay *yr_relay_open(const yr_node_cfg *c, char *err, size_t errcap) {
         return NULL;
     }
     return r;
+}
+
+void yr_relay_set_conf(yr_relay *r, bool has_pw, const uint8_t salt[16], const uint8_t key[32]) {
+    uv_mutex_lock(&r->lock);
+    r->has_pw = has_pw;
+    if (has_pw) { memcpy(r->conf, salt, 16); memcpy(r->conf + 16, key, 32); }
+    uv_mutex_unlock(&r->lock);
 }
 
 void yr_relay_stats_get(yr_relay *r, yr_relay_stats *s) {
