@@ -433,7 +433,17 @@ static void dec_run(void *arg) {
     yr_vdec *dec = yr_vdec_open(err, sizeof err);
     outbox ob;
     ob.n = 0;
+    uint64_t rtt_at = 0;
     for (;;) {
+        uint64_t t = yr_now_us();
+        if (t - rtt_at >= 250000u) {   /* (files give way to the picture: the round trip to the files engine) */
+            rtt_at = t;
+            uv_mutex_lock(&v->lock);
+            uint32_t session = v->files ? v->session : 0;
+            uv_mutex_unlock(&v->lock);
+            yr_session_info si;
+            if (session && yr_node_session(v->node, session, &si)) yr_xfer_rtt(v->xfer, si.rtt_ms);
+        }
         uv_mutex_lock(&v->lock);
         while (!v->stop && !v->queue.n) {
             uint64_t now = yr_now_us();

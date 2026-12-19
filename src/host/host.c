@@ -810,6 +810,7 @@ static void conn_free(yr_host *h, conn *c) {
 static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *si, bool have_si, const yr_media_stats *msp,
                       bool have_ms) {
     if (have_si) { c->path = si->path; c->rtt_ms = si->rtt_ms; }
+    if (have_si && c->xfer) yr_xfer_rtt(c->xfer, si->rtt_ms);   /* (files give way to the picture) */
     if (!have_ms) return false;
     yr_media_stats ms = *msp;
     c->target_kbps = ms.target_bytes_s / 125;

@@ -51,10 +51,15 @@ void yr_xfer_writable(yr_xfer *x);   /* the channel takes more */
 /* the channel went (any thread, a hook too): the file going out failed, the one coming kept as its part (resumed when
  * offered again on the next channel); the files waiting stay queued */
 void yr_xfer_reset(yr_xfer *x);
+/* the session's round trip now (every 250 ms or so, any thread): files give way to the picture. The sending rate drops
+ * to 0.7x when the RTT is 25 ms above its lowest of the last 10 s (a queue filling: the picture's acks wait behind the
+ * file), and grows by 10% + 32 KB/s otherwise (LEDBAT-like). Never called: no limit */
+void yr_xfer_rtt(yr_xfer *x, int rtt_ms);
 
 typedef struct {
     uint64_t sent_bytes, recv_bytes, files_sent, files_received, failed, in_dropped;
     int queued;
+    uint32_t rate;                   /* bytes a second the sender allows itself now (0: no limit yet) */
 } yr_xfer_stats;
 void yr_xfer_stats_get(yr_xfer *x, yr_xfer_stats *s);
 

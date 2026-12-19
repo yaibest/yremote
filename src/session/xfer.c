@@ -11,6 +11,12 @@
 #include <string.h>
 
 #define PROGRESS_US 250000u
+#define RATE_MIN (32u << 10)         /* bytes a second: never slower */
+#define RATE_MAX (100u << 20)
+#define RATE_START (2u << 20)        /* the first RTT sample starts it here */
+#define BURST (256u << 10)
+#define RTT_RISE_MS 25
+#define BASE_US 10000000u            /* the lowest RTT of this long is the base */
 
 typedef struct inmsg {
     struct inmsg *next;
@@ -33,6 +39,11 @@ struct yr_xfer {
     uint32_t next_id;
     uint32_t cancel_id;              /* asked to stop (yr_xfer_cancel) */
     bool reset;                      /* the channel went (yr_xfer_reset) */
+    uint32_t rate;                   /* the sender's limit (0: none); under lock */
+    int base_rtt, next_base_rtt;     /* the lowest RTT of the window, and of the window being gathered */
+    uint64_t base_since;
+    double tokens;                   /* the worker's */
+    uint64_t tok_us;
     yr_xfer_stats st;
     uv_thread_t thread;
     /* the worker's own */
@@ -154,6 +165,21 @@ static bool tx_pump(yr_xfer *x) {
         for (int i = 0; i < 64; i++) {   /* (a few MB, then back to the incoming messages) */
             if (x->tx.at >= x->tx.size) { x->tx.state = TX_DONE_PENDING; break; }
             size_t k = x->tx.size - x->tx.at > YR_FILE_CHUNK ? YR_FILE_CHUNK : (size_t)(x->tx.size - x->tx.at);
+            uv_mutex_lock(&x->lock);
+            uint32_t rate = x->rate;
+            uv_mutex_unlock(&x->lock);
+            if (rate) {   /* (a token bucket: the rate yr_xfer_rtt sets) */
+                uint64_t now = yr_now_us();
+                x->tokens += (double)rate * (double)(now - x->tok_us) / 1e6;
+                if (x->tokens > BURST) x->tokens = BURST;
+                x->tok_us = now;
+                if (x->tokens < (double)(k + YR_FILE_DATA_HEAD)) {
+                    double us = ((double)(k + YR_FILE_DATA_HEAD) - x->tokens) * 1e6 / rate;
+                    yr_sleep_us(us > 20000 ? 20000 : (uint64_t)us + 1);
+                    break;   /* (back to the messages that came meanwhile) */
+                }
+                x->tokens -= (double)(k + YR_FILE_DATA_HEAD);
+            }
             uint8_t *b = x->tx.pending;
             size_t h = yr_file_data_head(b, sizeof x->tx.pending, x->tx.id, x->tx.at, k);
             if (!h || fread(b + h, 1, k, x->tx.f) != k) { tx_end(x, false, "cannot read"); return false; }
@@ -428,9 +454,27 @@ void yr_xfer_reset(yr_xfer *x) {
     uv_mutex_unlock(&x->lock);
 }
 
+void yr_xfer_rtt(yr_xfer *x, int rtt_ms) {
+    if (rtt_ms <= 0) return;
+    uint64_t now = yr_now_us();
+    uv_mutex_lock(&x->lock);
+    if (!x->base_rtt || rtt_ms < x->base_rtt) x->base_rtt = rtt_ms;
+    if (!x->next_base_rtt || rtt_ms < x->next_base_rtt) x->next_base_rtt = rtt_ms;
+    if (now - x->base_since > BASE_US) {   /* (the base moves with the path: the lowest of the last window) */
+        x->base_rtt = x->next_base_rtt;
+        x->next_base_rtt = rtt_ms;
+        x->base_since = now;
+    }
+    if (!x->rate) x->rate = RATE_START;
+    else if (rtt_ms > x->base_rtt + RTT_RISE_MS) x->rate = (uint32_t)(x->rate * 0.7) < RATE_MIN ? RATE_MIN : (uint32_t)(x->rate * 0.7);
+    else x->rate = x->rate + x->rate / 10 + (32u << 10) > RATE_MAX ? RATE_MAX : x->rate + x->rate / 10 + (32u << 10);
+    uv_mutex_unlock(&x->lock);
+}
+
 void yr_xfer_stats_get(yr_xfer *x, yr_xfer_stats *s) {
     uv_mutex_lock(&x->lock);
     *s = x->st;
+    s->rate = x->rate;
     s->queued = x->nq;
     uv_mutex_unlock(&x->lock);
 }
