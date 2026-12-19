@@ -29,7 +29,7 @@ struct yr_viewer {
     uv_mutex_t lock;                 /* everything below, and the queue */
     uv_cond_t cv;
     int state;
-    char why[96];
+    char why[200];                  /* (a host's reason: "capture: <the system's words>" can be long) */
     uint32_t session, service, chan, input, video, cursor;
     yr_vstate vs;
     yr_ring queue;
@@ -244,7 +244,7 @@ static void hook_answered(void *u, uint32_t service, int rc, uint32_t channel, c
             v->stalled = false;
             set_state(v, YR_VS_LIVE, NULL);
         } else {
-            char why[96] = "refused";
+            char why[200] = "refused";
             const char *p = body ? strstr(body, "\"why\":\"") : NULL;
             if (p) { p += 7; const char *e = strchr(p, '"'); if (e) yr_snprintf(why, sizeof why, "%.*s", (int)(e - p), p); }
             if (!strcmp(why, "unavailable")) { v->service = 0; reask_later(v, "the host is starting"); }   /* (its session process) */
@@ -252,7 +252,7 @@ static void hook_answered(void *u, uint32_t service, int rc, uint32_t channel, c
         }
     }
     int st = v->state;
-    char why2[96];
+    char why2[200];
     yr_snprintf(why2, sizeof why2, "%s", v->why);
     uv_mutex_unlock(&v->lock);
     if (ok && v->cfg.hooks.welcome) v->cfg.hooks.welcome(v->cfg.hooks.u, &w);
@@ -525,7 +525,7 @@ static void dec_run(void *arg) {
             if (!v->told) {   /* (a state set in a hook: told here, off the lock) */
                 v->told = true;
                 int st = v->state;
-                char why[96];
+                char why[200];
                 yr_snprintf(why, sizeof why, "%s", v->why);
                 uv_mutex_unlock(&v->lock);
                 if (v->cfg.hooks.state) v->cfg.hooks.state(v->cfg.hooks.u, st, why);

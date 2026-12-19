@@ -193,6 +193,7 @@ static const char *const en[STR_COUNT] = {
     [STR_TRAY_QUIT_ASK] = "Quit YRemote?",
     [STR_TRAY_QUIT_BODY] = "The connections end and this computer stops taking new ones.",
     [STR_TRAY_QUIT_OK] = "Quit",
+    [STR_WHY_CAPTURE] = "That computer could not capture its screen: %s",
 };
 
 static const char *const zh[STR_COUNT] = {
@@ -385,6 +386,7 @@ static const char *const zh[STR_COUNT] = {
     [STR_TRAY_QUIT_ASK] = "退出 YRemote？",
     [STR_TRAY_QUIT_BODY] = "连接会断开，本机也不再接受新的连接。",
     [STR_TRAY_QUIT_OK] = "退出",
+    [STR_WHY_CAPTURE] = "对方的电脑截屏没有成功：%s",
 };
 
 static const char *const *table = en;

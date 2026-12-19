@@ -40,6 +40,11 @@
 #include <uv.h>
 
 #include <signal.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1237,6 +1242,14 @@ static bool copy_one(const char *from, const char *to, const char *name) {
     return true;
 }
 
+static bool stderr_is_terminal(void) {
+#ifdef _WIN32
+    return _isatty(_fileno(stderr)) != 0;
+#else
+    return isatty(STDERR_FILENO) != 0;
+#endif
+}
+
 static const char *arg_after(int argc, char **argv, const char *name) {
     for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], name)) return argv[i + 1];
     return NULL;
@@ -1380,6 +1393,9 @@ int main(int argc, char **argv) {
     strings_init();
     uv_mutex_init(&A.prompt_lock);   /* (before data_dir: plat_meta takes it) */
     data_dir();
+    /* started from the Finder, the Start menu or a shortcut: what it says (the host's and the connections' errors) into
+     * <data>/yremote.log (1 MB, then afresh), so a failure has its reason somewhere */
+    if (!stderr_is_terminal()) stderr_to(A.dir, "yremote");
     uv_mutex_init(&A.host_lock);
     uv_cond_init(&WK.cv);
     uv_mutex_init(&CLIP.lock);

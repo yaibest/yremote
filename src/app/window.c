@@ -184,6 +184,11 @@ static const char *why_text(const char *why) {
     static const struct { const char *k; str_id s; } m[] = { { "screen", STR_WHY_SCREEN }, { "password", STR_WHY_PASSWORD },
         { "codec", STR_WHY_CODEC }, { "encoder", STR_WHY_ENCODER }, { "hello", STR_WHY_HELLO } };
     if (!strcmp(why, "refused")) return "";   /* (the state says so already) */
+    if (!strncmp(why, "capture: ", 9)) {   /* (allowed, but the capture failed: the system's words) */
+        static char t[300];
+        yr_snprintf(t, sizeof t, S(STR_WHY_CAPTURE), why + 9);
+        return t;
+    }
     for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) if (!strcmp(why, m[i].k)) return S(m[i].s);
     return why;
 }

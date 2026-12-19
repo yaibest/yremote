@@ -82,6 +82,7 @@ struct yr_host {
     uint8_t bye_reason;             /* sent at close (YR_BYE_*: 0 YR_BYE_HOST) */
     yr_source *src;
     bool src_running;
+    char src_err[160];              /* why the source last failed to start ("" it did): the refusal says it */
     int src_display;
     uint16_t src_w, src_h;
     bool src_restart;               /* the source's display changed its size: start it again (source_apply) */
@@ -318,11 +319,17 @@ static void source_apply(yr_host *h) {
         h->src_display = want;   /* (before the first picture comes) */
         uv_mutex_unlock(&h->lock);
         running = h->src->start(h->src, want, 1440, fps, on_picture, h, err, sizeof err) == 0;
+        if (!running) {   /* (once more after a moment: ScreenCaptureKit fails now and then just after a wake or a grant) */
+            fprintf(stderr, "yremote host: the source did not start: %s (trying again)\n", err);
+            yr_sleep_us(400000);
+            running = h->src->start(h->src, want, 1440, fps, on_picture, h, err, sizeof err) == 0;
+        }
         if (!running) fprintf(stderr, "yremote host: the source did not start: %s\n", err);
         else h->src->size(h->src, &w, &hh);
         uv_mutex_lock(&h->lock);
         h->src_w = w;
         h->src_h = hh;
+        yr_snprintf(h->src_err, sizeof h->src_err, "%s", running ? "" : err[0] ? err : "?");
         uv_mutex_unlock(&h->lock);
     }
     uv_mutex_lock(&h->lock);
@@ -686,9 +693,19 @@ static void decide_run(void *arg) {
     } else if (!fine) {
         fprintf(stderr, "yremote host: no encoder: %s\n", err);
         uv_mutex_lock(&h->lock);
-        bool no_screen = h->cfg.screen_check && !h->src_running;   /* (the screen did not start: its permission, mostly) */
+        bool no_screen = h->cfg.screen_check && !h->src_running;   /* (the screen did not start) */
+        char serr[160];
+        yr_snprintf(serr, sizeof serr, "%s", h->src_err);
         uv_mutex_unlock(&h->lock);
-        yr_node_answer(h->node, c->service, false, no_screen ? "{\"why\":\"screen\"}" : "{\"why\":\"encoder\"}", 0, 0, NULL);
+        /* no permission: "screen"; allowed but the capture failed: "capture: <the system's words>" (a viewer that does
+         * not know it shows the words as they are). Quotes and backslashes made plain: the viewer's reader stops at a quote */
+        char body[256];
+        if (no_screen && !yr_capture_allowed(false)) yr_snprintf(body, sizeof body, "{\"why\":\"screen\"}");
+        else if (no_screen) {
+            for (char *q = serr; *q; q++) if (*q == '"' || *q == '\\' || (unsigned char)*q < 0x20) *q = '\'';
+            yr_snprintf(body, sizeof body, "{\"why\":\"capture: %s\"}", serr);
+        } else yr_snprintf(body, sizeof body, "{\"why\":\"encoder\"}");
+        yr_node_answer(h->node, c->service, false, body, 0, 0, NULL);
     }
     uv_mutex_lock(&h->lock);
     if (rc == NPF_OK && media) {

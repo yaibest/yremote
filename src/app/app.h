@@ -28,7 +28,7 @@ typedef struct {
     char target[128];             /* what was typed: "address:port" or a number (the recent list's key) */
     yr_remote_view view;
     int state;
-    char why[96];
+    char why[200];
     bool was_live;                /* live once: a later "connecting" is a reconnect (the last picture kept) */
     bool in_recent;               /* put in the recent list (once, when it first went live) */
     char file_line[200];          /* the file going to it now, or the last one (under A.prompt_lock: the files thread) */
