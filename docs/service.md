@@ -42,6 +42,16 @@ yremote --agent（会话进程：Windows 是控制台会话里的 SYSTEM；macOS
 - 安装：`YRemote.exe --install-service`（要管理员）：把当前用户的 `~\.yremote`（身份、密钥、访问密码、平台配置）复制到 `%ProgramData%\yremote`（已有的文件不覆盖，编号不变），建服务（自动、延迟启动）并启动。卸载：`--uninstall-service`（停、删服务，目录留着）。
 - 装了服务时，窗口不再自己当被控端（侧栏写明由服务接受连接）。
 
+## 会话进程以用户身份运行（可选，12-19）
+
+服务目录里有 `agent-as-user` 这个文件时：
+
+- 正常桌面（Default）上，会话进程用控制台用户的令牌（`WTSQueryUserToken`）运行；输入桌面变成 Winlogon（锁屏、登录界面、UAC）时，它够不着那个桌面，以 `YR_AGENT_WANTS_SYSTEM`（3）退出，服务改起一个 SYSTEM 的；SYSTEM 的那个看到正常桌面回来了，以 `YR_AGENT_WANTS_USER`（4）退出，换回用户的。两种之间的交接不算崩溃（不计进 60 s 内 3 次），控制端收到 `bye: update` 后自己重连。没人登录（拿不到令牌）时直接用 SYSTEM。
+- 好处：解析网络来的主通道和输入通道的进程，大部分时间只有用户的权限（`security-review.md` 留下的那条风险）。代价：用户身份的进程按 UIPI 不能往管理员权限的窗口注入（UAC 提升过的程序点不动），所以默认不开，由用户选。
+- 用户身份的会话进程连不上只许 SYSTEM 的管道：开了这项时管道放宽给已登录的用户，服务只接受 SYSTEM 或它自己刚起的那个进程（按 PID 对上）；会话进程这边认服务：读不到 SYSTEM 的令牌时，看管道的服务端在会话 0、而且是同一个程序。访问密码照样经管道给（用户读不到服务目录），日志写到用户自己的 `%LOCALAPPDATA%\yremote\agent.log`。
+- 102windev 上装成服务测过：会话进程是 `DESKTOP-…\visionx`，控制端凭访问密码连上、看到画面；测完卸载、删目录。锁屏时换成 SYSTEM 的那一步没测（锁了解不开，同 `blockers.md` 5 / 3）。
+- 内存（Windows，1080p，画面不动时）：被控端约 145–160 MB（D3D11 设备、编码器、截屏的纹理），控制端约 215 MB（硬件解码的表面和 6 个共享纹理）；看 20 s 不增长，集显的显存算在进程的工作集里。
+
 ## macOS
 
 - `--install-service`（要 root）写 `/Library/LaunchDaemons/best.yai.yremote.service.plist`（`--service`）和 `/Library/LaunchAgents/best.yai.yremote.agent.plist`（`--agent`，`LimitLoadToSessionType = Aqua`），`launchctl bootstrap`。服务不起会话进程，等 launchd 起的 LaunchAgent 来连套接字。

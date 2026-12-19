@@ -695,6 +695,23 @@ static void stderr_to(const char *dir, const char *name) {
     long size = 0;
     if (f) { fseek(f, 0, SEEK_END); size = ftell(f); fclose(f); }
     yr_mkdir(dir);
+    /* (a session process run as the person cannot write the service's folder: its own then; neither, stderr stays.
+     * Tried first: a freopen that fails leaves stderr closed, and the next write to it ends the process) */
+    FILE *t = yr_fopen(p, "a");
+    if (!t) {
+        const char *home = getenv("LOCALAPPDATA") ? getenv("LOCALAPPDATA") : getenv("HOME");
+        if (!home) return;
+        char d2[1100];
+        yr_snprintf(d2, sizeof d2, "%s/yremote", home);
+        yr_mkdir(d2);
+        yr_snprintf(p, sizeof p, "%s/%s.log", d2, name);
+        t = yr_fopen(p, "a");
+        if (!t) return;
+        f = yr_fopen(p, "rb");
+        size = 0;
+        if (f) { fseek(f, 0, SEEK_END); size = ftell(f); fclose(f); }
+    }
+    fclose(t);
     if (!freopen(p, size > (1 << 20) ? "w" : "a", stderr)) return;
     setvbuf(stderr, NULL, _IONBF, 0);
 }
@@ -724,7 +741,12 @@ static int service_command(int argc, char **argv) {
         signal(SIGINT, on_signal);
         signal(SIGTERM, on_signal);
         stderr_to(d ? d : dir, "agent");
-        return yr_agent_run(d ? d : dir, p, NULL);
+        int mode = 0;
+        for (int i = 2; i < argc; i++) {
+            if (!strcmp(argv[i], "--as-user")) mode = 1;
+            if (!strcmp(argv[i], "--steps-aside")) mode = 2;
+        }
+        return yr_agent_run_as(d ? d : dir, p, NULL, mode);
     }
     if (!strcmp(cmd, "--install-service")) {
         /* this user's identity, key, password and platform go to the service's folder (the number stays the same) */

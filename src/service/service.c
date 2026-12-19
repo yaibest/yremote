@@ -60,12 +60,20 @@ typedef struct {
     bool console_agents;          /* (macOS as root: the person's LaunchAgent connects) */
 } acceptor;
 
+/* the session process the service started (its pid: let in when it runs as the person; agent-as-user) */
+static uv_mutex_t child_lock;
+static unsigned long child_pid;
+
 static void accept_run(void *arg) {
     acceptor *a = arg;
     for (;;) {
         yr_ipc *p = yr_ipc_accept(a->l);
         if (!p) break;
-        bool ok = yr_ipc_peer_ok(p) || (a->console_agents && yr_ipc_peer_is_console_agent(p));
+        uv_mutex_lock(&child_lock);
+        unsigned long want = child_pid;
+        uv_mutex_unlock(&child_lock);
+        unsigned long pid = yr_ipc_peer_pid(p);
+        bool ok = yr_ipc_peer_ok(p) || (a->console_agents && yr_ipc_peer_is_console_agent(p)) || (want && pid == want);
         if (!ok) { yr_ipc_close(p); continue; }   /* (not SYSTEM / root, not this user, not our agent at the console) */
         yr_relay_attach(a->relay, p);
     }
@@ -112,7 +120,10 @@ int yr_service_run(const yr_service_opts *o) {
     yr_relay_set_conf(relay, c.has_pw, c.pw_salt, c.pw_key);
     char pipe[1100];
     yr_conf_agent_pipe(c.dir, pipe, sizeof pipe);
-    yr_ipc_listener *l = yr_ipc_listen(pipe, o->system_only, err, sizeof err);
+    uv_mutex_init(&child_lock);
+    /* (agent-as-user: the person's process must reach the pipe; only the one this service started is let in, by pid) */
+    yr_ipc_listener *l = c.agent_as_user && o->console_session ? yr_ipc_listen_users(pipe, err, sizeof err)
+                                                               : yr_ipc_listen(pipe, o->system_only, err, sizeof err);
     if (!l) { slog("the pipe: %s", err); yr_relay_close(relay); yr_conf_free(&c); return 1; }
     acceptor a = { relay, l, false };
 #ifdef __APPLE__
@@ -131,7 +142,10 @@ int yr_service_run(const yr_service_opts *o) {
 
     char self[1024] = "";
     yr_self_path(self, sizeof self);
-    const char *argv[] = { self, "--agent", "--dir", c.dir, "--pipe", pipe, NULL };
+    const char *argv[] = { self, "--agent", "--dir", c.dir, "--pipe", pipe, NULL, NULL };
+    /* (agent-as-user: the person's token on the normal desktop, SYSTEM only while the secure desktop is up) */
+    bool as_user = c.agent_as_user && o->console_session;
+    bool intentional = false;
     yr_proc *agent = NULL;
     uint64_t starts[RESTARTS] = { 0 };
     int si = 0;
@@ -143,6 +157,8 @@ int yr_service_run(const yr_service_opts *o) {
             int code = 0;
             if (agent && yr_proc_wait(agent, 0, &code)) {
                 if (o->verbose) slog("the session process ended (code %d)", code);
+                intentional = c.agent_as_user && (code == YR_AGENT_WANTS_SYSTEM || code == YR_AGENT_WANTS_USER);
+                if (intentional) as_user = code == YR_AGENT_WANTS_USER;
                 yr_proc_free(agent);
                 agent = NULL;
             }
@@ -150,6 +166,7 @@ int yr_service_run(const yr_service_opts *o) {
             if (cs != console) {   /* (a switch of user, a log-off, an RDP connection: a session process there) */
                 console = cs;
                 if (agent) { yr_proc_kill(agent); yr_proc_wait(agent, 2000, NULL); yr_proc_free(agent); agent = NULL; }
+                as_user = c.agent_as_user && o->console_session;
                 paused_until = 0;
                 si = 0;
                 memset(starts, 0, sizeof starts);
@@ -160,9 +177,24 @@ int yr_service_run(const yr_service_opts *o) {
                     paused_until = now + (uint64_t)PAUSE_S * 1000000u;   /* (crashing over and over: wait) */
                     if (o->verbose) slog("the session process keeps ending: a pause of %d s", PAUSE_S);
                 } else {
-                    agent = yr_proc_start(argv, o->console_session, err, sizeof err);
-                    starts[si] = now;
-                    si = (si + 1) % RESTARTS;
+                    argv[6] = c.agent_as_user ? (as_user ? "--as-user" : "--steps-aside") : NULL;
+                    int how = !o->console_session ? YR_PROC_HERE : as_user ? YR_PROC_CONSOLE_USER : YR_PROC_CONSOLE_SYSTEM;
+                    agent = yr_proc_start(argv, how, err, sizeof err);
+                    if (!agent && how == YR_PROC_CONSOLE_USER) {   /* (nobody logged in: no token; SYSTEM then) */
+                        if (o->verbose) slog("no session process as the person (%s): SYSTEM", err);
+                        as_user = false;
+                        argv[6] = "--steps-aside";
+                        agent = yr_proc_start(argv, YR_PROC_CONSOLE_SYSTEM, err, sizeof err);
+                    }
+                    uv_mutex_lock(&child_lock);
+                    child_pid = agent ? yr_proc_pid(agent) : 0;
+                    uv_mutex_unlock(&child_lock);
+                    if (agent && o->verbose && c.agent_as_user) slog("the session process started as %s", argv[6] && !strcmp(argv[6], "--as-user") ? "the person" : "SYSTEM");
+                    if (!intentional) {   /* (a hand-over between the two kinds is not a crash) */
+                        starts[si] = now;
+                        si = (si + 1) % RESTARTS;
+                    }
+                    intentional = false;
                     if (!agent && o->verbose) slog("cannot start the session process: %s", err);
                 }
             }

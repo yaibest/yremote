@@ -17,8 +17,8 @@ extern char **environ;
 
 struct yr_proc { pid_t pid; bool ended; int code; };
 
-yr_proc *yr_proc_start(const char *const *argv, bool console_session, char *err, size_t errcap) {
-    (void)console_session;
+yr_proc *yr_proc_start(const char *const *argv, int as, char *err, size_t errcap) {
+    (void)as;
     posix_spawnattr_t at;
     posix_spawnattr_init(&at);
     posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);   /* (its own group: killed as one) */
@@ -54,8 +54,10 @@ void yr_proc_kill(yr_proc *p) {
 }
 
 void yr_proc_free(yr_proc *p) { free(p); }
+unsigned long yr_proc_pid(const yr_proc *p) { return p ? (unsigned long)p->pid : 0; }
 
 uint32_t yr_console_session(void) { return 0; }
+int yr_input_desktop_kind(void) { return 1; }
 
 bool yr_self_path(char *out, size_t cap) {
 #ifdef __APPLE__

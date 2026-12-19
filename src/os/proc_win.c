@@ -40,7 +40,17 @@ static HANDLE console_token(void) {
     return dup;
 }
 
-yr_proc *yr_proc_start(const char *const *argv, bool console_session, char *err, size_t errcap) {
+/* the person's token at the console (WTSQueryUserToken: a service only), primary */
+static HANDLE user_token(void) {
+    HANDLE t = NULL, dup = NULL;
+    if (!WTSQueryUserToken(WTSGetActiveConsoleSessionId(), &t)) return NULL;
+    if (!DuplicateTokenEx(t, MAXIMUM_ALLOWED, NULL, SecurityIdentification, TokenPrimary, &dup)) dup = NULL;
+    CloseHandle(t);
+    return dup;
+}
+
+yr_proc *yr_proc_start(const char *const *argv, int as, char *err, size_t errcap) {
+    bool console_session = as != YR_PROC_HERE;
     char cl[4096];
     cmdline(argv, cl, sizeof cl);
     STARTUPINFOA si;
@@ -51,7 +61,7 @@ yr_proc *yr_proc_start(const char *const *argv, bool console_session, char *err,
     memset(&pi, 0, sizeof pi);
     BOOL ok;
     if (console_session) {
-        HANDLE tok = console_token();
+        HANDLE tok = as == YR_PROC_CONSOLE_USER ? user_token() : console_token();
         if (!tok) { yr_snprintf(err, errcap, "the console session's token: %lu", GetLastError()); return NULL; }
         void *env = NULL;
         CreateEnvironmentBlock(&env, tok, FALSE);
@@ -83,7 +93,19 @@ void yr_proc_free(yr_proc *p) {
     free(p);
 }
 
+unsigned long yr_proc_pid(const yr_proc *p) { return p ? (unsigned long)GetProcessId(p->h) : 0; }
+
 uint32_t yr_console_session(void) { return (uint32_t)WTSGetActiveConsoleSessionId(); }
+
+int yr_input_desktop_kind(void) {
+    HDESK d = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    if (!d) return 0;
+    char name[64] = "";
+    DWORD n = 0;
+    GetUserObjectInformationA(d, UOI_NAME, name, sizeof name, &n);
+    CloseDesktop(d);
+    return _stricmp(name, "Default") == 0 ? 1 : 2;
+}
 
 bool yr_self_path(char *out, size_t cap) {
     DWORD n = GetModuleFileNameA(NULL, out, (DWORD)cap);

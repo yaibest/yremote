@@ -9,6 +9,7 @@
 #include "os/cursor.h"
 #include "os/inject.h"
 #include "os/net.h"
+#include "os/proc.h"
 #include "os/time.h"
 #include "proto/msg.h"
 
@@ -64,7 +65,9 @@ static void agent_clip(void *u, const char *text, size_t len) {
     uv_mutex_unlock(&G.lock);
 }
 
-int yr_agent_run(const char *dir, const char *pipe, yr_source *src) {
+int yr_agent_run(const char *dir, const char *pipe, yr_source *src) { return yr_agent_run_as(dir, pipe, src, 0); }
+
+int yr_agent_run_as(const char *dir, const char *pipe, yr_source *src, int mode) {
     uv_mutex_init(&G.lock);
     yr_conf c;
     /* (macOS: a LaunchAgent runs as the person and cannot read root's folder: the settings come over the pipe) */
@@ -102,8 +105,19 @@ int yr_agent_run(const char *dir, const char *pipe, yr_source *src) {
     int64_t seen = yr_clip_count(), ours = seen;
     int kind = -1;
     uint64_t last_clip = 0;
+    int exit_code = 0;
+    uint64_t desk_at = 0;
     while (!yr_node_lost(yr_host_node(h)) && !yr_service_stopping()) {
         yr_sleep_us(100000);
+        uint64_t tnow = yr_now_us();
+        if (mode && tnow - desk_at >= 1000000u) {   /* (which desktop takes the input: the right kind of process for it) */
+            desk_at = tnow;
+            int k = yr_input_desktop_kind();
+            if (mode == 1 && k != 1) { exit_code = YR_AGENT_WANTS_SYSTEM; break; }
+            if (mode == 2 && k == 1) { exit_code = YR_AGENT_WANTS_USER; break; }
+            static int last_k = -1;
+            if (k != last_k) { fprintf(stderr, "yremote agent: the input desktop is %s\n", k == 1 ? "the normal one" : k == 2 ? "the secure one" : "not reachable"); last_k = k; }
+        }
         int k = yr_cursor_kind();
         if (k != kind) { kind = k; yr_host_cursor(h, k); }
         uv_mutex_lock(&G.lock);
@@ -125,10 +139,10 @@ int yr_agent_run(const char *dir, const char *pipe, yr_source *src) {
         }
     }
     /* (the service stops: an update, a restart, the computer shutting down; the viewers are asked to come back) */
-    if (yr_service_stopping()) yr_host_set_bye(h, YR_BYE_UPDATE);
+    if (yr_service_stopping() || exit_code) yr_host_set_bye(h, YR_BYE_UPDATE);   /* (another process takes over) */
     yr_host_close(h);
     if (!src) yr_source_free(hc.source);
     yr_conf_free(&c);
     free(G.clip_in);
-    return 0;
+    return exit_code;
 }

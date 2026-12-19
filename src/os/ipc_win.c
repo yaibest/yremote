@@ -165,11 +165,22 @@ static int io(yr_ipc *p, void *buf, size_t len, bool rd) {
 int yr_ipc_read(yr_ipc *p, void *buf, size_t len) { return io(p, buf, len, true); }
 int yr_ipc_write(yr_ipc *p, const void *buf, size_t len) { return io(p, (void *)buf, len, false); }
 
+/* a person's process cannot read a SYSTEM service's token: then the server must be in the services' session 0 and, when
+ * its image can be read, be this same program */
+static bool service_server(yr_ipc *p, HANDLE ph) {
+    ULONG ssid = 1;
+    if (!GetNamedPipeServerSessionId(p->h, &ssid) || ssid != 0) return false;
+    char mine[MAX_PATH], theirs[MAX_PATH];
+    DWORD n1 = MAX_PATH;
+    if (!ph || !QueryFullProcessImageNameA(ph, 0, theirs, &n1)) return true;
+    return GetModuleFileNameA(NULL, mine, sizeof mine) && !_stricmp(mine, theirs);
+}
+
 bool yr_ipc_peer_ok(yr_ipc *p) {
     ULONG pid = 0;
     if (!(p->server ? GetNamedPipeClientProcessId(p->h, &pid) : GetNamedPipeServerProcessId(p->h, &pid))) return false;
     HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!ph) return false;
+    if (!ph) return !p->server && service_server(p, NULL);
     HANDLE tok = NULL;
     bool ok = false;
     if (OpenProcessToken(ph, TOKEN_QUERY, &tok)) {
@@ -182,6 +193,7 @@ bool yr_ipc_peer_ok(yr_ipc *p) {
         if (theirs) LocalFree(theirs);
         CloseHandle(tok);
     }
+    if (!ok && !p->server) ok = service_server(p, ph);
     CloseHandle(ph);
     return ok;
 }
@@ -199,3 +211,9 @@ void yr_ipc_close(yr_ipc *p) {
 }
 
 bool yr_ipc_peer_is_console_agent(yr_ipc *p) { return yr_ipc_peer_ok(p); }   /* (the session process is SYSTEM here) */
+
+unsigned long yr_ipc_peer_pid(yr_ipc *p) {
+    ULONG pid = 0;
+    if (!(p->server ? GetNamedPipeClientProcessId(p->h, &pid) : GetNamedPipeServerProcessId(p->h, &pid))) return 0;
+    return pid;
+}

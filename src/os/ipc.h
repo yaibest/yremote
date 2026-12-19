@@ -34,6 +34,8 @@ bool yr_ipc_peer_ok(yr_ipc *p);
 /* POSIX: the peer runs as the user logged in at the console and is this same program (a LaunchAgent of ours in the
  * person's session, host.md); Windows: as yr_ipc_peer_ok */
 bool yr_ipc_peer_is_console_agent(yr_ipc *p);
+/* the peer's process id (0 unknown) */
+unsigned long yr_ipc_peer_pid(yr_ipc *p);
 void yr_ipc_shutdown(yr_ipc *p);   /* ends blocked reads and writes (any thread); yr_ipc_close after */
 void yr_ipc_close(yr_ipc *p);
 

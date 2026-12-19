@@ -170,3 +170,15 @@ bool yr_ipc_peer_is_console_agent(yr_ipc *p) {
     return yr_ipc_peer_ok(p);
 #endif
 }
+
+unsigned long yr_ipc_peer_pid(yr_ipc *p) {
+#ifdef __APPLE__
+    pid_t pid = 0;
+    socklen_t pl = sizeof pid;
+    return getsockopt(p->fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &pl) == 0 && pid > 0 ? (unsigned long)pid : 0;
+#else
+    struct ucred cr;
+    socklen_t cl = sizeof cr;
+    return getsockopt(p->fd, SOL_SOCKET, SO_PEERCRED, &cr, &cl) == 0 ? (unsigned long)cr.pid : 0;
+#endif
+}

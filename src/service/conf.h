@@ -21,6 +21,7 @@ typedef struct {
     uint8_t pw_salt[YR_SALT], pw_key[YR_PWKEY];
     char log_path[1100];
     char npf_dir[1100];           /* libnpf's identity: <dir>/host-npf */
+    bool agent_as_user;           /* <dir>/agent-as-user is there: the session process as the person when it can */
 } yr_conf;
 
 /* reads dir (made when missing), making the direct key when there is none. false when dir cannot be made */

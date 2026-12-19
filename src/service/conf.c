@@ -32,6 +32,8 @@ bool yr_conf_load(const char *dir, yr_conf *c) {
     }
     yr_snprintf(c->log_path, sizeof c->log_path, "%s/sessions.log", c->dir);
     yr_snprintf(c->npf_dir, sizeof c->npf_dir, "%s/host-npf", c->dir);
+    yr_snprintf(p, sizeof p, "%s/agent-as-user", c->dir);
+    c->agent_as_user = yr_exists(p) != 0;
     yr_snprintf(p, sizeof p, "%s/direct-key", c->dir);
     f = yr_fopen(p, "rb");
     if (f) {
