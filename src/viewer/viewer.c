@@ -66,6 +66,7 @@ struct yr_viewer {
     uint8_t disp_id;
     bool paused;
     uint16_t want_w, want_h;        /* (under lock) the picture area asked for: yr_viewer_size */
+    uint8_t mode;                   /* (under lock) the quality asked for: yr_viewer_mode (YR_Q_*) */
     bool stalled;
     bool told;                       /* hooks.state has the state as it is */
     uint32_t files;                  /* the host's files channel (files granted) */
@@ -607,6 +608,7 @@ static void dec_run(void *arg) {
 
 yr_viewer *yr_viewer_open(const yr_viewer_cfg *c, char *err, size_t errcap) {
     yr_viewer *v = yr_calloc(1, sizeof *v);
+    v->mode = YR_Q_SHARP;   /* (the toolbar's default: text sharp, the frame rate gives way first) */
     v->cfg = *c;
     uv_mutex_init(&v->lock);
     uv_cond_init(&v->cv);
@@ -714,7 +716,7 @@ int yr_viewer_displays(yr_viewer *v, yr_display *out, int max, int *current) {
 
 static void view_send(yr_viewer *v) {
     uv_mutex_lock(&v->lock);
-    yr_view vw = { (uint8_t)v->disp_cur, v->want_w, v->want_h, true, v->paused };
+    yr_view vw = { (uint8_t)v->disp_cur, v->want_w, v->want_h, v->mode, true, v->paused };
     uv_mutex_unlock(&v->lock);
     yr_viewer_view(v, &vw);
 }
@@ -734,6 +736,22 @@ void yr_viewer_size(yr_viewer *v, uint16_t w, uint16_t h) {
     v->want_h = h;
     uv_mutex_unlock(&v->lock);
     if (!same) view_send(v);
+}
+
+void yr_viewer_mode(yr_viewer *v, int mode) {
+    if (mode < YR_Q_SMOOTH || mode > YR_Q_ORIGINAL) return;
+    uv_mutex_lock(&v->lock);
+    bool same = v->mode == mode;
+    v->mode = (uint8_t)mode;
+    uv_mutex_unlock(&v->lock);
+    if (!same) view_send(v);
+}
+
+int yr_viewer_mode_get(yr_viewer *v) {
+    uv_mutex_lock(&v->lock);
+    int m = v->mode;
+    uv_mutex_unlock(&v->lock);
+    return m;
 }
 
 void yr_viewer_pause(yr_viewer *v, bool pause) {

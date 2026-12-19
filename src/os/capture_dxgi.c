@@ -79,6 +79,7 @@ int yr_capture_displays(yr_capture_display *out, int max) {
 /* a still screen sends nothing: the last picture is handed out again after this long, so a viewer that joined or lost
  * a frame gets its key frame or refresh (the engine encodes it as it would a new one) */
 #define REPEAT_US 500000u
+#define REFINE_US 300000u   /* the still picture once more this soon (P1: the frame a scroll stopped on, made sharp) */
 
 struct yr_capture {
     int index;
@@ -95,6 +96,7 @@ struct yr_capture {
     int quiet;                   /* waits in a row with nothing */
     int last;                    /* the texture handed out last (-1 none), and when */
     uint64_t last_t;
+    bool refined;                /* the still picture given again once (REFINE_US) */
 };
 
 static bool dup_open(yr_capture *c) {
@@ -171,7 +173,9 @@ static DWORD WINAPI cap_thread(LPVOID p) {
             /* (nothing changed; long quiet with no first picture yet: said, the display may be off) */
             if (++c->quiet == 5000 / (int)wait && c->fresh) cap_hr("no picture in 5 s (the display off, or locked?)", hr);
             uint64_t now = yr_now_us();
-            if (c->last >= 0 && now - c->last_t >= REPEAT_US) {   /* (a still screen: the last picture again) */
+            bool refine = c->last >= 0 && !c->refined && now - c->last_t >= REFINE_US;
+            if (refine || (c->last >= 0 && now - c->last_t >= REPEAT_US)) {   /* (a still screen: the last picture again) */
+                c->refined = true;
                 c->last_t = now;
                 c->fn(c->u, &c->img[c->last], now);
             }
@@ -190,6 +194,7 @@ static DWORD WINAPI cap_thread(LPVOID p) {
                 yr_win_image *im = &c->img[c->next];
                 c->last = c->next;
                 c->last_t = t;
+                c->refined = false;
                 c->next = (c->next + 1) % CAP_TEX;
                 yr_win_lock();
                 ID3D11DeviceContext_CopyResource(yr_win_context(), (ID3D11Resource *)im->tex, (ID3D11Resource *)src);

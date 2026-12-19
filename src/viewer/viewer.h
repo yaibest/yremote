@@ -83,6 +83,9 @@ void yr_viewer_pause(yr_viewer *v, bool pause);
  * never larger than its display's own; 0 x 0 not said; YR_DIM_MAX x YR_DIM_MAX the display's own size (1:1). Sent when
  * it changed */
 void yr_viewer_size(yr_viewer *v, uint16_t w, uint16_t h);
+/* the picture's quality (proto/caps.h's YR_Q_*: smooth, sharp, original); sent when it changed */
+void yr_viewer_mode(yr_viewer *v, int mode);
+int yr_viewer_mode_get(yr_viewer *v);
 /* this side's clipboard text to the host (it takes it only with the clipboard granted) */
 void yr_viewer_clip(yr_viewer *v, const char *text, size_t len);
 

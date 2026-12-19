@@ -15,6 +15,10 @@
 /* a still screen sends nothing: the last picture is handed out again after this long (a viewer that joined or lost a
  * frame gets its key frame or refresh) */
 #define REPEAT_NS 500000000ull
+/* the picture once more this soon after the screen stood still (P1): the frame a scroll stopped on was encoded in a
+ * hurry; given again at once, the encoder spends the rate on making it sharp (then every REPEAT_NS as before) */
+#define REFINE_NS 300000000ull
+#define TICK_NS 100000000ull
 
 @interface YRCapture : NSObject <SCStreamOutput, SCStreamDelegate>
 @property(nonatomic) yr_capture_fn fn;
@@ -22,6 +26,7 @@
 @property(nonatomic, strong) SCStream *stream;
 @property(nonatomic) CVPixelBufferRef last;          /* retained; the capture queue's */
 @property(nonatomic) uint64_t last_t;
+@property(nonatomic) BOOL refined;                    /* the still picture given again once (REFINE_NS) */
 @property(nonatomic, strong) dispatch_source_t repeat;
 @property(nonatomic, strong) dispatch_queue_t q;      /* the capture's queue: frames and the repeat run there */
 @end
@@ -46,11 +51,16 @@
     if (self.last) CVPixelBufferRelease(self.last);
     self.last = CVPixelBufferRetain(pb);
     self.last_t = yr_now_us();
+    self.refined = NO;
     self.fn(self.u, pb, t);
 }
 - (void)repeatTick {
     uint64_t now = yr_now_us();
-    if (self.last && now - self.last_t >= REPEAT_NS / 1000) {
+    if (self.last && !self.refined && now - self.last_t >= REFINE_NS / 1000) {
+        self.refined = YES;
+        self.last_t = now;
+        self.fn(self.u, self.last, now);
+    } else if (self.last && now - self.last_t >= REPEAT_NS / 1000) {
         self.last_t = now;
         self.fn(self.u, self.last, now);
     }
@@ -192,7 +202,7 @@ yr_capture *yr_capture_start(int index, uint16_t max_w, uint16_t max_h, uint16_t
             return NULL;
         }
         obj.repeat = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);   /* (on the capture's queue) */
-        dispatch_source_set_timer(obj.repeat, dispatch_time(DISPATCH_TIME_NOW, (int64_t)REPEAT_NS), REPEAT_NS / 2, REPEAT_NS / 10);
+        dispatch_source_set_timer(obj.repeat, dispatch_time(DISPATCH_TIME_NOW, (int64_t)TICK_NS), TICK_NS, TICK_NS / 10);
         __weak YRCapture *wobj = obj;
         dispatch_source_set_event_handler(obj.repeat, ^{ [wobj repeatTick]; });
         dispatch_resume(obj.repeat);

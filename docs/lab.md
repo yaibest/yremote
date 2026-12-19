@@ -161,3 +161,10 @@ Media Foundation 的硬件编码器（Intel 的 QSV 在它后面）、系统的�
 | 现在，经 netem 限速 5 Mbit/s、延迟 15 ms | 31 fps、编码 4.2 Mbit/s、0 丢失、0 丢帧 | 不超过瓶颈 |
 
 libnpf 的 `npf_media_stats` 多交出 `bw_estimate`、`bw_estimate_age_ms`、`bw_app_limited`（fork 的 0010）；libnpf 偶尔给“没有估计”（age 0xffffffff），被控端记住上一个、按自己的钟老化（60 s 内全信、10 min 内 3/4、之后一半）。`YREMOTE_LAB_RATE_LOG=1` 每个 tick 打出码率的输入。
+
+## 画质的 P1（2026-12-20）
+
+- **QP 封顶**：按控制端工具条的“画质”（`YR_MSG_VIEW` 的 `mode`）：流畅 42、清晰 36（默认，旧控制端也按它）、原画 30（另外不拥塞时用档位的全部码率）。VideoToolbox 的 `MaxAllowedFrameQP`、Media Foundation 的 `CODECAPI_AVEncVideoMaxQP`（不是每个编码器都认）。换档时编码器重建（`encoder_fit`）。流畅的帧率按 `YR_BPP_SMOOTH` 取，清晰和原画按 `YR_BPP_QUALITY`。`YREMOTE_MAX_QP` 覆盖（0 不封顶）。
+- **停下补清晰**：画面不再变化 300 ms 后把最后一帧再交一次编码器（以前 0.5 s），之后照旧 0.5 s 一次；macOS（`capture_sck.m` 的 `REFINE_NS`）和 Windows（`capture_dxgi.c` 的 `REFINE_US`）都做了。码率按能力（P0）以后，这一帧有预算编清楚。
+- 拥塞的余量：BBR 的瓶颈 × 3/4（5/6 在 3 Mbit/s 的瓶颈上留给 FEC 的不够，帧过期，反复判成拥塞）。
+- 没测出来的：合成画面的滚动太好编（6 Mbit/s 的瓶颈下编码器只用 1–2 Mbit/s），封顶与否截图看不出差别；要真屏幕上的复杂内容（网页、代码）滚动来比，等用户实际用时看。3 Mbit/s 下 1080p 滚动 15–26 fps、有丢失：这个带宽本来就不够，中转的带宽由用户调。

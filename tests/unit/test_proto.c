@@ -168,10 +168,12 @@ void test_proto_caps(void) {
     w.ndisplays = 2;
     CHECK(yr_welcome_json(&w, js, sizeof js) > 0 && yr_welcome_parse(js, strlen(js), &w2));
     CHECK(w2.ndisplays == 2 && w2.displays[1].x == 2560 && w2.displays[0].main && w2.codec == YR_CODEC_HEVC);
-    yr_view v = { 1, 1280, 720, true, true }, v2;
+    yr_view v = { 1, 1280, 720, YR_Q_ORIGINAL, true, true }, v2;
     CHECK(yr_view_json(&v, js, sizeof js) > 0 && yr_view_parse(js, strlen(js), &v2));
-    CHECK(v2.display == 1 && v2.w == 1280 && v2.pause && v2.quality);
+    CHECK(v2.display == 1 && v2.w == 1280 && v2.pause && v2.quality && v2.mode == YR_Q_ORIGINAL);
     CHECK(!yr_view_parse("{\"display\":99}", 14, &v2));
+    CHECK(yr_view_parse("{\"display\":0}", 13, &v2) && v2.mode == YR_Q_SHARP);   /* (an older viewer: sharp) */
+    CHECK(yr_view_parse("{\"display\":0,\"mode\":9}", 22, &v2) && v2.mode == YR_Q_SHARP);   /* (out of range: the default) */
 }
 
 void test_proto_codec_pick(void) {

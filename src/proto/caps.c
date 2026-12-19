@@ -272,6 +272,7 @@ size_t yr_view_json(const yr_view *v, char *out, size_t cap) {
     yyjson_mut_obj_add_int(d, o, "h", v->h);
     yyjson_mut_obj_add_bool(d, o, "quality", v->quality);
     yyjson_mut_obj_add_bool(d, o, "pause", v->pause);
+    yyjson_mut_obj_add_int(d, o, "mode", v->mode);
     return finish(d, o, out, cap);
 }
 
@@ -289,6 +290,7 @@ bool yr_view_parse(const char *json, size_t len, yr_view *v) {
         v->h = (uint16_t)int_get(o, "h", 0, YR_DIM_MAX, 0);
         v->quality = yyjson_get_bool(yyjson_obj_get(o, "quality"));
         v->pause = yyjson_get_bool(yyjson_obj_get(o, "pause"));
+        v->mode = (uint8_t)int_get(o, "mode", YR_Q_SMOOTH, YR_Q_ORIGINAL, YR_Q_SHARP);
     }
     yyjson_doc_free(doc);
     return ok;

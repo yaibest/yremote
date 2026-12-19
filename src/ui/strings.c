@@ -194,6 +194,13 @@ static const char *const en[STR_COUNT] = {
     [STR_TRAY_QUIT_BODY] = "The connections end and this computer stops taking new ones.",
     [STR_TRAY_QUIT_OK] = "Quit",
     [STR_WHY_CAPTURE] = "That computer could not capture its screen: %s",
+    [STR_Q_SMOOTH] = "Smooth",
+    [STR_Q_SHARP] = "Sharp",
+    [STR_Q_ORIGINAL] = "Original",
+    [STR_Q_SMOOTH_D] = "frame rate first",
+    [STR_Q_SHARP_D] = "text first",
+    [STR_Q_ORIGINAL_D] = "the most bits",
+    [STR_Q_TIP] = "The picture's quality: what gives way when the network is short",
 };
 
 static const char *const zh[STR_COUNT] = {
@@ -387,6 +394,13 @@ static const char *const zh[STR_COUNT] = {
     [STR_TRAY_QUIT_BODY] = "连接会断开，本机也不再接受新的连接。",
     [STR_TRAY_QUIT_OK] = "退出",
     [STR_WHY_CAPTURE] = "对方的电脑截屏没有成功：%s",
+    [STR_Q_SMOOTH] = "流畅",
+    [STR_Q_SHARP] = "清晰",
+    [STR_Q_ORIGINAL] = "原画",
+    [STR_Q_SMOOTH_D] = "帧率优先",
+    [STR_Q_SHARP_D] = "文字优先",
+    [STR_Q_ORIGINAL_D] = "码率最高",
+    [STR_Q_TIP] = "画质：网络不够时先让什么",
 };
 
 static const char *const *table = en;

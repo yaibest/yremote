@@ -400,6 +400,7 @@ yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, s
         set_ui4(e->api, &CODECAPI_AVEncCommonMeanBitRate, c->kbps * 1000);
         set_ui4(e->api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
         set_ui4(e->api, &CODECAPI_AVEncMPVGOPSize, (ULONG)(c->fps ? c->fps : 60) * 3600);   /* (key frames when asked) */
+        if (c->max_qp > 0) set_ui4(e->api, &CODECAPI_AVEncVideoMaxQP, (ULONG)c->max_qp);   /* (not every encoder takes it) */
     }
     if (FAILED(IMFTransform_QueryInterface(e->mft, &IID_IMFMediaEventGenerator, (void **)&e->ev))) {
         yr_snprintf(err, errcap, "the encoder is not asynchronous");

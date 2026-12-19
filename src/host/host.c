@@ -54,6 +54,7 @@ typedef struct conn {
     yr_ltr ltr;
     bool paused;
     uint16_t want_w, want_h;        /* its picture area in pixels (YR_MSG_VIEW): 0 not said, YR_DIM_MAX the display's own */
+    uint8_t mode, enc_mode;         /* the quality asked for (YR_Q_*), and the one its encoder was made for (max_qp) */
     uint8_t display;                /* its display: an index into the list last sent (h->disp) */
     uint8_t display_id;             /* that display's id, to find it again when the list changes */
     yr_tier_params tier;
@@ -410,6 +411,13 @@ static void source_apply(yr_host *h) {
 
 /* ---- a connection's encoder ---- */
 
+/* P1: the coarsest a frame may be, by the quality asked for: past it the encoder gives up frames (the frame rate
+ * drops) instead of blocks (E4). H.264 and HEVC's QP scale, 0..51; YREMOTE_MAX_QP: the lab's own */
+static int qp_cap(uint8_t mode) {
+    if (getenv("YREMOTE_MAX_QP")) return atoi(getenv("YREMOTE_MAX_QP"));
+    return mode == YR_Q_SMOOTH ? 42 : mode == YR_Q_ORIGINAL ? 30 : 36;
+}
+
 static bool conn_encoder(yr_host *h, conn *c, char *err, size_t cap) {
     uint16_t w = h->src_w, hh = h->src_h;
     if (!w || !hh) { yr_snprintf(err, cap, "no picture size"); return false; }
@@ -418,7 +426,8 @@ static bool conn_encoder(yr_host *h, conn *c, char *err, size_t cap) {
     c->fps = c->tier.max_fps;
     c->frame_cap = yr_frame_cap(c->kbps, c->fps, c->rtt_ms);
     /* (YREMOTE_NO_LTR: the lab's comparison, recovery by key frames only) */
-    yr_venc_cfg vc = { c->codec, c->chroma, w, hh, c->fps, c->kbps, c->frame_cap, 0, getenv("YREMOTE_NO_LTR") == NULL };
+    c->enc_mode = c->mode;
+    yr_venc_cfg vc = { c->codec, c->chroma, w, hh, c->fps, c->kbps, c->frame_cap, qp_cap(c->mode), getenv("YREMOTE_NO_LTR") == NULL };
     uv_once(&ctxs_once, ctxs_init);
     enc_ctx *x = NULL;
     uv_mutex_lock(&ctxs_lock);
@@ -481,6 +490,7 @@ static int on_main(void *u, const yr_msg *m) {
             bool was = c->paused;
             c->paused = v.pause;
             c->want_w = v.w;   /* (the source follows at the next tick: pick_box) */
+            c->mode = v.mode;  /* (its encoder made again at the next tick when the QP cap differs: encoder_fit) */
             c->want_h = v.h;
             if (v.display < h->ndisp && v.display != c->display) {   /* (another display: a refresh at its first picture) */
                 c->display = v.display;
@@ -824,6 +834,7 @@ static void hook_request(void *u, uint32_t session, uint32_t service, const char
         memset(c, 0, sizeof *c);
         c->enc_lock = keep;
         c->used = true;
+        c->mode = YR_Q_SHARP;   /* (until its first YR_MSG_VIEW says otherwise; an older viewer never does) */
         c->session = session;
         c->service = service;
         yr_msg_reader_init(&c->main_rd);
@@ -939,12 +950,12 @@ static void conn_free(yr_host *h, conn *c) {
 
 #define CONG_HOLD_US 4000000u   /* after a sign of congestion: the encoder follows libnpf's target this long */
 
-/* the encoder's rate (kbit/s) the path's measured capacity allows: BBR's bottleneck (wire bytes/s) less a sixth for
+/* the encoder's rate (kbit/s) the path's measured capacity allows: BBR's bottleneck (wire bytes/s) less a quarter for
  * headers, FEC and a margin; an old measurement (the screen still for minutes: no samples) trusted less: full up to
  * 60 s, three quarters to 10 min, half after. 0: none */
 static uint32_t capacity_kbps(const yr_media_stats *ms) {
     if (!ms->bw_bytes_s || ms->bw_age_ms == 0xffffffffu) return 0;
-    uint64_t k = (uint64_t)ms->bw_bytes_s * 8 / 1000 * 5 / 6;
+    uint64_t k = (uint64_t)ms->bw_bytes_s * 8 / 1000 * 3 / 4;   /* (5/6 left too little for FEC at a 3 Mbit/s bottleneck) */
     if (ms->bw_age_ms > 600000u) k /= 2;
     else if (ms->bw_age_ms > 60000u) k = k * 3 / 4;
     return k > 0xffffffffu ? 0xffffffffu : (uint32_t)k;
@@ -1001,7 +1012,8 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
     /* the frame rate for sharp text at this rate (E2/E4: below about 0.05 bit a pixel a frame the picture blurs, and
      * fewer frames is the only lever that works), but not below 30 unless libnpf says the path is slower than the media:
      * a low target alone is the start of the ramp (on a 125 ms path it stayed under 1.5 Mbit/s for seconds) */
-    uint16_t fps = yr_fps_for(k, (uint32_t)c->w * c->h, &t, true);
+    if (c->mode == YR_Q_ORIGINAL && now >= c->cong_until && k < t.max_kbps) k = t.max_kbps;   /* (原画: the tier's whole rate) */
+    uint16_t fps = yr_fps_for(k, (uint32_t)c->w * c->h, &t, c->mode != YR_Q_SMOOTH);
     if (!ms.capacity_short && fps < 30) fps = t.max_fps < 30 ? t.max_fps : 30;
     uint32_t cap = yr_frame_cap(k, fps, c->rtt_ms);
     bool change = t.tier != c->tier.tier || fps != c->fps || (k > c->kbps ? k - c->kbps : c->kbps - k) * 10 > c->kbps ||
@@ -1080,7 +1092,7 @@ static void encoder_fit(yr_host *h, conn *c) {
     uv_mutex_unlock(&h->lock);
     if (!due) return;
     uv_mutex_lock(&c->enc_lock);
-    bool other = c->enc && (c->w != h->src_w || c->h != h->src_h);
+    bool other = c->enc && (c->w != h->src_w || c->h != h->src_h || qp_cap(c->enc_mode) != qp_cap(c->mode));
     yr_venc *old = other ? c->enc : NULL;
     if (other) c->enc = NULL;
     uv_mutex_unlock(&c->enc_lock);
@@ -1088,7 +1100,8 @@ static void encoder_fit(yr_host *h, conn *c) {
     yr_venc_close(old);   /* (outside the locks: its close waits for its callbacks) */
     char err[160] = "";
     if (!conn_encoder(h, c, err, sizeof err)) fprintf(stderr, "yremote host: the encoder for the new size: %s\n", err);
-    else fprintf(stderr, "yremote host: the picture is %ux%u now\n", h->src_w, h->src_h);
+    else fprintf(stderr, "yremote host: the picture is %ux%u now (quality %d, QP at most %d)\n", h->src_w, h->src_h, c->mode,
+                 qp_cap(c->mode));
 }
 
 static void tick_run(void *arg) {

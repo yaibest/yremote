@@ -544,6 +544,16 @@ static void toolbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w)
                 }
             }
         }
+        if (c->state == YR_VS_LIVE && c->v && !narrow) {   /* (P1: what gives way when the network is short) */
+            static const str_id qn[3] = { STR_Q_SMOOTH, STR_Q_SHARP, STR_Q_ORIGINAL };
+            static const str_id qd[3] = { STR_Q_SMOOTH_D, STR_Q_SHARP_D, STR_Q_ORIGINAL_D };
+            int q = yr_viewer_mode_get(c->v);
+            if (q < 0 || q > 2) q = 1;
+            kit_dropdown(ui, "quality", .label = S(qn[q]), .tip = S(STR_Q_TIP), .width = 200) {
+                for (int i = 0; i < 3; i++)
+                    if (kit_menu_item(ui, S(qn[i]), .checked = i == q, .shortcut = S(qd[i])) && i != q) yr_viewer_mode(c->v, i);
+            }
+        }
         if (c->state == YR_VS_LIVE) {
             if (cui_icon_button(ui, CUI_ICON_CLIPBOARD, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM, .selected = A.clip_on,
                                 .tooltip = S(STR_CLIP_SYNC)))
@@ -713,11 +723,13 @@ static bool app_runs_from_temp(void) {
 #endif
 }
 
+#ifdef __APPLE__
 static void open_privacy(const char *pane) {
     char url[160];
     yr_snprintf(url, sizeof url, "x-apple.systempreferences:com.apple.preference.security?%s", pane);
     cui_app_open_url(url);
 }
+#endif
 
 static void me_page(cui_ctx *ui) {
     double now = cui_time(ui);

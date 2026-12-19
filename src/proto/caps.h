@@ -54,9 +54,13 @@ typedef struct {
     int ndisplays;
 } yr_welcome;
 
+/* the picture's quality, as the viewer's toolbar asks (P1, research/yremote-画质优化分析.html) */
+enum { YR_Q_SMOOTH = 0, YR_Q_SHARP = 1, YR_Q_ORIGINAL = 2 };
+
 typedef struct {
     uint8_t display;
     uint16_t w, h;            /* 0: the display's own size */
+    uint8_t mode;             /* YR_Q_*: no "mode" in the JSON (an older viewer) reads as YR_Q_SHARP */
     bool quality;             /* quality first (lower frame rate) rather than smoothness */
     bool pause;               /* not in front: no video, cursor, audio (app.md "同时连多台") */
 } yr_view;
