@@ -368,3 +368,5 @@ bool yr_image_write(void *image, const uint8_t *bgra, int stride) {
 void yr_image_release(void *image) {
     if (image) CVPixelBufferRelease((CVPixelBufferRef)image);
 }
+
+void *yr_vpic_native(const yr_vpic *p) { return p ? p->image : NULL; }

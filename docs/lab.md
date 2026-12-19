@@ -96,6 +96,7 @@ Media Foundation 的硬件编码器（Intel 的 QSV 在它后面）、系统的�
 - **Intel 的编码器每帧都带一遍 PPS**：原样当“参数集”发出去，解码器每帧都以为参数变了、重建一次，只能解出关键帧。编码端只在关键帧或参数真的变了时才发。
 - **系统的 HEVC 解码器（HEVCVideoExtension）没有低延迟开关**（没有 `ICodecAPI`），每张图都晚一帧出来；H.264 的解码器设了 `CODECAPI_AVLowLatencyMode` 就一帧一出。所以 Windows 控制端的能力里 HEVC 标成“不适合实时看”，挑编码时选 H.264。硬件解码（DXVA）留到第 4 批步 5 的后半。
 - 解码器输出的高度按 16 行对齐（1080 → 1088），按 `MF_MT_MINIMUM_DISPLAY_APERTURE` 裁掉，不然底下有一条绿边。
+- **硬件解码，不拷贝上屏**（12-19 后加）：解码器接了我们的 D3D11 设备就走 DXVA，出来的 NV12 由视频处理器在 GPU 上转成 BGRA（同时裁掉补齐的行），放进 6 个可共享（NT 句柄）的纹理之一，GPU 做完才交出去；界面用 CUI 的 D3D12（`CUI_D3D12`）按句柄直接贴（`cui_image_wrap`），不经 CPU。回环：收到到解码完 p50 16.2 → 1.15 ms，截屏到解码完 25.5 → 10.0 ms；窗口状态条 16.6 → 8.9 ms。DXVA 下系统的 HEVC 解码器不再晚一帧（单元测试 85 / 85），所以 Windows 控制端又可以收 HEVC。`YREMOTE_NO_DXVA=1` 回到软件解码（比较用）；读不出纹理（界面不是 D3D12）时 `yr_vpic_rgba` 经暂存纹理读回。
 - 合成画面只到 42 fps：编码一帧 8.6 ms，加上合成画面自己的绘制；真实截屏只在变化时出帧，不受影响。没再往下查。
 - Media Foundation 这层没做 LTR：恢复一律用关键帧（48–100 KB），E1 的小补帧要 NVENC / AMF 自己的接口或 `CODECAPI_AVEncVideoLTRBufferControl`，要 NVIDIA 或 AMD 的机器（`docs/blockers.md`）。
 

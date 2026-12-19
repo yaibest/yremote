@@ -13,6 +13,7 @@
 #include <windows.h>
 #include <initguid.h>
 #include <d3d11.h>
+#include <dxgi1_2.h>
 #include <d3d10.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -553,6 +554,8 @@ void yr_venc_close(yr_venc *e) {
 
 /* ---- the decoder ---- */
 
+#define DEC_POOL 6
+
 struct yr_vdec {
     IMFTransform *mft;
     uint8_t codec;
@@ -565,21 +568,35 @@ struct yr_vdec {
     uint8_t *annexb;
     size_t cap;
     uint64_t n;
+    /* hardware decoding (DXVA, the decoder took the D3D11 manager): its NV12 into BGRA textures on the GPU, each
+     * shareable (an NT handle) so CUI's D3D12 shows it without a copy. A pool of DEC_POOL in turn: the view keeps three
+     * textures, one waits in its mailbox, one is being written */
+    bool dxva;
+    ID3D11VideoDevice *vdev;
+    ID3D11VideoContext *vctx;
+    ID3D11VideoProcessorEnumerator *ven;
+    ID3D11VideoProcessor *vp;
+    int vp_aw, vp_ah, vp_w, vp_h;
+    struct { ID3D11Texture2D *tex; HANDLE sh; } pool[DEC_POOL];
+    int pool_w, pool_h, pi;
+    ID3D11Query *done;
 };
 
 int yr_vdec_caps(yr_codec_cap *out, int max) {
     int n = 0;
     if (!yr_win_device()) return 0;
+    bool dxva_on = g_mgr && !getenv("YREMOTE_NO_DXVA");
     static const GUID *subs[2] = { &MFVideoFormat_HEVC, &MFVideoFormat_H264 };
     static const uint8_t codecs[2] = { YR_CODEC_HEVC, YR_CODEC_H264 };
     for (int i = 0; i < 2 && n < max; i++) {
         MFT_REGISTER_TYPE_INFO in = { MFMediaType_Video, *subs[i] };
         IMFActivate **acts = NULL;
         UINT32 cnt = 0;
-        /* (the system's HEVC decoder, HEVCVideoExtension, has no low-latency switch and holds every picture back a
-         * frame: listed as not for live viewing (hw false), so a Windows viewer is sent H.264. docs/blockers.md) */
+        /* (the system's HEVC decoder, HEVCVideoExtension, has no low-latency switch: in software it holds every picture
+         * back a frame, so then it is listed as not for live viewing (hw false) and a Windows viewer is sent H.264; with
+         * DXVA (our D3D11 device) it gives each frame at once) */
         if (SUCCEEDED(MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, &in, NULL, &acts, &cnt)) && cnt)
-            out[n++] = (yr_codec_cap){ codecs[i], YR_CHROMA_420, 4096, 2304, 60, codecs[i] != YR_CODEC_HEVC };
+            out[n++] = (yr_codec_cap){ codecs[i], YR_CHROMA_420, 4096, 2304, 60, codecs[i] != YR_CODEC_HEVC || dxva_on };
         for (UINT32 k = 0; k < cnt; k++) IMFActivate_Release(acts[k]);
         CoTaskMemFree(acts);
     }
@@ -613,6 +630,9 @@ static bool dec_make(yr_vdec *d, uint8_t codec, int w, int h) {
         IMFAttributes_SetUINT32(at, &MF_LOW_LATENCY, TRUE);
         IMFAttributes_Release(at);
     }
+    /* hardware decoding when the decoder takes our device (YREMOTE_NO_DXVA: the software path, for comparing) */
+    d->dxva = g_mgr && !getenv("YREMOTE_NO_DXVA") &&
+              SUCCEEDED(IMFTransform_ProcessMessage(d->mft, MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)g_mgr));
     ICodecAPI *api = NULL;
     if (SUCCEEDED(IMFTransform_QueryInterface(d->mft, &IID_ICodecAPI, (void **)&api))) {
         /* (the system's H.264 decoder takes it as VT_UI4, others as VT_BOOL) */
@@ -675,6 +695,156 @@ static void nv12_rgba(const uint8_t *y, const uint8_t *uv, int pitch, int w, int
             o += 4;
         }
     }
+}
+
+
+/* ---- the decoder's hardware path ---- */
+
+static void dec_gpu_free(yr_vdec *d) {
+    yr_win_lock();
+    for (int i = 0; i < DEC_POOL; i++) {
+        if (d->pool[i].tex) ID3D11Texture2D_Release(d->pool[i].tex);
+        if (d->pool[i].sh) CloseHandle(d->pool[i].sh);
+    }
+    memset(d->pool, 0, sizeof d->pool);
+    d->pool_w = d->pool_h = 0;
+    if (d->vp) ID3D11VideoProcessor_Release(d->vp);
+    if (d->ven) ID3D11VideoProcessorEnumerator_Release(d->ven);
+    if (d->vctx) ID3D11VideoContext_Release(d->vctx);
+    if (d->vdev) ID3D11VideoDevice_Release(d->vdev);
+    if (d->done) ID3D11Query_Release(d->done);
+    d->vp = NULL;
+    d->ven = NULL;
+    d->vctx = NULL;
+    d->vdev = NULL;
+    d->done = NULL;
+    yr_win_unlock();
+}
+
+/* the pool and the processor for frames aw x ah shown as w x h (under the device's lock) */
+static bool dec_gpu_ready(yr_vdec *d) {
+    if (d->pool_w != d->w || d->pool_h != d->h) {
+        for (int i = 0; i < DEC_POOL; i++) {
+            if (d->pool[i].tex) ID3D11Texture2D_Release(d->pool[i].tex);
+            if (d->pool[i].sh) CloseHandle(d->pool[i].sh);
+            d->pool[i].tex = NULL;
+            d->pool[i].sh = NULL;
+            D3D11_TEXTURE2D_DESC t;
+            memset(&t, 0, sizeof t);
+            t.Width = (UINT)d->w;
+            t.Height = (UINT)d->h;
+            t.MipLevels = 1;
+            t.ArraySize = 1;
+            t.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            t.SampleDesc.Count = 1;
+            t.Usage = D3D11_USAGE_DEFAULT;
+            t.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            t.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
+            IDXGIResource1 *dr = NULL;
+            if (FAILED(ID3D11Device_CreateTexture2D(g_dev, &t, NULL, &d->pool[i].tex))) return false;
+            if (SUCCEEDED(ID3D11Texture2D_QueryInterface(d->pool[i].tex, &IID_IDXGIResource1, (void **)&dr))) {
+                IDXGIResource1_CreateSharedHandle(dr, NULL, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, NULL, &d->pool[i].sh);
+                IDXGIResource1_Release(dr);
+            }
+        }
+        d->pool_w = d->w;
+        d->pool_h = d->h;
+    }
+    if (!d->vp || d->vp_aw != d->aw || d->vp_ah != d->ah || d->vp_w != d->w || d->vp_h != d->h) {
+        if (d->vp) ID3D11VideoProcessor_Release(d->vp);
+        if (d->ven) ID3D11VideoProcessorEnumerator_Release(d->ven);
+        d->vp = NULL;
+        d->ven = NULL;
+        if (!d->vdev && FAILED(ID3D11Device_QueryInterface(g_dev, &IID_ID3D11VideoDevice, (void **)&d->vdev))) return false;
+        if (!d->vctx && FAILED(ID3D11DeviceContext_QueryInterface(g_ctx, &IID_ID3D11VideoContext, (void **)&d->vctx))) return false;
+        D3D11_VIDEO_PROCESSOR_CONTENT_DESC cd;
+        memset(&cd, 0, sizeof cd);
+        cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+        cd.InputWidth = (UINT)(d->aw ? d->aw : d->w);
+        cd.InputHeight = (UINT)(d->ah ? d->ah : d->h);
+        cd.OutputWidth = (UINT)d->w;
+        cd.OutputHeight = (UINT)d->h;
+        cd.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
+        if (FAILED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(d->vdev, &cd, &d->ven))) return false;
+        if (FAILED(ID3D11VideoDevice_CreateVideoProcessor(d->vdev, d->ven, 0, &d->vp))) return false;
+        /* (only the picture: the rows the frame is padded with are cut off) */
+        RECT src = { 0, 0, d->w, d->h };
+        ID3D11VideoContext_VideoProcessorSetStreamSourceRect(d->vctx, d->vp, 0, TRUE, &src);
+        ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(d->vctx, d->vp, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+        d->vp_aw = d->aw;
+        d->vp_ah = d->ah;
+        d->vp_w = d->w;
+        d->vp_h = d->h;
+    }
+    if (!d->done) {
+        D3D11_QUERY_DESC q = { D3D11_QUERY_EVENT, 0 };
+        if (FAILED(ID3D11Device_CreateQuery(g_dev, &q, &d->done))) return false;
+    }
+    return true;
+}
+
+/* a decoded sample (a D3D11 NV12 texture, a slice of the decoder's array) into the next pooled BGRA texture, finished
+ * on the GPU before it is handed out: 0, or -1 */
+static int dec_gpu_picture(yr_vdec *d, IMFSample *s, yr_vpic *out) {
+    IMFMediaBuffer *b = NULL;
+    IMFDXGIBuffer *db = NULL;
+    ID3D11Texture2D *src = NULL;
+    UINT sub = 0;
+    int r = -1;
+    if (FAILED(IMFSample_GetBufferByIndex(s, 0, &b)) || FAILED(IMFMediaBuffer_QueryInterface(b, &IID_IMFDXGIBuffer, (void **)&db)) ||
+        FAILED(IMFDXGIBuffer_GetResource(db, &IID_ID3D11Texture2D, (void **)&src))) {
+        mf_log("decoder: no D3D11 texture in the sample");
+        goto done;
+    }
+    IMFDXGIBuffer_GetSubresourceIndex(db, &sub);
+    yr_win_lock();
+    if (dec_gpu_ready(d)) {
+        ID3D11Texture2D *dst = d->pool[d->pi].tex;
+        HANDLE sh = d->pool[d->pi].sh;
+        d->pi = (d->pi + 1) % DEC_POOL;
+        D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC ivd;
+        memset(&ivd, 0, sizeof ivd);
+        ivd.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+        ivd.Texture2D.ArraySlice = sub;
+        D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC ovd;
+        memset(&ovd, 0, sizeof ovd);
+        ovd.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+        ID3D11VideoProcessorInputView *iv = NULL;
+        ID3D11VideoProcessorOutputView *ov = NULL;
+        bool ok = SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorInputView(d->vdev, (ID3D11Resource *)src, d->ven, &ivd, &iv)) &&
+                  SUCCEEDED(ID3D11VideoDevice_CreateVideoProcessorOutputView(d->vdev, (ID3D11Resource *)dst, d->ven, &ovd, &ov));
+        if (ok) {
+            D3D11_VIDEO_PROCESSOR_STREAM st;
+            memset(&st, 0, sizeof st);
+            st.Enable = TRUE;
+            st.pInputSurface = iv;
+            ok = SUCCEEDED(ID3D11VideoContext_VideoProcessorBlt(d->vctx, d->vp, ov, 0, 1, &st));
+        }
+        if (iv) ID3D11VideoProcessorInputView_Release(iv);
+        if (ov) ID3D11VideoProcessorOutputView_Release(ov);
+        if (ok) {   /* (done on the GPU before another device reads it: CUI's D3D12 has no fence of ours) */
+            ID3D11DeviceContext_End(g_ctx, (ID3D11Asynchronous *)d->done);
+            ID3D11DeviceContext_Flush(g_ctx);
+            for (int i = 0; i < 2000 && ID3D11DeviceContext_GetData(g_ctx, (ID3D11Asynchronous *)d->done, NULL, 0, 0) == S_FALSE; i++)
+                YieldProcessor();
+            yr_win_image *im = yr_calloc(1, sizeof *im);
+            ID3D11Texture2D_AddRef(dst);
+            im->tex = dst;
+            im->shared = sh;
+            im->w = d->w;
+            im->h = d->h;
+            out->image = im;
+            out->w = (uint16_t)d->w;
+            out->h = (uint16_t)d->h;
+            r = 0;
+        } else mf_log("decoder: the video processor failed");
+    } else mf_log("decoder: no GPU pool");
+    yr_win_unlock();
+done:
+    if (src) ID3D11Texture2D_Release(src);
+    if (db) IMFDXGIBuffer_Release(db);
+    if (b) IMFMediaBuffer_Release(b);
+    return r;
 }
 
 int yr_vdec_decode(yr_vdec *d, uint8_t codec, uint8_t chroma, const uint8_t *params, size_t params_len, const uint8_t *data,
@@ -759,6 +929,11 @@ int yr_vdec_decode(yr_vdec *d, uint8_t codec, uint8_t chroma, const uint8_t *par
         last = ob.pSample;
     }
     if (!last) return 1;
+    if (d->dxva) {
+        int r = dec_gpu_picture(d, last, out);
+        IMFSample_Release(last);
+        return r;
+    }
     IMFMediaBuffer *mb = NULL;
     BYTE *p = NULL;
     DWORD plen = 0;
@@ -791,16 +966,51 @@ void yr_vdec_release(yr_vpic *p) {
     if (p && p->image) { yr_image_release(p->image); p->image = NULL; }
 }
 
+void *yr_vpic_native(const yr_vpic *p) {
+    yr_win_image *im = p ? p->image : NULL;
+    return im ? im->shared : NULL;
+}
+
 bool yr_vpic_rgba(const yr_vpic *p, uint8_t *out, size_t cap) {
     yr_win_image *im = p->image;
-    if (!im || !im->rgba || cap < (size_t)im->w * im->h * 4) return false;
-    memcpy(out, im->rgba, (size_t)im->w * im->h * 4);
-    return true;
+    if (!im || cap < (size_t)im->w * im->h * 4) return false;
+    if (im->rgba) {
+        memcpy(out, im->rgba, (size_t)im->w * im->h * 4);
+        return true;
+    }
+    if (!im->tex) return false;
+    /* (a GPU picture: read back through a staging copy, BGRA to RGBA) */
+    D3D11_TEXTURE2D_DESC t;
+    ID3D11Texture2D_GetDesc(im->tex, &t);
+    t.Usage = D3D11_USAGE_STAGING;
+    t.BindFlags = 0;
+    t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    t.MiscFlags = 0;
+    ID3D11Texture2D *st = NULL;
+    bool ok = false;
+    yr_win_lock();
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_dev, &t, NULL, &st))) {
+        ID3D11DeviceContext_CopyResource(g_ctx, (ID3D11Resource *)st, (ID3D11Resource *)im->tex);
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (SUCCEEDED(ID3D11DeviceContext_Map(g_ctx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &m))) {
+            for (int y = 0; y < im->h; y++) {
+                const uint8_t *s = (const uint8_t *)m.pData + (size_t)y * m.RowPitch;
+                uint8_t *o = out + (size_t)y * im->w * 4;
+                for (int x = 0; x < im->w; x++) { o[x * 4] = s[x * 4 + 2]; o[x * 4 + 1] = s[x * 4 + 1]; o[x * 4 + 2] = s[x * 4]; o[x * 4 + 3] = 255; }
+            }
+            ID3D11DeviceContext_Unmap(g_ctx, (ID3D11Resource *)st, 0);
+            ok = true;
+        }
+        ID3D11Texture2D_Release(st);
+    }
+    yr_win_unlock();
+    return ok;
 }
 
 void yr_vdec_close(yr_vdec *d) {
     if (!d) return;
     dec_drop(d);
+    dec_gpu_free(d);
     free(d->annexb);
     free(d);
 }

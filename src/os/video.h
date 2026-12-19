@@ -66,6 +66,9 @@ yr_vdec *yr_vdec_open(char *err, size_t errcap);
 int yr_vdec_decode(yr_vdec *d, uint8_t codec, uint8_t chroma, const uint8_t *params, size_t params_len,
                    const uint8_t *data, size_t len, yr_vpic *out);
 void yr_vdec_release(yr_vpic *p);
+/* the picture as the renderer takes it without a copy (CUI's cui_image_wrap: macOS the CVPixelBufferRef, Windows a
+ * shareable texture's NT handle), or NULL when there is none (then yr_vpic_rgba) */
+void *yr_vpic_native(const yr_vpic *p);
 /* the picture's pixels as RGBA in out (w * h * 4, stride w * 4): for software paths and tests */
 bool yr_vpic_rgba(const yr_vpic *p, uint8_t *out, size_t cap);
 void yr_vdec_close(yr_vdec *d);

@@ -26,3 +26,5 @@ void yr_vdec_close(yr_vdec *d) { (void)d; }
 void *yr_image_from_bgra(const uint8_t *bgra, int w, int h, int stride) { (void)bgra; (void)w; (void)h; (void)stride; return NULL; }
 void yr_image_release(void *image) { (void)image; }
 bool yr_image_write(void *image, const uint8_t *bgra, int stride) { (void)image; (void)bgra; (void)stride; return false; }
+
+void *yr_vpic_native(const yr_vpic *p) { (void)p; return NULL; }

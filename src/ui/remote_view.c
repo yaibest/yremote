@@ -4,6 +4,7 @@
 
 #include "base/util.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -42,7 +43,13 @@ static void take(cui_ctx *ui, yr_remote_view *v) {
     uv_mutex_unlock(&v->lock);
     if (!pic.image) return;
     int w = 0, h = 0;
-    cui_texture t = cui_image_wrap(ui, pic.image, &w, &h);
+    void *native = yr_vpic_native(&pic);
+    cui_texture t = native ? cui_image_wrap(ui, native, &w, &h) : 0;
+    static int told = -1;   /* (which path, said once: the wrapped one has no copy) */
+    if (told != (t != 0)) {
+        told = t != 0;
+        fprintf(stderr, "yremote view: pictures %s\n", t ? "wrapped (no copy)" : native ? "uploaded as RGBA (the renderer would not wrap it)" : "uploaded as RGBA");
+    }
     if (!t) {   /* (the renderer cannot wrap it: the pixels, uploaded into one texture) */
         size_t need = (size_t)pic.w * pic.h * 4;
         if (need > v->rgba_cap) { free(v->rgba); v->rgba = yr_malloc(need); v->rgba_cap = need; }
