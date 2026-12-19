@@ -139,3 +139,7 @@ Media Foundation 的硬件编码器（Intel 的 QSV 在它后面）、系统的�
 - **E5（停下补清晰）**：截屏只在变化时出帧已经有了；“停下 100 ms 后补一帧低 QP 的”要 QP 可控，而 E4 说明低延迟模式下 QP 控制不起作用：改用“停下后用更高码率补一帧”的办法，第 2 批做。
 - **E9（FEC 比例）**：P0 已经比过“自动”和“强制开”（强制开明显好）；比例 10 / 20% 按档位定；按实测丢包率动态调要 libnpf 在流开着时改比例（现在只在开流时定），留到需要时再看。
 - **E8**：Windows（Intel 核显）的部分见上：H.264 硬件编、系统解码，HEVC 能编能解但解码慢一帧；iOS、Android 要那两种机器。
+
+## macOS：截屏的“没有屏幕列表”（2026-12-19）
+
+授了屏幕录制权限，被控仍拒绝（“Screen Recording is not allowed”）：系统日志里 replayd 对 YRemote 是 `TCC Allow`，但 `SCShareableContent` 的回答要 5.36 s（它要列出系统所有窗口，开着很多程序的桌面上慢），而当时的期限是 5 s，每次都超时；多屏幕的检查每隔几秒也在要同一个列表，replayd 一个一个回答，越排越久。改成：显示器列表用 CoreGraphics（`CGGetActiveDisplayList`，立刻、不经 replayd）；开始截屏时只要屏幕上的窗口（`excludingDesktopWindows:YES onScreenWindowsOnly:YES`）、期限 20 s，超过 1 s 记一行日志。看系统日志用 `/usr/bin/log`（zsh 自带一个同名的 `log`）：`/usr/bin/log show --last 10m --predicate 'process == "replayd"'`。

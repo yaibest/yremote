@@ -7,7 +7,10 @@
 #include "os/time.h"
 #include "base/util.h"
 
-#define WAIT_S 5   /* the system's answers: longer than this, it failed */
+#define WAIT_S 10          /* the stream's start and stop: longer than this, it failed */
+/* the shareable content (the displays to capture): replayd lists the system's windows for it, 5.4 s on a desktop with
+ * many apps open (2026-12-19: a 5 s deadline failed every start there), and answers one request after another */
+#define CONTENT_WAIT_S 20
 
 /* a still screen sends nothing: the last picture is handed out again after this long (a viewer that joined or lost a
  * frame gets its key frame or refresh) */
@@ -65,12 +68,22 @@ static SCShareableContent *content_now(NSError **err) {
     __block SCShareableContent *content = nil;
     __block NSError *e = nil;
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-    [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *c, NSError *x) {
+    /* (on-screen windows only, no desktop's: far fewer for replayd to list; the displays are all there either way) */
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
+                                                 completionHandler:^(SCShareableContent *c, NSError *x) {
         content = c;
         e = x;
         dispatch_semaphore_signal(sem);
     }];
-    if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)WAIT_S * NSEC_PER_SEC))) return nil;
+    uint64_t t0 = yr_now_us();
+    if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)CONTENT_WAIT_S * NSEC_PER_SEC))) {
+        fprintf(stderr, "yremote capture: the list of screens: no answer in %d s\n", CONTENT_WAIT_S);
+        return nil;
+    }
+    double ms = (double)(yr_now_us() - t0) / 1000;
+    if (!content) fprintf(stderr, "yremote capture: the list of screens: none after %.0f ms: %s (%s %ld)\n", ms,
+                          e ? e.localizedDescription.UTF8String : "no error", e ? e.domain.UTF8String : "", e ? (long)e.code : 0L);
+    else if (ms > 1000) fprintf(stderr, "yremote capture: the list of screens took %.0f ms\n", ms);
     if (err) *err = e;
     return content;
 }
@@ -88,30 +101,31 @@ static NSArray<SCDisplay *> *in_order(SCShareableContent *c) {
     return out;
 }
 
+/* the displays from CoreGraphics (at once, no permission needed; ScreenCaptureKit's list takes seconds and the host asks
+ * every few seconds): CGGetActiveDisplayList's order, the one the injection and in_order count by */
 int yr_capture_displays(yr_capture_display *out, int max) {
-    @autoreleasepool {
-        SCShareableContent *c = content_now(NULL);
-        if (!c) return -1;
-        int n = 0;
-        CGDirectDisplayID mainid = CGMainDisplayID();
-        for (SCDisplay *d in in_order(c)) {
-            if (n == max) break;
-            CGDisplayModeRef mode = CGDisplayCopyDisplayMode(d.displayID);
-            int pw = mode ? (int)CGDisplayModeGetPixelWidth(mode) : (int)d.width;
-            int ph = mode ? (int)CGDisplayModeGetPixelHeight(mode) : (int)d.height;
-            if (mode) CGDisplayModeRelease(mode);
-            CGRect b = CGDisplayBounds(d.displayID);
-            out[n].id = d.displayID;
-            out[n].x = (int32_t)b.origin.x;
-            out[n].y = (int32_t)b.origin.y;
-            out[n].w = (uint16_t)pw;
-            out[n].h = (uint16_t)ph;
-            out[n].scale = d.width ? (float)pw / (float)d.width : 1;
-            out[n].main = d.displayID == mainid;
-            n++;
-        }
-        return n;
+    CGDirectDisplayID ids[16];
+    uint32_t cnt = 0;
+    if (CGGetActiveDisplayList(16, ids, &cnt) != kCGErrorSuccess) return -1;
+    CGDirectDisplayID mainid = CGMainDisplayID();
+    int n = 0;
+    for (uint32_t i = 0; i < cnt && n < max; i++) {
+        if (CGDisplayIsInMirrorSet(ids[i]) && CGDisplayMirrorsDisplay(ids[i]) != kCGNullDirectDisplay) continue;   /* (a mirror: its main's picture) */
+        CGRect b = CGDisplayBounds(ids[i]);
+        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(ids[i]);
+        int pw = mode ? (int)CGDisplayModeGetPixelWidth(mode) : (int)b.size.width;
+        int ph = mode ? (int)CGDisplayModeGetPixelHeight(mode) : (int)b.size.height;
+        if (mode) CGDisplayModeRelease(mode);
+        out[n].id = ids[i];
+        out[n].x = (int32_t)b.origin.x;
+        out[n].y = (int32_t)b.origin.y;
+        out[n].w = (uint16_t)pw;
+        out[n].h = (uint16_t)ph;
+        out[n].scale = b.size.width > 0 ? (float)pw / (float)b.size.width : 1;
+        out[n].main = ids[i] == mainid;
+        n++;
     }
+    return n;
 }
 
 yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture_fn fn, void *u, uint16_t *w, uint16_t *h,
@@ -121,7 +135,7 @@ yr_capture *yr_capture_start(int index, uint16_t max_h, uint16_t fps, yr_capture
         SCShareableContent *c = content_now(&e);
         if (!c || (int)in_order(c).count <= index || index < 0) {
             yr_snprintf(err, errcap, "%s", c ? "no such display" : e ? e.localizedDescription.UTF8String
-                                                                     : "Screen Recording is not allowed for this app");
+                                                                     : "the system gave no list of screens in time (ScreenCaptureKit)");
             return NULL;
         }
         SCDisplay *d = in_order(c)[(NSUInteger)index];
