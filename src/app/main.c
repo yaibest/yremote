@@ -1065,6 +1065,9 @@ static void work_run(void *arg) {
         char code[160] = "";
         uv_mutex_lock(&A.host_lock);
         yr_node *nd = A.svc ? A.svc : A.host && A.plat_has_cred ? yr_host_node(A.host) : NULL;
+        static bool renew_later;   /* (the worker's: asked before the host's node was there, done once it is) */
+        renew = renew || renew_later;
+        renew_later = renew && !nd;
         if (nd) {
             if (renew) {
                 char fresh[CODE_LEN + 1];

@@ -143,3 +143,9 @@ Media Foundation 的硬件编码器（Intel 的 QSV 在它后面）、系统的�
 ## macOS：截屏的“没有屏幕列表”（2026-12-19）
 
 授了屏幕录制权限，被控仍拒绝（“Screen Recording is not allowed”）：系统日志里 replayd 对 YRemote 是 `TCC Allow`，但 `SCShareableContent` 的回答要 5.36 s（它要列出系统所有窗口，开着很多程序的桌面上慢），而当时的期限是 5 s，每次都超时；多屏幕的检查每隔几秒也在要同一个列表，replayd 一个一个回答，越排越久。改成：显示器列表用 CoreGraphics（`CGGetActiveDisplayList`，立刻、不经 replayd）；开始截屏时只要屏幕上的窗口（`excludingDesktopWindows:YES onScreenWindowsOnly:YES`）、期限 20 s，超过 1 s 记一行日志。看系统日志用 `/usr/bin/log`（zsh 自带一个同名的 `log`）：`/usr/bin/log show --last 10m --predicate 'process == "replayd"'`。
+
+## P2P 走了中转（2026-12-19）
+
+用户的 PC（YUXPC）连这台 Mac 一直走中转（后来还落到 WebSocket 中转），被控端日志每次都是 `punching failed after 8001 ms (140 probes sent, 0 received)`；同一对机器上 ycode 能直连。实验台复现不出：102windev（和 Mac 同一局域网）的 `yremote-lab view` 连 Mac 上的 `yremote-lab host`、经 102windev 服务的管道（`--via service`）、连 Mac 上的 YRemote 窗口当被控端，三种都是 `S1 easy` 一轮打通，P2P 15–70 ms。
+找到的一处缺陷：`session/node.c` 打开一个**没有平台**的节点（只直连：没有平台凭证时的被控、按“地址:端口”连）时，把进程级的 UDP 钩子设成“走系统路由、不绕 VPN”，之后同一进程里的平台节点（窗口的连接、被控）也都不再绕过 VPN / 代理的 TUN，探测包进了隧道，一个也到不了对方，只能中转；ycode 不设这个钩子（libnpf 默认绕过）。改成一个一直装着的钩子，每次问当前开着几个平台节点：有就用 libnpf 的 `npf_vpn_bypass`，没有才走系统路由。没在 PC 上验证：要那台 PC 的 `%USERPROFILE%\.yremote\yremote.log`（看 `udp: a VPN (...) has the default route` 和 punching 的行）。
+中转上糊：Free 档中转限 3 Mbit/s，1080p 30 帧只有约 0.04 bit/像素；试过“爬坡 8 s 后按 libnpf 的目标降帧”，静止画面时目标长不上去，帧率掉到 5 帧，撤回了。真正的办法是先让它走 P2P。

@@ -541,7 +541,9 @@ static void audio_apply(yr_host *h) {
             if (h->cfg.audio) h->aud_running = h->cfg.audio->start(h->cfg.audio, on_audio, h, e, sizeof e) == 0;
             else h->aud_running = (h->aud_cap = yr_audio_capture_start(on_audio, h, e, sizeof e)) != NULL;
         }
-        if (!h->aud_running) fprintf(stderr, "yremote host: no sound: %s\n", h->opus ? e : "the Opus encoder");
+        static char said[160];   /* (tried again on every tick while wanted: the same reason said once, not each time) */
+        const char *why = h->opus ? e : "the Opus encoder";
+        if (!h->aud_running && strcmp(said, why)) { fprintf(stderr, "yremote host: no sound: %s\n", why); yr_snprintf(said, sizeof said, "%s", why); }
     } else if (!want && h->aud_running) {
         if (h->cfg.audio) h->cfg.audio->stop(h->cfg.audio);
         else yr_audio_capture_stop(h->aud_cap);

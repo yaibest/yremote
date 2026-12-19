@@ -8,6 +8,7 @@
 #include <npf.h>
 #include <npf/module.h>
 #include <npf/sys.h>
+#include <uv.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,12 +20,38 @@ struct yr_node {
     yr_node_hooks hooks;
     void *u;
     bool host;
+    bool platform;                  /* counted in platform_nodes while open */
 };
 
-/* direct only (no platform): nothing to punch, so the sockets need not go around a VPN; they follow the system's routes
- * (2026-12-19: with a VPN on the default route libnpf bound them to en0, while this Mac's route to the LAN host was
- * en1, and nothing came back) */
-static int keep_route(int fd, int family, void *arg) { (void)fd; (void)family; (void)arg; return 0; }
+/* The UDP sockets and VPNs (one hook for the process: libnpf's npf_udp_hook_set). A platform node's sockets go around
+ * a VPN on the default route (libnpf's own npf_vpn_bypass: punching and the relay need the physical network); a
+ * direct-only node's follow the system's routes (2026-12-19: with a VPN on the default route libnpf bound them to en0,
+ * while this Mac's route to the LAN host was en1, and nothing came back). It used to be a hook that always kept the
+ * route, set once a direct-only node opened: every platform node in that process after it (a window's connections, the
+ * service's) then went through the VPN, punching failed (140 probes, 0 back) and everything took the relay. Now the
+ * hook asks how many platform nodes are open; while any is, the direct-only ones go around the VPN too. */
+static uv_once_t route_once = UV_ONCE_INIT;
+static uv_mutex_t route_lock;       /* guards platform_nodes: the hook runs on each node's own thread */
+static int platform_nodes;
+
+static int route_hook(int fd, int family, void *arg) {
+    uv_mutex_lock(&route_lock);
+    int p = platform_nodes;
+    uv_mutex_unlock(&route_lock);
+    return p > 0 ? npf_vpn_bypass(fd, family, arg) : 0;
+}
+
+static void route_init(void) {
+    uv_mutex_init(&route_lock);
+    npf_udp_hook_set(route_hook, NULL);
+}
+
+static void platform_count(int d) {
+    uv_once(&route_once, route_init);
+    uv_mutex_lock(&route_lock);
+    platform_nodes += d;
+    uv_mutex_unlock(&route_lock);
+}
 
 /* a platform node's owner is the account logged in on it (ycode-platform CONTRACT.md "by_login"): a model-credential
  * host takes the platform's owner only so; harmless for a viewer (its peers are NPF_CONFIGURED) */
@@ -132,13 +159,15 @@ yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
     yr_platform pl;
     memset(&pl, 0, sizeof pl);
     bool platform = c->platform_json && c->platform_len;
-    if (!platform) npf_udp_hook_set(keep_route, NULL);   /* (process-wide: a platform node opened later sets none back) */
+    uv_once(&route_once, route_init);
+    if (platform) { platform_count(1); n->platform = true; }   /* (before npf_create: its first sockets go around a VPN) */
     static bool registered;   /* (process-wide, once, before the first npf_create) */
     if (platform && !registered) { npf_register_module(&yremote_module); registered = true; }
     if (platform) {
         const char *why = NULL;
         if (!yr_platform_parse(c->platform_json, c->platform_len, &pl, &why)) {
             yr_snprintf(err, errcap, "platform config: %s", why ? why : "not one");
+            if (n->platform) platform_count(-1);
             free(n);
             return NULL;
         }
@@ -172,6 +201,7 @@ yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
     yr_platform_free(&pl);
     if (rc != NPF_OK) {
         yr_snprintf(err, errcap, "libnpf: %s", e2);
+        if (n->platform) platform_count(-1);
         free(n);
         return NULL;
     }
@@ -189,6 +219,7 @@ yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
         if (npf_resource_put(n->n, &r, e2, sizeof e2) != NPF_OK) {
             yr_snprintf(err, errcap, "publishing: %s", e2);
             npf_destroy(n->n);
+            if (n->platform) platform_count(-1);
             free(n);
             return NULL;
         }
@@ -196,6 +227,7 @@ yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
     if (npf_start(n->n) != NPF_OK) {
         yr_snprintf(err, errcap, "libnpf did not start");
         npf_destroy(n->n);
+        if (n->platform) platform_count(-1);
         free(n);
         return NULL;
     }
@@ -207,6 +239,7 @@ void yr_node_close(yr_node *n) {
     if (n->pipe) { yr_npipe_close(n->pipe); free(n); return; }
     npf_stop(n->n);
     npf_destroy(n->n);
+    if (n->platform) platform_count(-1);
     free(n);
 }
 
