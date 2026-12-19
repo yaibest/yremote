@@ -127,7 +127,7 @@ elseif(WIN32)
     set(YR_OS src/os/time_win.c src/os/fs_win.c src/os/net_win.c src/os/wake_win.c src/os/inject_win.c src/os/clipboard_win.c
         src/os/cursor_win.c src/os/font_win.c src/os/video_mf.c src/os/capture_dxgi.c src/os/ipc_win.c src/os/proc_win.c
         src/os/svc_win.c src/os/audio_wasapi.c src/os/audio_ring.c)
-    set(YR_OS_LIBS ws2_32 iphlpapi bcrypt user32 gdi32 ole32 oleaut32 mfplat mfuuid mf strmiids d3d11 dxgi dxguid winmm advapi32 wtsapi32 userenv)
+    set(YR_OS_LIBS ws2_32 iphlpapi bcrypt user32 gdi32 ole32 oleaut32 mfplat mfuuid mf strmiids d3d11 dxgi dxguid winmm advapi32 wtsapi32 userenv windowscodecs shell32)
 else()
     set(YR_OS src/os/time_posix.c src/os/fs_posix.c src/os/net_posix.c src/os/video_none.c src/os/capture_none.c src/os/ipc_posix.c
         src/os/proc_posix.c src/os/svc_posix.c src/os/audio_none.c)

@@ -15,7 +15,13 @@
 
 enum { YR_FILE_CANCEL_USER = 1, YR_FILE_CANCEL_DISK = 2, YR_FILE_CANCEL_REFUSED = 3, YR_FILE_CANCEL_BAD = 4, YR_FILE_CANCEL_GONE = 5 };
 
-typedef struct { uint32_t id; uint64_t size; char name[YR_FILE_NAME_MAX + 1]; } yr_file_offer;
+/* an offer's flags (the message header's): what it is for (input.md "剪贴板": images and files copied on one side) */
+enum {
+    YR_FILE_CLIP_IMAGE = 1,          /* the other side's clipboard image (PNG): onto this clipboard, not kept as a file */
+    YR_FILE_CLIP_FILES = 2,          /* one of the files copied there: kept, and the batch put on this clipboard */
+    YR_FILE_CLIP_LAST = 4,           /* the last of such a batch */
+};
+typedef struct { uint32_t id; uint64_t size; char name[YR_FILE_NAME_MAX + 1]; uint16_t flags; } yr_file_offer;
 typedef struct { uint32_t id; uint64_t offset; const uint8_t *data; size_t len; } yr_file_data;   /* data lent */
 
 size_t yr_file_offer_put(uint8_t *out, size_t cap, const yr_file_offer *o);

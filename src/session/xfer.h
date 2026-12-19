@@ -28,6 +28,7 @@ typedef struct {
     const char *path;                /* received: where it is; sent: the file sent */
     uint64_t done, total;            /* bytes */
     const char *why;                 /* failed: a word */
+    uint16_t flags;                  /* YR_FILE_CLIP_*: a clipboard image or copied files */
 } yr_xfer_ev;
 
 typedef struct {
@@ -36,7 +37,10 @@ typedef struct {
     void (*event)(void *u, const yr_xfer_ev *e);   /* from the worker: progress at most 4 times a second, and the end */
     void *u;
     const char *dir;                 /* received files go here (made when missing); NULL: nothing is accepted */
+    const char *clip_dir;            /* a clipboard image lands here (NULL: dir), to be put on the clipboard and removed */
+    unsigned accept;                 /* YR_XFER_ACCEPT_*: 0 is files only (with dir) */
 } yr_xfer_cfg;
+enum { YR_XFER_ACCEPT_FILES = 1, YR_XFER_ACCEPT_CLIP = 2 };
 
 typedef struct yr_xfer yr_xfer;
 
@@ -44,6 +48,10 @@ yr_xfer *yr_xfer_open(const yr_xfer_cfg *c);
 void yr_xfer_close(yr_xfer *x);      /* a file half received stays as its .part (resumed when it is offered again) */
 /* queues a file to send: its id, or 0 (not a file, the queue is full) */
 uint32_t yr_xfer_send(yr_xfer *x, const char *path);
+/* the same with an offer's flags (YR_FILE_CLIP_*) */
+uint32_t yr_xfer_send_flags(yr_xfer *x, const char *path, uint16_t flags);
+/* what this side takes from now on (the host: by what was granted) */
+void yr_xfer_accept(yr_xfer *x, unsigned accept);
 void yr_xfer_cancel(yr_xfer *x, uint32_t id);
 /* a message of the files channel (libnpf's thread): copied; false when it is not one of ours */
 bool yr_xfer_msg(yr_xfer *x, const yr_msg *m);

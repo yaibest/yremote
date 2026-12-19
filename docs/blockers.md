@@ -27,9 +27,9 @@
 | 5 / 6 | 安装包（Windows 的安装程序装服务、macOS 的 pkg 装 plist） | 第 6 批的打包一起做（照 ycode 的打包） | 命令行 `--install-service` / `--uninstall-service` |
 | 5 / 7 | 安全审查做了（`docs/security-review.md`），修了 3 个问题；留下的：会话进程是 SYSTEM 又解析网络输入、macOS 会话进程读不到服务目录的设置、管道没有一次性令牌、临时码的防社工文案、`SendSAS` | 前两项是下一步的工作量；文案等平台型号 | 解析都有上限和 fuzz；服务模式没有访问密码就拒绝 |
 | 6 / 声音 | macOS 截取这台 Mac 的声音（ScreenCaptureKit 的音频）没做；macOS 的播放（AudioQueue）没在这台 Mac 上放出声来测 | 屏幕录制权限（同 2 / 2）；放声音的测试等用户在场时做 | Windows 的截取和播放实测通了（`docs/audio.md`）；Mac 当控制端时能播 Windows 来的声音（代码在，没听过） |
-| 6 / 文件 | 1 GB 经真实中转的验收；从被控端往控制端发文件的界面入口；文件按“目标速率减去画面”限速（现在传大文件时画面码率被挤低，帧率还在） | 真实网络（同 1 / 7）；后两项是下一步的工作量 | 50 MB 经 netem 测过；`yr_host_send_file` 已有 |
+| 6 / 文件 | 1 GB 经真实中转的验收（被控端发给控制端、按 RTT 让着画面都已做） | 真实网络（同 1 / 7） | 50 MB 经 netem 测过，期间画面 60 fps |
 | 6 / 多显示器 | 多块屏同时看：没有两块屏的机器 | 用户：一台接两块显示器的 Mac 或 Windows | 只看主屏（协议里已有显示器列表和 `view` 选屏） |
-| 6 / 剪贴板 | 图片和文件的剪贴板没做 | 下一步的工作量（走文件通道） | 文字 ≤ 60 KB 照旧 |
+| 6 / 剪贴板 | 图片和文件做了（`docs/files.md`），Windows 上验过；macOS 的那半没在这台 Mac 上测（会冲掉剪贴板），两台机器之间没测 | 用户在场时在 Mac 上复制一张图试一次；跨机器同 4 / 6 | 文字照旧 |
 | 6 / 记录 | 会话记录报给平台（同账号）没做 | 平台的 `yremote` 型号（3 / 1） | 本地记录已有（`sessions.log`） |
 | 6 / 安装包 | 签名、公证（macOS Developer ID）、Windows 安装程序、应用内更新（minisign 签的清单）、更新服务器 | 用户：签名身份和公证（会把包发给 Apple）、更新放在哪（照 ycode 的 code.yai.best？）、发版时间 | `tools/package.sh`：未签名的 `YRemote-0.1.0-macos.zip`（ad hoc 签名）和 `-windows.zip`（要 VC 运行库）可以拿去试 |
 | 6 / 发版 | 第一个公开版本 | 用户定时间和渠道 | — |

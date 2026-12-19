@@ -69,7 +69,36 @@ static struct {
     int64_t ours;                   /* the count after our own set: not sent back */
     int64_t seen;
     uint64_t last_poll;
+    /* images and copied files (over the files channel, flags YR_FILE_CLIP_*): what came, for the UI thread to set */
+    char *image_path;               /* a PNG received: put on the clipboard, then removed */
+    char *files[YR_CLIP_FILES_MAX]; /* copied files received, the batch so far */
+    int nfiles;
+    bool files_done;                /* the batch's last came: put on the clipboard */
+    int out_n;                      /* (the UI thread's) the images sent: their file names */
 } CLIP;
+
+#define CLIP_FILES_AUTO (100u << 20)   /* copied files sent by themselves up to this much in all (input.md: big ones not) */
+
+/* a file event that is the clipboard's (any thread): kept for the UI thread; true when it was one */
+static bool clip_file_came(const yr_xfer_ev *e) {
+    if (!(e->flags & (YR_FILE_CLIP_IMAGE | YR_FILE_CLIP_FILES))) return false;
+    if (e->kind != YR_XFER_RECEIVED || e->out || !e->path) return true;
+    uv_mutex_lock(&CLIP.lock);
+    if (e->flags & YR_FILE_CLIP_IMAGE) { free(CLIP.image_path); CLIP.image_path = yr_strndup(e->path, strlen(e->path)); }
+    else {
+        if (CLIP.files_done) {   /* (a new batch) */
+            for (int i = 0; i < CLIP.nfiles; i++) free(CLIP.files[i]);
+            CLIP.nfiles = 0;
+            CLIP.files_done = false;
+        }
+        if (CLIP.nfiles < YR_CLIP_FILES_MAX) CLIP.files[CLIP.nfiles++] = yr_strndup(e->path, strlen(e->path));
+        if (e->flags & YR_FILE_CLIP_LAST) CLIP.files_done = true;
+    }
+    uv_mutex_unlock(&CLIP.lock);
+    yr_wake_ui();
+    return true;
+}
+
 
 static void clip_came(void *u, const char *text, size_t len) {
     (void)u;
@@ -112,6 +141,74 @@ static struct {
     char log_path[1100];
     bool sidebar;
 } A;
+
+/* this computer's clipboard has copied files or an image: sent as such to the computer in front and the viewers */
+static bool clip_send_files_or_image(void) {
+    char *paths[YR_CLIP_FILES_MAX];
+    int n = yr_clip_files(paths, YR_CLIP_FILES_MAX);
+    bool front = A.front >= 0 && A.conns[A.front].used && A.conns[A.front].v && A.conns[A.front].view.control;
+    if (n > 0) {
+        unsigned long long total = 0;
+        for (int i = 0; i < n; i++) { long long s = yr_file_size(paths[i]); total += s > 0 ? (unsigned long long)s : 0; }
+        bool all_files = true;
+        for (int i = 0; i < n; i++) all_files &= yr_file_size(paths[i]) >= 0;   /* (folders: not yet) */
+        if (total <= CLIP_FILES_AUTO && all_files)
+            for (int i = 0; i < n; i++) {
+                uint16_t fl = YR_FILE_CLIP_FILES | (i == n - 1 ? YR_FILE_CLIP_LAST : 0);
+                if (A.host) yr_host_send_clip(A.host, paths[i], fl);
+                if (front) yr_viewer_send_clip(A.conns[A.front].v, paths[i], fl);
+            }
+        for (int i = 0; i < n; i++) free(paths[i]);
+        return true;
+    }
+    uint8_t *png = NULL;
+    size_t len = yr_clip_image(&png);
+    if (!len) return false;
+    char dir[1100], p[1200];   /* (the image as a file for the files engine: a few kept, the oldest written over) */
+    yr_snprintf(dir, sizeof dir, "%s/clipboard-out", A.dir);
+    yr_mkdir(dir);
+    yr_snprintf(p, sizeof p, "%s/clipboard-%d.png", dir, CLIP.out_n++ % 4);
+    FILE *f = yr_fopen(p, "wb");
+    bool ok = f && fwrite(png, 1, len, f) == len;
+    if (f) ok = fclose(f) == 0 && ok;
+    free(png);
+    if (ok) {
+        if (A.host) yr_host_send_clip(A.host, p, YR_FILE_CLIP_IMAGE);
+        if (front) yr_viewer_send_clip(A.conns[A.front].v, p, YR_FILE_CLIP_IMAGE);
+    }
+    return true;
+}
+
+/* the UI thread: what came in put on the clipboard */
+static void clip_apply_files_and_image(void) {
+    uv_mutex_lock(&CLIP.lock);
+    char *img = CLIP.image_path;
+    CLIP.image_path = NULL;
+    const char *files[YR_CLIP_FILES_MAX];
+    int nf = 0;
+    if (CLIP.files_done && CLIP.nfiles) {
+        for (int i = 0; i < CLIP.nfiles; i++) files[nf++] = CLIP.files[i];
+        CLIP.nfiles = 0;   /* (the strings freed below) */
+        CLIP.files_done = false;
+    }
+    uv_mutex_unlock(&CLIP.lock);
+    if (img) {
+        FILE *f = yr_fopen(img, "rb");
+        long long sz = yr_file_size(img);
+        if (f && sz > 0 && sz <= (long long)YR_CLIP_IMAGE_MAX) {
+            uint8_t *b = yr_malloc((size_t)sz);
+            if (fread(b, 1, (size_t)sz, f) == (size_t)sz) CLIP.ours = CLIP.seen = yr_clip_set_image(b, (size_t)sz);
+            free(b);
+        }
+        if (f) fclose(f);
+        yr_remove(img);   /* (an image is not kept as a file) */
+        free(img);
+    }
+    if (nf) {
+        CLIP.ours = CLIP.seen = yr_clip_set_files(files, nf);
+        for (int i = 0; i < nf; i++) free((char *)files[i]);
+    }
+}
 
 /* ---- the data folder, the key ---- */
 
@@ -185,6 +282,7 @@ static unsigned host_decide(void *u, const yr_hello *h, const char *peer) {
 
 static void host_file(void *u, const yr_xfer_ev *e) {
     (void)u;
+    if (clip_file_came(e) && (e->flags & YR_FILE_CLIP_IMAGE)) return;   /* (an image: no file line) */
     uv_mutex_lock(&A.prompt_lock);
     file_text(A.host_file, sizeof A.host_file, e);
     uv_mutex_unlock(&A.prompt_lock);
@@ -270,6 +368,7 @@ static void conn_welcome(void *u, const yr_welcome *w) {
 
 static void conn_file(void *u, const yr_xfer_ev *e) {
     conn_ui *c = u;
+    if (clip_file_came(e) && (e->flags & YR_FILE_CLIP_IMAGE)) return;
     uv_mutex_lock(&A.prompt_lock);
     file_text(c->file_line, sizeof c->file_line, e);
     uv_mutex_unlock(&A.prompt_lock);
@@ -709,6 +808,7 @@ int main(int argc, char **argv) {
         CLIP.pending = NULL;
         uv_mutex_unlock(&CLIP.lock);
         if (in) { CLIP.ours = CLIP.seen = yr_clip_set_text(in, in_len); free(in); }
+        clip_apply_files_and_image();
         uint64_t now = yr_now_us();
         if (now - CLIP.last_poll > 500000u) {
             CLIP.last_poll = now;
@@ -716,7 +816,8 @@ int main(int argc, char **argv) {
             if (n != CLIP.seen) {
                 CLIP.seen = n;
                 static char text[YR_CLIP_INLINE + 1];
-                int len = n != CLIP.ours ? yr_clip_text(text, sizeof text) : -1;
+                bool other = n != CLIP.ours && clip_send_files_or_image();   /* (files or an image: not as text too) */
+                int len = n != CLIP.ours && !other ? yr_clip_text(text, sizeof text) : -1;
                 if (len > 0) {
                     if (A.host) yr_host_clip(A.host, text, (size_t)len);
                     if (A.front >= 0 && A.conns[A.front].used && A.conns[A.front].v && A.conns[A.front].view.control)

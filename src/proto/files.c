@@ -14,13 +14,14 @@ size_t yr_file_offer_put(uint8_t *out, size_t cap, const yr_file_offer *o) {
     yr_wr_u64(&w, o->size);
     yr_wr_u16(&w, (uint16_t)nl);
     yr_wr_bytes(&w, o->name, nl);
-    return w.ok ? yr_msg_put(out, cap, YR_MSG_FILE_OFFER, 0, b, w.at) : 0;
+    return w.ok ? yr_msg_put(out, cap, YR_MSG_FILE_OFFER, o->flags, b, w.at) : 0;
 }
 
 bool yr_file_offer_get(const yr_msg *m, yr_file_offer *o) {
     memset(o, 0, sizeof *o);
     if (m->type != YR_MSG_FILE_OFFER) return false;
     yr_rd r = yr_rd_make(m->body, m->len);
+    o->flags = m->flags & (YR_FILE_CLIP_IMAGE | YR_FILE_CLIP_FILES | YR_FILE_CLIP_LAST);
     o->id = yr_rd_u32(&r);
     o->size = yr_rd_u64(&r);
     uint16_t nl = yr_rd_u16(&r);

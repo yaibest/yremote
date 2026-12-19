@@ -299,6 +299,13 @@ static void files_event(void *u, const yr_xfer_ev *e) {
     if (v->cfg.hooks.file) v->cfg.hooks.file(v->cfg.hooks.u, e);
 }
 
+uint32_t yr_viewer_send_clip(yr_viewer *v, const char *path, uint16_t flags) {
+    uv_mutex_lock(&v->lock);
+    bool open = v->files != 0;
+    uv_mutex_unlock(&v->lock);
+    return open ? yr_xfer_send_flags(v->xfer, path, flags) : 0;
+}
+
 uint32_t yr_viewer_send_file(yr_viewer *v, const char *path) {
     uv_mutex_lock(&v->lock);
     bool open = v->files != 0;
@@ -575,7 +582,10 @@ yr_viewer *yr_viewer_open(const yr_viewer_cfg *c, char *err, size_t errcap) {
     char fdir[1024];
     if (c->files_dir) yr_snprintf(fdir, sizeof fdir, "%s", c->files_dir);
     else yr_downloads_dir(fdir, sizeof fdir);
-    yr_xfer_cfg xc = { files_send, files_event, v, fdir };
+    char cdir[1100];
+    yr_snprintf(cdir, sizeof cdir, "%s/.yremote-clipboard", fdir);
+    yr_xfer_cfg xc = { .send = files_send, .event = files_event, .u = v, .dir = fdir, .clip_dir = cdir,
+                       .accept = YR_XFER_ACCEPT_FILES | YR_XFER_ACCEPT_CLIP };   /* (what it asked for) */
     v->xfer = yr_xfer_open(&xc);
     if (c->play_audio && (c->want & YR_PERM_AUDIO)) {
         char aerr[128];

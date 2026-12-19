@@ -546,7 +546,7 @@ static void files_event(void *u, const yr_xfer_ev *e) {
 
 static int on_files(void *u, const yr_msg *m) {
     msg_ctx *x = u;
-    if (!(x->c->grant & YR_PERM_FILE) || !x->c->xfer) return 0;   /* (not granted: dropped, security.md) */
+    if (!(x->c->grant & (YR_PERM_FILE | YR_PERM_CLIP)) || !x->c->xfer) return 0;   /* (not granted: dropped, security.md) */
     yr_xfer_msg(x->c->xfer, m);
     return 0;
 }
@@ -625,7 +625,8 @@ static void decide_run(void *arg) {
                 uv_mutex_unlock(&h->lock);
             }
         }
-        if (grant & YR_PERM_FILE) {   /* (prio 3: files give way to the picture, transport.md) */
+        if (grant & (YR_PERM_FILE | YR_PERM_CLIP)) {   /* (prio 3: files give way to the picture, transport.md; the
+                                                         * clipboard's images and copied files go there too) */
             uint32_t fch = 0;
             if (yr_node_open_channel(h->node, c->session, c->service, YR_TAG_FILES, 3, &fch) == NPF_OK && fch) {
                 char dir[1024];
@@ -634,7 +635,11 @@ static void decide_run(void *arg) {
                 files_ctx *fc = yr_calloc(1, sizeof *fc);
                 fc->h = h;
                 fc->ch = fch;
-                yr_xfer_cfg xc = { files_send, files_event, fc, dir };
+                char cdir[1100];
+                yr_snprintf(cdir, sizeof cdir, "%s/.yremote-clipboard", dir);
+                yr_xfer_cfg xc = { .send = files_send, .event = files_event, .u = fc, .dir = dir, .clip_dir = cdir,
+                                   .accept = ((grant & YR_PERM_FILE) ? YR_XFER_ACCEPT_FILES : 0u) |
+                                             ((grant & YR_PERM_CLIP) ? YR_XFER_ACCEPT_CLIP : 0u) };
                 yr_xfer *xf = yr_xfer_open(&xc);
                 uv_mutex_lock(&h->lock);
                 c->files = fch;
@@ -1022,6 +1027,17 @@ void yr_host_stats_get(yr_host *h, yr_host_stats *s) {
         break;
     }
     uv_mutex_unlock(&h->lock);
+}
+
+int yr_host_send_clip(yr_host *h, const char *path, uint16_t flags) {
+    uv_mutex_lock(&h->lock);
+    int n = 0;
+    for (int i = 0; i < YR_HOST_CONNS; i++) {
+        conn *c = &h->conns[i];
+        if (c->live && !c->dead && c->xfer && c->files && (c->grant & YR_PERM_CLIP)) n += yr_xfer_send_flags(c->xfer, path, flags) != 0;
+    }
+    uv_mutex_unlock(&h->lock);
+    return n;
 }
 
 uint32_t yr_host_send_file(yr_host *h, const char *path) {

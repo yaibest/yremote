@@ -34,7 +34,9 @@ struct yr_xfer {
     inmsg *head, *tail;
     size_t nin, inbytes;
     bool in_overflow;
-    struct { uint32_t id; char path[1024]; } q[YR_XFER_QUEUE];
+    struct { uint32_t id; uint16_t flags; char path[1024]; } q[YR_XFER_QUEUE];
+    char clip_dir[1024];
+    unsigned accept;                 /* under lock */
     int nq;
     uint32_t next_id;
     uint32_t cancel_id;              /* asked to stop (yr_xfer_cancel) */
@@ -52,6 +54,7 @@ struct yr_xfer {
         uint32_t id;
         FILE *f;
         char path[1024], name[YR_FILE_NAME_MAX + 1];
+        uint16_t flags;
         uint64_t size, at;
         yr_sha256 sha;
         uint64_t told_us;
@@ -63,6 +66,8 @@ struct yr_xfer {
         uint32_t id;
         FILE *f;
         char part[1100], name[YR_FILE_NAME_MAX + 1];
+        uint16_t flags;
+        const char *dir;             /* where it goes (dir, or clip_dir for an image) */
         uint64_t size, got;
         yr_sha256 sha;
         uint64_t told_us;
@@ -72,7 +77,7 @@ struct yr_xfer {
 static void event(yr_xfer *x, int kind, bool out, uint32_t id, const char *name, const char *path, uint64_t done,
                   uint64_t total, const char *why) {
     if (!x->cfg.event) return;
-    yr_xfer_ev e = { kind, out, id, name, path, done, total, why };
+    yr_xfer_ev e = { kind, out, id, name, path, done, total, why, out ? x->tx.flags : x->rx.flags };
     x->cfg.event(x->cfg.u, &e);
 }
 
@@ -112,6 +117,7 @@ static void tx_next(yr_xfer *x) {
     uv_mutex_lock(&x->lock);
     if (!x->nq) { uv_mutex_unlock(&x->lock); return; }
     x->tx.id = x->q[0].id;
+    x->tx.flags = x->q[0].flags;
     yr_snprintf(x->tx.path, sizeof x->tx.path, "%s", x->q[0].path);
     memmove(&x->q[0], &x->q[1], sizeof x->q[0] * (size_t)(x->nq - 1));
     x->nq--;
@@ -128,6 +134,7 @@ static void tx_next(yr_xfer *x) {
     o.id = x->tx.id;
     o.size = x->tx.size;
     yr_snprintf(o.name, sizeof o.name, "%s", x->tx.name);
+    o.flags = x->tx.flags;
     uint8_t b[YR_MSG_HEAD + 16 + YR_FILE_NAME_MAX];
     size_t n = yr_file_offer_put(b, sizeof b, &o);
     put_ctl(x, b, n);
@@ -226,8 +233,16 @@ static void rx_cancel(yr_xfer *x, uint8_t reason, bool keep_part, const char *wh
 
 static void rx_offer(yr_xfer *x, const yr_file_offer *o) {
     uint8_t b[64];
-    if (!x->dir[0] || x->rx.on) { put_ctl(x, b, yr_file_cancel_put(b, sizeof b, o->id, YR_FILE_CANCEL_REFUSED)); return; }
+    uv_mutex_lock(&x->lock);
+    unsigned acc = x->accept;
+    uv_mutex_unlock(&x->lock);
+    bool clip = (o->flags & (YR_FILE_CLIP_IMAGE | YR_FILE_CLIP_FILES)) != 0;
+    bool ok = x->dir[0] && (clip ? (acc & YR_XFER_ACCEPT_CLIP) : (acc & YR_XFER_ACCEPT_FILES)) &&
+              (!(o->flags & YR_FILE_CLIP_IMAGE) || o->size <= (64u << 20));   /* (an image: 64 MB at most, input.md) */
+    if (!ok || x->rx.on) { put_ctl(x, b, yr_file_cancel_put(b, sizeof b, o->id, YR_FILE_CANCEL_REFUSED)); return; }
     memset(&x->rx, 0, sizeof x->rx);
+    x->rx.flags = o->flags;
+    x->rx.dir = (o->flags & YR_FILE_CLIP_IMAGE) && x->clip_dir[0] ? x->clip_dir : x->dir;
     x->rx.id = o->id;
     x->rx.size = o->size;
     yr_file_name_clean(o->name, strlen(o->name), x->rx.name, sizeof x->rx.name);
@@ -238,7 +253,7 @@ static void rx_offer(yr_xfer *x, const yr_file_offer *o) {
     char hex[65];
     yr_sha256_of(key, strlen(key), h);
     yr_hex(h, 8, hex);
-    yr_snprintf(x->rx.part, sizeof x->rx.part, "%s/.yremote-%s.part", x->dir, hex);
+    yr_snprintf(x->rx.part, sizeof x->rx.part, "%s/.yremote-%s.part", x->rx.dir, hex);
     long long have = yr_file_size(x->rx.part);
     if (have < 0 || (uint64_t)have > o->size) { yr_remove(x->rx.part); have = 0; }
     yr_sha256_init(&x->rx.sha);
@@ -291,9 +306,9 @@ static void rx_done(yr_xfer *x, uint32_t id, const uint8_t sha[32]) {
     char path[1400];
     const char *dot = strrchr(x->rx.name, '.');
     size_t stem = dot && dot != x->rx.name ? (size_t)(dot - x->rx.name) : strlen(x->rx.name);
-    yr_snprintf(path, sizeof path, "%s/%s", x->dir, x->rx.name);
+    yr_snprintf(path, sizeof path, "%s/%s", x->rx.dir, x->rx.name);
     for (int i = 2; yr_exists(path) && i < 1000; i++)
-        yr_snprintf(path, sizeof path, "%s/%.*s (%d)%s", x->dir, (int)stem, x->rx.name, i, dot && dot != x->rx.name ? dot : "");
+        yr_snprintf(path, sizeof path, "%s/%.*s (%d)%s", x->rx.dir, (int)stem, x->rx.name, i, dot && dot != x->rx.name ? dot : "");
     if (yr_rename(x->rx.part, path) != 0) { rx_cancel(x, 0, true, "cannot rename"); return; }
     const char *base = strrchr(path, '/');
     event(x, YR_XFER_RECEIVED, false, x->rx.id, base ? base + 1 : path, path, x->rx.got, x->rx.size, NULL);
@@ -370,6 +385,8 @@ yr_xfer *yr_xfer_open(const yr_xfer_cfg *c) {
     yr_xfer *x = yr_calloc(1, sizeof *x);
     x->cfg = *c;
     if (c->dir) { yr_snprintf(x->dir, sizeof x->dir, "%s", c->dir); yr_mkdir(x->dir); }
+    if (c->clip_dir) { yr_snprintf(x->clip_dir, sizeof x->clip_dir, "%s", c->clip_dir); yr_mkdir(x->clip_dir); }
+    x->accept = c->accept ? c->accept : YR_XFER_ACCEPT_FILES;
     x->cfg.dir = x->dir[0] ? x->dir : NULL;
     uv_mutex_init(&x->lock);
     uv_cond_init(&x->cv);
@@ -390,13 +407,22 @@ void yr_xfer_close(yr_xfer *x) {
     free(x);
 }
 
-uint32_t yr_xfer_send(yr_xfer *x, const char *path) {
+uint32_t yr_xfer_send(yr_xfer *x, const char *path) { return yr_xfer_send_flags(x, path, 0); }
+
+void yr_xfer_accept(yr_xfer *x, unsigned accept) {
+    uv_mutex_lock(&x->lock);
+    x->accept = accept;
+    uv_mutex_unlock(&x->lock);
+}
+
+uint32_t yr_xfer_send_flags(yr_xfer *x, const char *path, uint16_t flags) {
     if (yr_file_size(path) < 0) return 0;
     uv_mutex_lock(&x->lock);
     uint32_t id = 0;
     if (x->nq < YR_XFER_QUEUE) {
         id = ++x->next_id;
         x->q[x->nq].id = id;
+        x->q[x->nq].flags = flags;
         yr_snprintf(x->q[x->nq].path, sizeof x->q[x->nq].path, "%s", path);
         x->nq++;
         uv_cond_signal(&x->cv);

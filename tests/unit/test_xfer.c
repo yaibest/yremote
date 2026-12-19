@@ -22,6 +22,7 @@ typedef struct side {
     bool broken;
     int received, sent_files, failed;
     char last_path[1400];
+    uint16_t last_flags;
 } side;
 
 static int deliver(void *u, const yr_msg *m) {
@@ -46,7 +47,7 @@ static int s_send(void *u, const void *buf, size_t len) {
 static void s_event(void *u, const yr_xfer_ev *e) {
     side *s = u;
     uv_mutex_lock(&s->lock);
-    if (e->kind == YR_XFER_RECEIVED) { s->received++; yr_snprintf(s->last_path, sizeof s->last_path, "%s", e->path); }
+    if (e->kind == YR_XFER_RECEIVED) { s->received++; s->last_flags = e->flags; yr_snprintf(s->last_path, sizeof s->last_path, "%s", e->path); }
     if (e->kind == YR_XFER_SENT) s->sent_files++;
     if (e->kind == YR_XFER_FAILED) s->failed++;
     uv_mutex_unlock(&s->lock);
@@ -61,7 +62,7 @@ static void pair(side *a, side *b, const char *dir_b) {
         yr_msg_reader_init(&s[i]->rd);
         s[i]->peer = s[1 - i];
     }
-    yr_xfer_cfg ca = { s_send, s_event, a, NULL }, cb = { s_send, s_event, b, dir_b };
+    yr_xfer_cfg ca = { .send = s_send, .event = s_event, .u = a }, cb = { .send = s_send, .event = s_event, .u = b, .dir = dir_b };
     a->x = yr_xfer_open(&ca);
     b->x = yr_xfer_open(&cb);
 }
@@ -138,7 +139,27 @@ void test_session_xfer(void) {
     CHECK(strstr(b.last_path, "report 2026 (2).bin") != NULL);   /* (the first one is there: a new name) */
     unpair(&a, &b);
 
-    /* 3. names that try to leave the folder or be something else */
+    /* 3. a clipboard image: refused where only files are taken, put in clip_dir where the clipboard is */
+    pair(&a, &b, dir);
+    CHECK(yr_xfer_send_flags(a.x, src, YR_FILE_CLIP_IMAGE) != 0);
+    CHECK(wait_for(&a, &a.failed, 1, 5000));   /* (b takes files only: refused) */
+    CHECK_EQ(b.received, 0);
+    unpair(&a, &b);
+    char cdir[700];
+    yr_snprintf(cdir, sizeof cdir, "%s/clip", root);
+    pair(&a, &b, dir);
+    yr_xfer_close(b.x);
+    yr_xfer_cfg cb = { .send = s_send, .event = s_event, .u = &b, .dir = dir, .clip_dir = cdir,
+                       .accept = YR_XFER_ACCEPT_FILES | YR_XFER_ACCEPT_CLIP };
+    b.x = yr_xfer_open(&cb);
+    yr_xfer_send_flags(a.x, src, YR_FILE_CLIP_IMAGE);
+    CHECK(wait_for(&b, &b.received, 1, 10000));
+    CHECK(b.last_flags == YR_FILE_CLIP_IMAGE);
+    CHECK(strstr(b.last_path, "/clip/") != NULL);
+    CHECK(same_file(src, b.last_path));
+    unpair(&a, &b);
+
+    /* 4. names that try to leave the folder or be something else */
     char out[YR_FILE_NAME_MAX + 1];
     yr_file_name_clean("../../etc/passwd", 16, out, sizeof out);
     CHECK(!strcmp(out, "passwd"));

@@ -92,5 +92,7 @@ void yr_viewer_stats_get(yr_viewer *v, yr_viewer_stats *s);
 
 /* a file to the host (files granted: the channel open): its id, or 0 (not a file, no files channel, the queue full) */
 uint32_t yr_viewer_send_file(yr_viewer *v, const char *path);
+/* a clipboard image or copied file (flags YR_FILE_CLIP_*): its id, or 0 */
+uint32_t yr_viewer_send_clip(yr_viewer *v, const char *path, uint16_t flags);
 
 #endif
