@@ -24,6 +24,7 @@
 #include "ui/strings.h"
 
 #include <ykit/kit.h>
+#include <ykit/askcard.h>
 #include <ykit/look.h>
 #include <ykit/metrics.h>
 #include <ykit/split.h>
@@ -1126,10 +1127,13 @@ static void prompt(cui_ctx *ui) {
             char cd[64];
             yb_snprintf(cd, sizeof cd, S(STR_ASK_COUNTDOWN), left);
             cui_box(ui, .width = CUI_FILL) kit_text(ui, cd, .tone = KIT_TONE_DIM, .small = true);
-            if (kit_button(ui, "ask-refuse", S(STR_REFUSE), KIT_BUTTON_NEUTRAL, true)) answered = 2;
-            if (kit_button(ui, "ask-allow", S(STR_ALLOW_SEL), KIT_BUTTON_PRIMARY, true)) answered = 1;
+            /* YKit's buttons that show the key answering the same (ycode's request card's): Esc refuses (the dialog's own
+             * close), Return allows */
+            if (kit_key_button(ui, "ask-refuse", S(STR_REFUSE), "Esc", false)) answered = 2;
+            if (kit_key_button(ui, "ask-allow", S(STR_ALLOW_SEL), "\xe2\x86\xb5", true)) answered = 1;
         }
     }
+    if (show && !answered && !cui_wants_keyboard(ui) && cui_key_pressed(ui, CUI_KEY_ENTER)) answered = 1;
     if (!show && !answered) answered = 2;   /* (Esc, or a click outside: refused) */
     if (answered) app_ask_answer(answered == 1 ? (A.ask_perms | YR_PERM_VIEW) : 0);
 }
