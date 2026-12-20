@@ -1,6 +1,7 @@
 # YRemote. Development build:
 #   cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON && cmake --build build -j8
-# CUI, cui-kit, libnpf, libuv, yyjson and Monocypher are submodules in third_party/ (CLAUDE.md "语言与依赖"):
+# CUI, cui-kit and libnpf are submodules in third_party/; libuv, yyjson and Monocypher are vendored there, the same
+# bytes as ycode's (CLAUDE.md "语言与依赖"):
 #   git submodule update --init
 cmake_minimum_required(VERSION 3.20)
 if(APPLE)
@@ -10,7 +11,7 @@ else()
 endif()
 
 foreach(f cui/CMakeLists.txt cui-kit/CMakeLists.txt libnpf/CMakeLists.txt libuv/CMakeLists.txt yyjson/src/yyjson.c
-          monocypher/src/monocypher.c)
+          monocypher/monocypher.c)
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/${f}")   # (a checkout without them, or a tarball short of one)
         message(FATAL_ERROR "third_party/${f} is missing: git submodule update --init")
     endif()
@@ -52,8 +53,8 @@ set(LIBUV_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LIBUV_BUILD_BENCH OFF CACHE BOOL "" FORCE)
 add_subdirectory(${TP}/libuv libuv EXCLUDE_FROM_ALL)
 
-add_library(monocypher STATIC ${TP}/monocypher/src/monocypher.c ${TP}/monocypher/src/optional/monocypher-ed25519.c)
-target_include_directories(monocypher PUBLIC ${TP}/monocypher/src ${TP}/monocypher/src/optional)
+add_library(monocypher STATIC ${TP}/monocypher/monocypher.c ${TP}/monocypher/monocypher-ed25519.c)
+target_include_directories(monocypher PUBLIC ${TP}/monocypher)
 set(NPF_BUILD_LIB OFF CACHE BOOL "" FORCE)
 set(NPF_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(NPF_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)

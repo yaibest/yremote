@@ -94,7 +94,7 @@
 
 ## CUI 要加的
 
-CUI 是 submodule（`third_party/cui`，`yaibest/CUI` 的 `ycode` 分支，和 ycode 共用），改动照它的规矩在 submodule 里做并记进 `README.ycode.md`：
+CUI 是 submodule（`third_party/cui`，`yaibest/CUI` 的 `yaibest` 分支，和 ycode 共用），改动照它的规矩在 submodule 里做并记进 `README.ycode.md`：
 
 | 改动 | 为什么 | 状态 |
 |---|---|---|

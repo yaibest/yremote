@@ -109,3 +109,4 @@
 - 防火墙：删了自动生成的阻止规则，加了一条“YRemote”入站允许规则（按程序路径）。
 - 要定：留着继续用，还是测完卸载、删目录、删规则（说一声我就清）。
 - 决定（2026-12-19）：留着。
+- 决定（2026-12-20，ycode 的第 18 批）：libuv、yyjson、Monocypher 改成和 ycode 同一份的 vendored 目录（不再是上游 submodule）；fork 的分支 `ycode` 改名 `yaibest`（GitHub 上旧名被规则禁止推送）；CUI、libnpf 的指针和 ycode 对齐。以后 ycode 的 ybase 换掉这里重复的 base / os。
