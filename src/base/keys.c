@@ -1,5 +1,5 @@
 #include "base/keys.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 /* (macOS virtual key code, HID usage): the ANSI keyboard's keys, the keypad, the function and editing keys and the
  * modifiers (left and right kept apart). The codes are Carbon's kVK_* (Events.h); the usages HID Usage Tables 1.3 ch. 10 */
@@ -87,14 +87,14 @@ void yr_hid_name(uint16_t u, int mac, char *out, unsigned cap) {
     int m = mac ? 1 : 0;
     if (u >= 0x04 && u <= 0x1d) { out[0] = (char)('A' + (u - 0x04)); out[cap > 1 ? 1 : 0] = 0; return; }
     if (u >= 0x1e && u <= 0x27) { out[0] = (char)(u == 0x27 ? '0' : '1' + (u - 0x1e)); out[cap > 1 ? 1 : 0] = 0; return; }
-    if (u >= 0x28 && u <= 0x39) { yr_snprintf(out, cap, "%s", named[u - 0x28][m]); return; }
-    if (u >= 0x3a && u <= 0x45) { yr_snprintf(out, cap, "F%d", u - 0x3a + 1); return; }
-    if (u >= 0x46 && u <= 0x52) { yr_snprintf(out, cap, "%s", nav[u - 0x46]); return; }
-    if (u == 0x53) { yr_snprintf(out, cap, "Num Lock"); return; }
-    if (u >= 0x54 && u <= 0x63) { static const char kp[] = "/*-+E1234567890."; yr_snprintf(out, cap, u == 0x58 ? "Keypad Enter" : "Keypad %c", kp[u - 0x54]); return; }
-    if (u == 0x64) { yr_snprintf(out, cap, "\\ (ISO)"); return; }
-    if (u == 0x65) { yr_snprintf(out, cap, "Menu"); return; }
-    if (u >= 0x68 && u <= 0x73) { yr_snprintf(out, cap, "F%d", u - 0x68 + 13); return; }
-    if (u >= 0xe0 && u <= 0xe7) { yr_snprintf(out, cap, "%s", mods[u - 0xe0][m]); return; }
-    yr_snprintf(out, cap, "0x%02x", u);
+    if (u >= 0x28 && u <= 0x39) { yb_snprintf(out, cap, "%s", named[u - 0x28][m]); return; }
+    if (u >= 0x3a && u <= 0x45) { yb_snprintf(out, cap, "F%d", u - 0x3a + 1); return; }
+    if (u >= 0x46 && u <= 0x52) { yb_snprintf(out, cap, "%s", nav[u - 0x46]); return; }
+    if (u == 0x53) { yb_snprintf(out, cap, "Num Lock"); return; }
+    if (u >= 0x54 && u <= 0x63) { static const char kp[] = "/*-+E1234567890."; yb_snprintf(out, cap, u == 0x58 ? "Keypad Enter" : "Keypad %c", kp[u - 0x54]); return; }
+    if (u == 0x64) { yb_snprintf(out, cap, "\\ (ISO)"); return; }
+    if (u == 0x65) { yb_snprintf(out, cap, "Menu"); return; }
+    if (u >= 0x68 && u <= 0x73) { yb_snprintf(out, cap, "F%d", u - 0x68 + 13); return; }
+    if (u >= 0xe0 && u <= 0xe7) { yb_snprintf(out, cap, "%s", mods[u - 0xe0][m]); return; }
+    yb_snprintf(out, cap, "0x%02x", u);
 }

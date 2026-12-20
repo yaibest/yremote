@@ -3,7 +3,7 @@
 #   base < proto, os;  session: base proto os (+ libnpf);  host, viewer: base proto os session;  service: + host;
 #   ui: base proto os viewer (+ CUI);
 #   app (the program's main: it puts the host and the viewer together): all of them
-# Also: no bare snprintf in src/ (yr_snprintf: never a character cut in half). Prints what breaks a rule and exits 1.
+# Also: no bare snprintf in src/ (yb_snprintf: never a character cut in half). Prints what breaks a rule and exits 1.
 cd "$(dirname "$0")/.."
 status=0
 allowed() {
@@ -32,8 +32,8 @@ for layer in base proto os session host viewer service ui app; do
         echo "check-deps: CUI outside src/ui: $(grep -rln '#include <cui/' "src/$layer" | tr '\n' ' ')"; status=1
     fi
 done
-if grep -rnE '(^|[^_a-z])snprintf\(' src --include=*.c --include=*.m --include=*.h | grep -v 'yr_snprintf\|vsnprintf' | grep -v 'src/base/util.c'; then
-    echo "check-deps: bare snprintf (use yr_snprintf)"; status=1
+if grep -rnE '(^|[^_a-z])snprintf\(' src --include=*.c --include=*.m --include=*.h | grep -v 'yb_snprintf\|vsnprintf' | grep -v 'src/base/util.c'; then
+    echo "check-deps: bare snprintf (use yb_snprintf)"; status=1
 fi
 [ $status = 0 ] && echo "check-deps ok"
 exit $status

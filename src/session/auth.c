@@ -1,5 +1,5 @@
 #include "session/auth.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <monocypher.h>
 #include <stdlib.h>
@@ -8,7 +8,7 @@
 #define BLOCKS 8192   /* 8 MB */
 
 void yr_pw_key(const char *password, size_t len, const uint8_t salt[YR_SALT], uint8_t key[YR_PWKEY]) {
-    void *work = yr_malloc((size_t)BLOCKS * 1024);
+    void *work = yb_malloc((size_t)BLOCKS * 1024);
     crypto_argon2_config c = { CRYPTO_ARGON2_ID, BLOCKS, 3, 1 };
     crypto_argon2_inputs in = { (const uint8_t *)password, salt, (uint32_t)len, YR_SALT };
     crypto_argon2(key, YR_PWKEY, work, c, in, crypto_argon2_no_extras);

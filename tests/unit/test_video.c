@@ -2,7 +2,7 @@
  * acknowledged long-term reference decodes on a decoder that skipped the lost ones, and is much smaller than a key
  * frame. Runs where there is a hardware encoder (macOS). */
 #include "unit.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "os/time.h"
 #include "os/video.h"
 #include "proto/policy.h"
@@ -29,7 +29,7 @@ static void got(void *u, const yr_venc_out *o) {
     (void)u;
     if (nouts >= N + 8) return;
     outf *f = &outs[nouts++];
-    f->data = yr_malloc(o->len);
+    f->data = yb_malloc(o->len);
     memcpy(f->data, o->data, o->len);
     f->len = o->len;
     f->params_len = o->params_len <= sizeof f->params ? o->params_len : 0;
@@ -67,7 +67,7 @@ static void run(uint8_t codec, const char *name) {
     int ndc = yr_vdec_caps(dc, 4);
     bool live = false;
     for (int k = 0; k < ndc; k++) live |= dc[k].codec == codec && dc[k].hw;
-    uint8_t *px = yr_malloc((size_t)W * H * 4);
+    uint8_t *px = yb_malloc((size_t)W * H * 4);
     yr_vdec *d = yr_vdec_open(err, sizeof err);
     int lost_from = 40, lost_to = 45, decoded = 0, failed = 0, refresh_at = -1;
     size_t key_bytes = 0, refresh_bytes = 0, normal_bytes = 0;

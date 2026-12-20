@@ -4,28 +4,28 @@
  *
  * Connecting: "address:port" + key (direct), or a number + a code when a platform config is at
  * ~/.yremote/platform.json (YREMOTE_DATA_DIR over ~/.yremote). */
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "host/host.h"
 #include "host/source.h"
 #include "os/clipboard.h"
 #include "os/cursor.h"
 #include "os/font.h"
-#include "os/fs.h"
+#include "os/files.h"
 #include "os/inject.h"
 #include "os/net.h"
 #include "os/time.h"
-#include "os/wake.h"
+#include "os/desk.h"
 #include "session/auth.h"
 #include "proto/policy.h"
 #include "service/conf.h"
 #include "service/service.h"
-#include "os/proc.h"
+#include "os/spawn.h"
 #include "os/svc.h"
 #include "os/admin.h"
 #include "os/keygrab.h"
 #include "app/app.h"
 #include "os/capture.h"
-#include "os/http.h"
+#include "os/fetch.h"
 #include "proto/lists.h"
 #include "proto/platform.h"
 #include "proto/recent.h"
@@ -67,11 +67,11 @@ static void file_text(char *out, size_t cap, const yr_xfer_ev *e) {
     switch (e->kind) {
     case YR_XFER_SENDING:
     case YR_XFER_RECEIVING:
-        yr_snprintf(out, cap, S(STR_FILE_SENDING), n, e->total ? (int)(e->done * 100 / e->total) : 0);
+        yb_snprintf(out, cap, S(STR_FILE_SENDING), n, e->total ? (int)(e->done * 100 / e->total) : 0);
         break;
-    case YR_XFER_SENT: yr_snprintf(out, cap, S(STR_FILE_SENT), n); break;
-    case YR_XFER_RECEIVED: yr_snprintf(out, cap, S(STR_FILE_RECEIVED), n); break;
-    default: yr_snprintf(out, cap, S(STR_FILE_FAILED), n, e->why ? e->why : ""); break;
+    case YR_XFER_SENT: yb_snprintf(out, cap, S(STR_FILE_SENT), n); break;
+    case YR_XFER_RECEIVED: yb_snprintf(out, cap, S(STR_FILE_RECEIVED), n); break;
+    default: yb_snprintf(out, cap, S(STR_FILE_FAILED), n, e->why ? e->why : ""); break;
     }
 }
 
@@ -102,18 +102,18 @@ static bool clip_file_came(const yr_xfer_ev *e) {
     if (!(e->flags & (YR_FILE_CLIP_IMAGE | YR_FILE_CLIP_FILES))) return false;
     if (e->kind != YR_XFER_RECEIVED || e->out || !e->path) return true;
     uv_mutex_lock(&CLIP.lock);
-    if (e->flags & YR_FILE_CLIP_IMAGE) { free(CLIP.image_path); CLIP.image_path = yr_strndup(e->path, strlen(e->path)); }
+    if (e->flags & YR_FILE_CLIP_IMAGE) { free(CLIP.image_path); CLIP.image_path = yb_strndup(e->path, strlen(e->path)); }
     else {
         if (CLIP.files_done) {   /* (a new batch) */
             for (int i = 0; i < CLIP.nfiles; i++) free(CLIP.files[i]);
             CLIP.nfiles = 0;
             CLIP.files_done = false;
         }
-        if (CLIP.nfiles < YR_CLIP_FILES_MAX) CLIP.files[CLIP.nfiles++] = yr_strndup(e->path, strlen(e->path));
+        if (CLIP.nfiles < YR_CLIP_FILES_MAX) CLIP.files[CLIP.nfiles++] = yb_strndup(e->path, strlen(e->path));
         if (e->flags & YR_FILE_CLIP_LAST) CLIP.files_done = true;
     }
     uv_mutex_unlock(&CLIP.lock);
-    yr_wake_ui();
+    yb_wake_ui();
     return true;
 }
 
@@ -122,10 +122,10 @@ static void clip_came(void *u, const char *text, size_t len) {
     (void)u;
     uv_mutex_lock(&CLIP.lock);
     free(CLIP.pending);
-    CLIP.pending = yr_strndup(text, len);
+    CLIP.pending = yb_strndup(text, len);
     CLIP.pending_len = len;
     uv_mutex_unlock(&CLIP.lock);
-    yr_wake_ui();
+    yb_wake_ui();
 }
 
 yr_app A;
@@ -153,9 +153,9 @@ static bool clip_send_files_or_image(void) {
     size_t len = yr_clip_image(&png);
     if (!len) return false;
     char dir[1100], p[1200];   /* (the image as a file for the files engine: a few kept, the oldest written over) */
-    yr_snprintf(dir, sizeof dir, "%s/clipboard-out", A.dir);
+    yb_snprintf(dir, sizeof dir, "%s/clipboard-out", A.dir);
     yr_mkdir(dir);
-    yr_snprintf(p, sizeof p, "%s/clipboard-%d.png", dir, CLIP.out_n++ % 4);
+    yb_snprintf(p, sizeof p, "%s/clipboard-%d.png", dir, CLIP.out_n++ % 4);
     FILE *f = yr_fopen(p, "wb");
     bool ok = f && fwrite(png, 1, len, f) == len;
     if (f) ok = fclose(f) == 0 && ok;
@@ -184,7 +184,7 @@ static void clip_apply_files_and_image(void) {
         FILE *f = yr_fopen(img, "rb");
         long long sz = yr_file_size(img);
         if (f && A.clip_on && sz > 0 && sz <= (long long)YR_CLIP_IMAGE_MAX) {
-            uint8_t *b = yr_malloc((size_t)sz);
+            uint8_t *b = yb_malloc((size_t)sz);
             if (fread(b, 1, (size_t)sz, f) == (size_t)sz) CLIP.ours = CLIP.seen = yr_clip_set_image(b, (size_t)sz);
             free(b);
         }
@@ -210,7 +210,7 @@ static void plat_meta(void) {
     A.plat_has_cred = false;
     uv_mutex_lock(&A.prompt_lock);   /* (the worker's account node: its own copy of the config) */
     free(A.W.plat_copy);
-    A.W.plat_copy = A.platform && A.platform_len ? yr_strndup(A.platform, A.platform_len) : NULL;
+    A.W.plat_copy = A.platform && A.platform_len ? yb_strndup(A.platform, A.platform_len) : NULL;
     A.W.plat_gen++;
     A.W.acct = 0;
     A.W.ndevices = 0;
@@ -220,8 +220,8 @@ static void plat_meta(void) {
     yr_platform p;
     const char *why = NULL;
     if (!yr_platform_parse(A.platform, A.platform_len, &p, &why)) return;
-    yr_snprintf(A.plat_name, sizeof A.plat_name, "%s", p.name);
-    yr_snprintf(A.plat_id, sizeof A.plat_id, "%s", p.id);
+    yb_snprintf(A.plat_name, sizeof A.plat_name, "%s", p.name);
+    yb_snprintf(A.plat_id, sizeof A.plat_id, "%s", p.id);
     A.plat_has_cred = p.model_cred[0] != 0;
     yr_platform_free(&p);
 }
@@ -236,28 +236,28 @@ static void lists_save(void) {   /* (under A.prompt_lock or on the UI thread bef
 
 static void data_dir(void) {
     const char *d = getenv("YREMOTE_DATA_DIR");
-    if (d && *d) yr_snprintf(A.dir, sizeof A.dir, "%s", d);
-    else yr_snprintf(A.dir, sizeof A.dir, "%s/.yremote", getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE") ? getenv("USERPROFILE") : ".");
+    if (d && *d) yb_snprintf(A.dir, sizeof A.dir, "%s", d);
+    else yb_snprintf(A.dir, sizeof A.dir, "%s/.yremote", getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE") ? getenv("USERPROFILE") : ".");
     yr_mkdir(A.dir);
     char p[1100];
-    yr_snprintf(p, sizeof p, "%s/platform.json", A.dir);
+    yb_snprintf(p, sizeof p, "%s/platform.json", A.dir);
     FILE *f = yr_fopen(p, "rb");
     if (f) {
-        A.platform = yr_malloc(65537);
+        A.platform = yb_malloc(65537);
         A.platform_len = fread(A.platform, 1, 65536, f);
         A.platform[A.platform_len] = 0;
         fclose(f);
     }
     /* this computer's direct key: made once, kept (0600) */
-    yr_snprintf(p, sizeof p, "%s/direct-key", A.dir);
+    yb_snprintf(p, sizeof p, "%s/direct-key", A.dir);
     f = yr_fopen(p, "rb");
     if (f) {
         size_t n = fread(A.key, 1, sizeof A.key - 1, f);
         A.key[n] = 0;
         fclose(f);
     }
-    yr_snprintf(A.log_path, sizeof A.log_path, "%s/sessions.log", A.dir);
-    yr_snprintf(p, sizeof p, "%s/access", A.dir);
+    yb_snprintf(A.log_path, sizeof A.log_path, "%s/sessions.log", A.dir);
+    yb_snprintf(p, sizeof p, "%s/access", A.dir);
     f = yr_fopen(p, "rb");
     if (f) {
         char hex[2 * (YR_SALT + YR_PWKEY) + 2] = "";
@@ -298,17 +298,17 @@ static unsigned host_decide(void *u, const yr_hello *h, const char *peer) {
     A.prompt_done = false;
     A.prompt_answer = 0;
     bool known = peer && peer[0] && strcmp(peer, "-");   /* (the address it came from: "-" when the node does not know) */
-    yr_snprintf(A.prompt_who, sizeof A.prompt_who, "%s%s%s", h->name[0] ? h->name : known ? peer : "?",
+    yb_snprintf(A.prompt_who, sizeof A.prompt_who, "%s%s%s", h->name[0] ? h->name : known ? peer : "?",
                 h->name[0] && known ? " · " : "", h->name[0] && known ? peer : "");
-    yr_snprintf(A.prompt_peer, sizeof A.prompt_peer, "%s", known && !strchr(peer, ':') ? peer : "");   /* (a key or number; not an address) */
-    yr_wake_ui();
+    yb_snprintf(A.prompt_peer, sizeof A.prompt_peer, "%s", known && !strchr(peer, ':') ? peer : "");   /* (a key or number; not an address) */
+    yb_wake_ui();
     uint64_t until = yr_now_us() + (uint64_t)PROMPT_S * 1000000u;
     while (!A.prompt_done && yr_now_us() < until) uv_cond_timedwait(&A.prompt_cv, &A.prompt_lock, 250000000ull);
     unsigned grant = A.prompt_done ? A.prompt_answer : 0;
     A.prompt_open = false;
     uv_cond_broadcast(&A.prompt_cv);
     uv_mutex_unlock(&A.prompt_lock);
-    yr_wake_ui();
+    yb_wake_ui();
     return grant;
 }
 
@@ -329,7 +329,7 @@ static void host_file(void *u, const yr_xfer_ev *e) {
     uv_mutex_lock(&A.prompt_lock);
     file_text(A.host_file, sizeof A.host_file, e);
     uv_mutex_unlock(&A.prompt_lock);
-    yr_wake_ui();
+    yb_wake_ui();
 }
 
 static void host_viewers(void *u, int n) {
@@ -338,7 +338,7 @@ static void host_viewers(void *u, int n) {
     A.viewers = n;
     uv_mutex_unlock(&A.prompt_lock);
     if (!n) yr_inject_release_all();   /* (the last viewer gone: nothing it pressed stays down) */
-    yr_wake_ui();
+    yb_wake_ui();
 }
 
 /* a viewer's input (granted control: host.c checks), as the system's events */
@@ -366,10 +366,10 @@ void app_hosting_set(bool on) {
         static char ndir[1100], name[128];
         /* on a platform: its own identity folder (the number is that platform's); also direct, as before */
         if (A.plat_has_cred && A.plat_id[0]) {
-            yr_snprintf(ndir, sizeof ndir, "%s/host-%s", A.dir, A.plat_id);
+            yb_snprintf(ndir, sizeof ndir, "%s/host-%s", A.dir, A.plat_id);
             c.node.platform_json = A.platform;
             c.node.platform_len = A.platform_len;
-        } else yr_snprintf(ndir, sizeof ndir, "%s/host-npf", A.dir);
+        } else yb_snprintf(ndir, sizeof ndir, "%s/host-npf", A.dir);
         static uint8_t psk[32];
         yr_node_psk_from(A.key, psk);
         c.node.data_dir = ndir;
@@ -425,9 +425,9 @@ static void conn_welcome(void *u, const yr_welcome *w) {
     c->chroma = w->chroma;
     c->view.host_os = w->os;   /* (the key mapping's "auto": a byte, read by the UI thread) */
     uv_mutex_lock(&A.prompt_lock);   /* (the UI reads the name: libnpf's thread writes it once) */
-    if (w->name[0]) yr_snprintf(c->name, sizeof c->name, "%s", w->name);
+    if (w->name[0]) yb_snprintf(c->name, sizeof c->name, "%s", w->name);
     uv_mutex_unlock(&A.prompt_lock);
-    yr_wake_ui();
+    yb_wake_ui();
 }
 
 static void conn_file(void *u, const yr_xfer_ev *e) {
@@ -437,23 +437,23 @@ static void conn_file(void *u, const yr_xfer_ev *e) {
     file_text(c->file_line, sizeof c->file_line, e);
     c->file_pct = file_pct(e);
     uv_mutex_unlock(&A.prompt_lock);
-    yr_wake_ui();
+    yb_wake_ui();
 }
 
-static void conn_displays(void *u) { (void)u; yr_wake_ui(); }   /* (the toolbar's display menu follows) */
+static void conn_displays(void *u) { (void)u; yb_wake_ui(); }   /* (the toolbar's display menu follows) */
 
 static void conn_cursor(void *u, int kind) {
     conn_ui *c = u;
     c->view.cursor_kind = kind;
-    yr_wake_ui();
+    yb_wake_ui();
 }
 
 static void conn_state(void *u, int st, const char *why) {
     conn_ui *c = u;
     c->state = st;   /* (an int: read by the UI, written here: a torn read shows an old state for a frame) */
     if (st == YR_VS_LIVE) c->was_live = true;
-    yr_snprintf(c->why, sizeof c->why, "%s", why ? why : "");
-    yr_wake_ui();
+    yb_snprintf(c->why, sizeof c->why, "%s", why ? why : "");
+    yb_wake_ui();
 }
 
 /* a key here (CUI's key hook, or the grab: os/keygrab.h, the system's shortcuts too): the settings recording a pair,
@@ -464,7 +464,7 @@ static bool app_key(int code, bool down, int mods) {
         if (down && u) {
             if (A.km_capture == 1) { A.km_from = u; A.km_capture = 2; }
             else { if (yr_keymap_add(&A.keymap, A.km_from, u)) app_keymap_save(); A.km_capture = 0; }
-            yr_wake_ui();
+            yb_wake_ui();
         }
         return true;
     }
@@ -524,16 +524,16 @@ void app_connect(void) {
     yr_remote_view_init(&c->view);
     c->view.keymap = &A.keymap;
     c->used = true;
-    yr_snprintf(c->name, sizeof c->name, "%s", A.target);
-    yr_snprintf(c->target, sizeof c->target, "%s", A.target);
+    yb_snprintf(c->name, sizeof c->name, "%s", A.target);
+    yb_snprintf(c->target, sizeof c->target, "%s", A.target);
     c->file_pct = -1;
     yr_viewer_cfg vc;
     memset(&vc, 0, sizeof vc);
     static char vdir[CONNS_MAX][1100];
     char tname[128];   /* (the target as a folder's name: what is not a letter, a digit, '.' or '-' becomes '_') */
-    yr_snprintf(tname, sizeof tname, "%s", A.target);
+    yb_snprintf(tname, sizeof tname, "%s", A.target);
     for (char *q = tname; *q; q++) if (!((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || *q == '.' || *q == '-')) *q = '_';
-    yr_snprintf(vdir[slot], sizeof vdir[slot], "%s/view-%s", A.dir, tname);
+    yb_snprintf(vdir[slot], sizeof vdir[slot], "%s/view-%s", A.dir, tname);
     vc.node.data_dir = vdir[slot];
     vc.node.relays_only = getenv("YREMOTE_RELAYS_ONLY") != NULL;   /* (tests: the relay's path, never punched) */
     vc.node.app_name = "yremote";
@@ -541,7 +541,7 @@ void app_connect(void) {
     static uint8_t psk[CONNS_MAX][32];
     char *colon = strrchr(A.target, ':');
     if (colon) {   /* direct: address:port + key */
-        yr_snprintf(hostbuf[slot], sizeof hostbuf[slot], "%.*s", (int)(colon - A.target), A.target);
+        yb_snprintf(hostbuf[slot], sizeof hostbuf[slot], "%.*s", (int)(colon - A.target), A.target);
         vc.direct_host = hostbuf[slot];
         vc.direct_port = (uint16_t)atoi(colon + 1);
         yr_node_psk_from(A.secret, psk[slot]);
@@ -557,8 +557,8 @@ void app_connect(void) {
     vc.name = me;
     static char access[CONNS_MAX][128];
     const char *saved = A.access[0] ? NULL : app_saved_pw(A.target);
-    yr_snprintf(access[slot], sizeof access[slot], "%s", A.access[0] ? A.access : saved ? saved : "");
-    if (A.remember && A.access[0]) yr_snprintf(c->save_pw, sizeof c->save_pw, "%s", A.access);
+    yb_snprintf(access[slot], sizeof access[slot], "%s", A.access[0] ? A.access : saved ? saved : "");
+    if (A.remember && A.access[0]) yb_snprintf(c->save_pw, sizeof c->save_pw, "%s", A.access);
     vc.access_password = access[slot][0] ? access[slot] : NULL;
     vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
     vc.play_audio = true;
@@ -582,7 +582,7 @@ void app_connect(void) {
     }
     if (!c->v) c->v = yr_viewer_open(&vc, err, sizeof err);
     c->view.v = c->v;
-    if (!c->v) { c->state = YR_VS_CLOSED; yr_snprintf(c->why, sizeof c->why, "%s", err); }
+    if (!c->v) { c->state = YR_VS_CLOSED; yb_snprintf(c->why, sizeof c->why, "%s", err); }
     app_front_set(slot);
     A.page = PAGE_CONN;
     A.secret[0] = 0;   /* (a code is used once) */
@@ -607,8 +607,8 @@ void app_conn_close(int i) {
 /* a small file in the data folder written aside, then renamed (never half written); private when secret */
 static bool file_put(const char *name, const char *text, bool secret) {
     char p[1100], tmp[1110];
-    yr_snprintf(p, sizeof p, "%s/%s", A.dir, name);
-    yr_snprintf(tmp, sizeof tmp, "%s.tmp", p);
+    yb_snprintf(p, sizeof p, "%s/%s", A.dir, name);
+    yb_snprintf(tmp, sizeof tmp, "%s.tmp", p);
     FILE *f = yr_fopen(tmp, "wb");
     if (!f) return false;
     size_t n = strlen(text);
@@ -640,7 +640,7 @@ void app_password_set(const char *pw) {
 
 void app_password_clear(void) {
     char p[1100];
-    yr_snprintf(p, sizeof p, "%s/access", A.dir);
+    yb_snprintf(p, sizeof p, "%s/access", A.dir);
     yr_remove(p);
     A.has_pw = false;
     memset(A.pw_salt, 0, sizeof A.pw_salt);
@@ -677,8 +677,8 @@ void app_ask_answer(unsigned perms) {
         if (at < 0) at = A.ntrusted < TRUST_MAX ? A.ntrusted++ : TRUST_MAX - 1;
         memmove(&A.trusted[1], &A.trusted[0], (size_t)at * sizeof A.trusted[0]);
         memset(&A.trusted[0], 0, sizeof A.trusted[0]);
-        yr_snprintf(A.trusted[0].peer, sizeof A.trusted[0].peer, "%s", A.prompt_peer);
-        yr_snprintf(A.trusted[0].name, sizeof A.trusted[0].name, "%s", A.prompt_who);
+        yb_snprintf(A.trusted[0].peer, sizeof A.trusted[0].peer, "%s", A.prompt_peer);
+        yb_snprintf(A.trusted[0].name, sizeof A.trusted[0].name, "%s", A.prompt_who);
         A.trusted[0].perms = perms;
         A.trusted[0].at = (int64_t)time(NULL);
         lists_save();
@@ -692,7 +692,7 @@ void app_ask_answer(unsigned perms) {
 /* a small text file of the data folder, at most cap - 1 bytes (NUL ended); its length, -1 none */
 static long file_get(const char *name, char *out, size_t cap) {
     char p[1100];
-    yr_snprintf(p, sizeof p, "%s/%s", A.dir, name);
+    yb_snprintf(p, sizeof p, "%s/%s", A.dir, name);
     FILE *f = yr_fopen(p, "rb");
     if (!f) return -1;
     size_t n = fread(out, 1, cap - 1, f);
@@ -719,19 +719,19 @@ static char *platform_fetch(const char *addr, size_t *len, char *err, size_t err
     if (al && yr_platform_parse(addr, al, &p, &why)) {   /* (a link or the JSON itself) */
         bool ok = p.model_cred[0] && !strcmp(p.model, "yremote");
         yr_platform_free(&p);
-        if (!ok) { yr_snprintf(err, errcap, "%s", S(STR_PLAT_NOT_YREMOTE)); return NULL; }
+        if (!ok) { yb_snprintf(err, errcap, "%s", S(STR_PLAT_NOT_YREMOTE)); return NULL; }
         *len = al;
-        return yr_strndup(addr, al);
+        return yb_strndup(addr, al);
     }
     char url[600];
-    if (!yr_platform_address(addr, url, sizeof url - 20)) { yr_snprintf(err, errcap, "%s", S(STR_PLAT_BAD_ADDR)); return NULL; }
-    yr_snprintf(url + strlen(url), sizeof url - strlen(url), "?model=yremote");
+    if (!yr_platform_address(addr, url, sizeof url - 20)) { yb_snprintf(err, errcap, "%s", S(STR_PLAT_BAD_ADDR)); return NULL; }
+    yb_snprintf(url + strlen(url), sizeof url - strlen(url), "?model=yremote");
     char *body = NULL, e2[200] = "";
     size_t n = 0;
     int st = yr_http(url, NULL, 0, FETCH_TIMEOUT_S, &body, &n, e2, sizeof e2);
     if (st != 200) {
-        if (st < 0) yr_snprintf(err, errcap, "%s", e2);
-        else yr_snprintf(err, errcap, st == 404 ? S(STR_PLAT_NO_MODEL) : "HTTP %d", st);
+        if (st < 0) yb_snprintf(err, errcap, "%s", e2);
+        else yb_snprintf(err, errcap, st == 404 ? S(STR_PLAT_NO_MODEL) : "HTTP %d", st);
         free(body);
         return NULL;
     }
@@ -739,7 +739,7 @@ static char *platform_fetch(const char *addr, size_t *len, char *err, size_t err
     bool cred = parsed && p.model_cred[0];
     if (parsed) yr_platform_free(&p);
     if (!cred) {
-        yr_snprintf(err, errcap, "%s", S(STR_PLAT_NOT_YREMOTE));
+        yb_snprintf(err, errcap, "%s", S(STR_PLAT_NOT_YREMOTE));
         free(body);
         return NULL;
     }
@@ -768,7 +768,7 @@ static void json_str(char *out, size_t cap, const char *s) {   /* a JSON string'
     for (; *s && o + 7 < cap; s++) {
         unsigned char ch = (unsigned char)*s;
         if (ch == '"' || ch == '\\') { out[o++] = '\\'; out[o++] = (char)ch; }
-        else if (ch < 0x20) o += (size_t)yr_snprintf(out + o, cap - o, "\\u%04x", ch);
+        else if (ch < 0x20) o += (size_t)yb_snprintf(out + o, cap - o, "\\u%04x", ch);
         else out[o++] = (char)ch;
     }
     out[o] = 0;
@@ -778,16 +778,16 @@ static void on_login(void *u, bool ok, const char *reply) {
     bool mine = u == NULL;   /* (NULL: the window's node; else this computer's, whose answer is only logged) */
     char err[200] = "";
     if (!ok) {
-        if (!reply || !yr_reply_error(reply, strlen(reply), err, sizeof err)) yr_snprintf(err, sizeof err, "%s", S(STR_LOGIN_FAILED));
+        if (!reply || !yr_reply_error(reply, strlen(reply), err, sizeof err)) yb_snprintf(err, sizeof err, "%s", S(STR_LOGIN_FAILED));
     }
     if (!mine) { if (!ok) fprintf(stderr, "yremote: this computer's login: %s\n", err); return; }
     uv_mutex_lock(&A.prompt_lock);
     A.W.logging_in = false;
-    yr_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", err);
+    yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", err);
     A.W.list_now = ok;
     uv_cond_signal(&WK.cv);
     uv_mutex_unlock(&A.prompt_lock);
-    yr_wake_ui();
+    yb_wake_ui();
 }
 
 static void on_account(void *u, bool ok, const char *reply) {
@@ -795,9 +795,9 @@ static void on_account(void *u, bool ok, const char *reply) {
     char login[128] = "";
     if (ok && reply) yr_account_parse(reply, strlen(reply), login, sizeof login);
     uv_mutex_lock(&A.prompt_lock);
-    yr_snprintf(A.W.acct_login, sizeof A.W.acct_login, "%s", login);
+    yb_snprintf(A.W.acct_login, sizeof A.W.acct_login, "%s", login);
     uv_mutex_unlock(&A.prompt_lock);
-    yr_wake_ui();
+    yb_wake_ui();
 }
 
 static void on_devices(void *u, bool ok, const char *reply) {
@@ -811,7 +811,7 @@ static void on_devices(void *u, bool ok, const char *reply) {
     A.W.ndevices = n;
     A.W.devices_more = !complete;
     uv_mutex_unlock(&A.prompt_lock);
-    yr_wake_ui();
+    yb_wake_ui();
 }
 
 /* the node a login and the account's lists go on: the service's, else the window's host on the platform, else the
@@ -833,7 +833,7 @@ static bool web_base(const char *cfg, char *out, size_t cap) {
     if (ok) {
         rest += 3;
         size_t n = strcspn(rest, "/?#");
-        yr_snprintf(out, cap, "%s://%.*s", tls ? "https" : "http", (int)n, rest);
+        yb_snprintf(out, cap, "%s://%.*s", tls ? "https" : "http", (int)n, rest);
     }
     yr_platform_free(&p);
     return ok;
@@ -847,12 +847,12 @@ static void account_work(void) {
     static char cfg_now[YR_PLATFORM_MAX + 1];
     uv_mutex_lock(&A.prompt_lock);
     bool changed = gen != A.W.plat_gen;
-    if (changed) yr_snprintf(cfg_now, sizeof cfg_now, "%s", A.W.plat_copy ? A.W.plat_copy : "");
+    if (changed) yb_snprintf(cfg_now, sizeof cfg_now, "%s", A.W.plat_copy ? A.W.plat_copy : "");
     gen = A.W.plat_gen;
     bool login = A.W.login, logout = A.W.logout, list = A.W.list_now, link = A.W.link;
     char name[128], pw[128];
-    yr_snprintf(name, sizeof name, "%s", A.W.login_name);
-    yr_snprintf(pw, sizeof pw, "%s", A.W.login_pw);
+    yb_snprintf(name, sizeof name, "%s", A.W.login_name);
+    yb_snprintf(pw, sizeof pw, "%s", A.W.login_pw);
     memset(A.W.login_pw, 0, sizeof A.W.login_pw);
     A.W.login = A.W.logout = A.W.list_now = A.W.link = false;
     uv_mutex_unlock(&A.prompt_lock);
@@ -866,7 +866,7 @@ static void account_work(void) {
         const char *why = NULL;
         if (yr_platform_parse(cfg_now, strlen(cfg_now), &p, &why)) {
             char dir[1100], err[200] = "";
-            yr_snprintf(dir, sizeof dir, "%s/account-%s", A.dir, p.id);
+            yb_snprintf(dir, sizeof dir, "%s/account-%s", A.dir, p.id);
             yr_platform_free(&p);
             static const yr_node_hooks none;
             ACCT = yr_node_open(&(yr_node_cfg){ .data_dir = dir, .platform_json = cfg_now, .platform_len = strlen(cfg_now), .hooks = &none,
@@ -882,7 +882,7 @@ static void account_work(void) {
         char n2[300], p2[300];
         json_str(n2, sizeof n2, name);
         json_str(p2, sizeof p2, pw);
-        yr_snprintf(body, sizeof body, "{\"login\":\"%s\",\"password\":\"%s\"}", n2, p2);
+        yb_snprintf(body, sizeof body, "{\"login\":\"%s\",\"password\":\"%s\"}", n2, p2);
         memset(p2, 0, sizeof p2);
         body_at = yr_now_us();
         due = true;
@@ -898,8 +898,8 @@ static void account_work(void) {
         yr_host_name(host, sizeof host);
         json_str(b2, sizeof b2, host);
         char req[400];
-        yr_snprintf(req, sizeof req, "{\"name\":\"YRemote\",\"host\":\"%s\"}", b2);
-        yr_snprintf(url, sizeof url, "%s/api/link/start", base);
+        yb_snprintf(req, sizeof req, "{\"name\":\"YRemote\",\"host\":\"%s\"}", b2);
+        yb_snprintf(url, sizeof url, "%s/api/link/start", base);
         int st = yr_http(url, req, strlen(req), 20, &out, &n, err, sizeof err);
         yr_link got;
         bool ok = st == 200 && out && yr_link_parse(out, n, &got) && got.device_code[0] && got.url[0];
@@ -908,28 +908,28 @@ static void account_work(void) {
         if (ok) {
             L = got;
             link_at = poll_at = yr_now_us();
-            yr_snprintf(A.W.link_url, sizeof A.W.link_url, "%s", got.url);
-            yr_snprintf(A.W.link_code, sizeof A.W.link_code, "%s", got.user_code);
+            yb_snprintf(A.W.link_url, sizeof A.W.link_url, "%s", got.url);
+            yb_snprintf(A.W.link_code, sizeof A.W.link_code, "%s", got.user_code);
             A.W.link_opened = false;
             A.W.linking = true;
             A.W.login_err[0] = 0;
         } else {
             A.W.linking = false;
-            yr_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", st < 0 ? err : S(STR_LOGIN_FAILED));
+            yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", st < 0 ? err : S(STR_LOGIN_FAILED));
         }
         uv_mutex_unlock(&A.prompt_lock);
-        yr_wake_ui();
+        yb_wake_ui();
     } else if (link) {
         uv_mutex_lock(&A.prompt_lock);
-        yr_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", S(STR_LOGIN_FAILED));
+        yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", S(STR_LOGIN_FAILED));
         uv_mutex_unlock(&A.prompt_lock);
     }
     if (L.device_code[0] && yr_now_us() - poll_at >= (uint64_t)L.interval * 1000000u) {
         poll_at = yr_now_us();
         char url[400], req[200], *out = NULL, err[160] = "";
         size_t n = 0;
-        yr_snprintf(url, sizeof url, "%s/api/link/poll", base);
-        yr_snprintf(req, sizeof req, "{\"device_code\":\"%s\"}", L.device_code);
+        yb_snprintf(url, sizeof url, "%s/api/link/poll", base);
+        yb_snprintf(req, sizeof req, "{\"device_code\":\"%s\"}", L.device_code);
         int st = yr_http(url, req, strlen(req), 20, &out, &n, err, sizeof err);
         yr_link r;
         bool got = st == 200 && out && yr_link_parse(out, n, &r);
@@ -938,7 +938,7 @@ static void account_work(void) {
         if (got && !strcmp(r.status, "approved") && r.claim[0]) {   /* (the claim code: a login of its own) */
             char c2[160];
             json_str(c2, sizeof c2, r.claim);
-            yr_snprintf(body, sizeof body, "{\"login\":\"#claim\",\"password\":\"%s\"}", c2);
+            yb_snprintf(body, sizeof body, "{\"login\":\"#claim\",\"password\":\"%s\"}", c2);
             body_at = yr_now_us();
             due = true;
             end = true;
@@ -948,10 +948,10 @@ static void account_work(void) {
             uv_mutex_lock(&A.prompt_lock);
             A.W.linking = false;
             A.W.link_url[0] = A.W.link_code[0] = 0;
-            if (!due) yr_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", S(STR_LOGIN_FAILED));
+            if (!due) yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", S(STR_LOGIN_FAILED));
             else A.W.logging_in = true;
             uv_mutex_unlock(&A.prompt_lock);
-            yr_wake_ui();
+            yb_wake_ui();
         }
     }
     uv_mutex_lock(&A.host_lock);
@@ -981,7 +981,7 @@ static void account_work(void) {
     A.W.acct = acct;
     if (!acct) { A.W.ndevices = 0; A.W.acct_login[0] = 0; }
     uv_mutex_unlock(&A.prompt_lock);
-    if (newacct) yr_wake_ui();
+    if (newacct) yb_wake_ui();
 }
 
 void app_link_login(void) {
@@ -995,8 +995,8 @@ void app_link_login(void) {
 
 void app_login(const char *login, const char *password) {
     uv_mutex_lock(&A.prompt_lock);
-    yr_snprintf(A.W.login_name, sizeof A.W.login_name, "%s", login);
-    yr_snprintf(A.W.login_pw, sizeof A.W.login_pw, "%s", password);
+    yb_snprintf(A.W.login_name, sizeof A.W.login_name, "%s", login);
+    yb_snprintf(A.W.login_pw, sizeof A.W.login_pw, "%s", password);
     A.W.login = true;
     A.W.logging_in = true;
     A.W.login_err[0] = 0;
@@ -1024,7 +1024,7 @@ static void admin_work(void) {
     A.W.admin_running = job;
     uv_mutex_unlock(&A.prompt_lock);
     if (job) {
-        yr_wake_ui();
+        yb_wake_ui();
         char self[1024], err[200] = "";
         int code = -1;
         const char *args[3];
@@ -1034,13 +1034,13 @@ static void admin_work(void) {
         if (job == ADMIN_PASSWORD) { args[n++] = "--take-password"; args[n++] = A.dir; }
         if (job == ADMIN_PLATFORM) { args[n++] = "--take-platform"; args[n++] = A.dir; }
         if (yr_self_path(self, sizeof self)) code = yr_run_admin(self, args, n, err, sizeof err);
-        else yr_snprintf(err, sizeof err, "this program's path");
+        else yb_snprintf(err, sizeof err, "this program's path");
         uv_mutex_lock(&A.prompt_lock);
         A.W.admin_running = 0;
         A.W.admin_last = job;
         A.W.admin_end = code == 0 ? 0 : code < 0 && !strcmp(err, "canceled") ? 1 : 2;
-        if (code > 0 && !err[0]) yr_snprintf(err, sizeof err, "#%d", code);
-        yr_snprintf(A.W.admin_err, sizeof A.W.admin_err, "%s", code == 0 ? "" : err);
+        if (code > 0 && !err[0]) yb_snprintf(err, sizeof err, "#%d", code);
+        yb_snprintf(A.W.admin_err, sizeof A.W.admin_err, "%s", code == 0 ? "" : err);
         uv_mutex_unlock(&A.prompt_lock);
     }
     bool inst = yr_svc_installed(SVC_NAME);
@@ -1060,7 +1060,7 @@ static void admin_work(void) {
     bool changed = A.W.svc_installed != inst || job;
     A.W.svc_installed = inst;
     uv_mutex_unlock(&A.prompt_lock);
-    if (changed) yr_wake_ui();
+    if (changed) yb_wake_ui();
 }
 
 void app_admin(unsigned what) {
@@ -1090,7 +1090,7 @@ static void work_run(void *arg) {
         uv_mutex_lock(&A.prompt_lock);
         bool fetch = A.W.fetch, renew = A.W.renew;
         char addr[256];
-        yr_snprintf(addr, sizeof addr, "%s", A.W.fetch_addr);
+        yb_snprintf(addr, sizeof addr, "%s", A.W.fetch_addr);
         A.W.fetch = A.W.renew = false;
         if (fetch) A.W.fetching = true;
         uv_mutex_unlock(&A.prompt_lock);
@@ -1102,10 +1102,10 @@ static void work_run(void *arg) {
             free(A.W.fetched);
             A.W.fetched = cfg;
             A.W.fetched_len = n;
-            yr_snprintf(A.W.fetch_err, sizeof A.W.fetch_err, "%s", cfg ? "" : err);
+            yb_snprintf(A.W.fetch_err, sizeof A.W.fetch_err, "%s", cfg ? "" : err);
             A.W.fetching = false;
             uv_mutex_unlock(&A.prompt_lock);
-            yr_wake_ui();
+            yb_wake_ui();
         }
         admin_work();
         /* this computer on the platform: the service's instance, or the window's host */
@@ -1134,8 +1134,8 @@ static void work_run(void *arg) {
         A.W.number = num;
         A.W.online = online;
         A.W.account = acct;
-        yr_snprintf(A.W.code, sizeof A.W.code, "%s", code);
-        if (changed) yr_wake_ui();
+        yb_snprintf(A.W.code, sizeof A.W.code, "%s", code);
+        if (changed) yb_wake_ui();
         if (!WK.stop && !A.W.fetch && !A.W.renew && !A.W.login && !A.W.logout && !A.W.list_now && !A.W.link && !A.W.admin_want) uv_cond_timedwait(&WK.cv, &A.prompt_lock, (uint64_t)WORK_EVERY_MS * 1000000u);
     }
     uv_mutex_unlock(&A.prompt_lock);
@@ -1146,7 +1146,7 @@ static void work_poke(void) { uv_cond_signal(&WK.cv); }   /* (under A.prompt_loc
 
 void app_platform_fetch(const char *addr) {
     uv_mutex_lock(&A.prompt_lock);
-    yr_snprintf(A.W.fetch_addr, sizeof A.W.fetch_addr, "%s", addr);
+    yb_snprintf(A.W.fetch_addr, sizeof A.W.fetch_addr, "%s", addr);
     A.W.fetch = true;
     A.W.fetch_err[0] = 0;
     work_poke();
@@ -1171,7 +1171,7 @@ void app_platform_take(void) {
 
 void app_platform_clear(void) {
     char p[1100];
-    yr_snprintf(p, sizeof p, "%s/platform.json", A.dir);
+    yb_snprintf(p, sizeof p, "%s/platform.json", A.dir);
     yr_remove(p);
     free(A.platform);
     A.platform = NULL;
@@ -1210,8 +1210,8 @@ void app_saved_note(conn_ui *c) {
     for (int i = 0; i < A.nsaved && at < 0; i++) if (!strcmp(A.saved[i].target, c->target)) at = i;
     if (at < 0) at = A.nsaved < SAVED_MAX ? A.nsaved++ : SAVED_MAX - 1;
     memmove(&A.saved[1], &A.saved[0], (size_t)at * sizeof A.saved[0]);
-    yr_snprintf(A.saved[0].target, sizeof A.saved[0].target, "%s", c->target);
-    yr_snprintf(A.saved[0].pw, sizeof A.saved[0].pw, "%s", c->save_pw);
+    yb_snprintf(A.saved[0].target, sizeof A.saved[0].target, "%s", c->target);
+    yb_snprintf(A.saved[0].pw, sizeof A.saved[0].pw, "%s", c->save_pw);
     A.saved[0].at = (int64_t)time(NULL);
     memset(c->save_pw, 0, sizeof c->save_pw);
     uv_mutex_lock(&A.prompt_lock);
@@ -1245,7 +1245,7 @@ static int svc_run(void) {
  * afresh when it grew past 1 MB */
 static void stderr_to(const char *dir, const char *name) {
     char p[1200];
-    yr_snprintf(p, sizeof p, "%s/%s.log", dir, name);
+    yb_snprintf(p, sizeof p, "%s/%s.log", dir, name);
     FILE *f = yr_fopen(p, "rb");
     long size = 0;
     if (f) { fseek(f, 0, SEEK_END); size = ftell(f); fclose(f); }
@@ -1257,9 +1257,9 @@ static void stderr_to(const char *dir, const char *name) {
         const char *home = getenv("LOCALAPPDATA") ? getenv("LOCALAPPDATA") : getenv("HOME");
         if (!home) return;
         char d2[1100];
-        yr_snprintf(d2, sizeof d2, "%s/yremote", home);
+        yb_snprintf(d2, sizeof d2, "%s/yremote", home);
         yr_mkdir(d2);
-        yr_snprintf(p, sizeof p, "%s/%s.log", d2, name);
+        yb_snprintf(p, sizeof p, "%s/%s.log", d2, name);
         t = yr_fopen(p, "a");
         if (!t) return;
         f = yr_fopen(p, "rb");
@@ -1276,9 +1276,9 @@ static void stderr_to(const char *dir, const char *name) {
 /* <from>/<name> copied over <to>/<name> (written aside, then renamed); not in from: removed from to. false on failure */
 static bool copy_one(const char *from, const char *to, const char *name) {
     char src[1200], dst[1200], tmp[1210];
-    yr_snprintf(src, sizeof src, "%s/%s", from, name);
-    yr_snprintf(dst, sizeof dst, "%s/%s", to, name);
-    yr_snprintf(tmp, sizeof tmp, "%s.tmp", dst);
+    yb_snprintf(src, sizeof src, "%s/%s", from, name);
+    yb_snprintf(dst, sizeof dst, "%s/%s", to, name);
+    yb_snprintf(tmp, sizeof tmp, "%s.tmp", dst);
     FILE *f = yr_fopen(src, "rb");
     if (!f) { yr_remove(dst); return !yr_exists(dst); }
     static char buf[TAKE_FILE_MAX + 1];
@@ -1339,8 +1339,8 @@ static int service_command(int argc, char **argv) {
          * --user-dir: whose (the window's button: run as an administrator, maybe another account, HOME not the person's) */
         char user[1100], self[1024];
         const char *home = getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE");
-        yr_snprintf(user, sizeof user, "%s/.yremote", home ? home : ".");
-        if (arg_after(argc, argv, "--user-dir")) yr_snprintf(user, sizeof user, "%s", arg_after(argc, argv, "--user-dir"));
+        yb_snprintf(user, sizeof user, "%s/.yremote", home ? home : ".");
+        if (arg_after(argc, argv, "--user-dir")) yb_snprintf(user, sizeof user, "%s", arg_after(argc, argv, "--user-dir"));
         /* a folder already there with no service: anyone may have made it (ProgramData lets users): set aside, never
          * read (a planted access password or key would let them in); unless it is an earlier install's, locked to SYSTEM
          * and the administrators and owned by them (the uninstaller keeps it: the same number and password again) */
@@ -1348,7 +1348,7 @@ static int service_command(int argc, char **argv) {
             char aside[1200];
             uint8_t r[4];
             yr_random(r, sizeof r);
-            yr_snprintf(aside, sizeof aside, "%s.old-%02x%02x%02x%02x", dir, r[0], r[1], r[2], r[3]);
+            yb_snprintf(aside, sizeof aside, "%s.old-%02x%02x%02x%02x", dir, r[0], r[1], r[2], r[3]);
             if (yr_rename(dir, aside) != 0) { fprintf(stderr, "yremote: %s is there and cannot be set aside\n", dir); return 1; }
             fprintf(stderr, "yremote: the folder that was there is now %s\n", aside);
         }
@@ -1391,7 +1391,7 @@ static int service_command(int argc, char **argv) {
         bool svc = yr_svc_installed(SVC_NAME);
         char udir[1100];
         const char *home = getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE");
-        yr_snprintf(udir, sizeof udir, "%s/.yremote", home ? home : ".");
+        yb_snprintf(udir, sizeof udir, "%s/.yremote", home ? home : ".");
         const char *to = svc ? dir : udir;
         if (!svc) yr_mkdir(udir);
         yr_conf pc;
@@ -1408,8 +1408,8 @@ static int service_command(int argc, char **argv) {
         char *cfg = platform_fetch(argv[2], &pn, perr, sizeof perr);
         if (!cfg) { fprintf(stderr, "yremote: %s\n", perr); return 1; }
         char p[1200], tmp[1210];
-        yr_snprintf(p, sizeof p, "%s/platform.json", dir);
-        yr_snprintf(tmp, sizeof tmp, "%s.tmp", p);
+        yb_snprintf(p, sizeof p, "%s/platform.json", dir);
+        yb_snprintf(tmp, sizeof tmp, "%s.tmp", p);
         FILE *f = yr_fopen(tmp, "wb");
         bool ok = f && fwrite(cfg, 1, pn, f) == pn;
         if (f) ok = fclose(f) == 0 && ok;
@@ -1513,7 +1513,7 @@ int main(int argc, char **argv) {
     if (getenv("YREMOTE_LINK_LOGIN")) app_link_login();   /* (tests: the page's "Log in with the browser") */
     if (getenv("YREMOTE_LOGIN") && strchr(getenv("YREMOTE_LOGIN"), ':')) {   /* (tests: "name:password", as the page's login) */
         char lg[300];
-        yr_snprintf(lg, sizeof lg, "%s", getenv("YREMOTE_LOGIN"));
+        yb_snprintf(lg, sizeof lg, "%s", getenv("YREMOTE_LOGIN"));
         char *c = strchr(lg, ':');
         *c = 0;
         app_login(lg, c + 1);
@@ -1524,13 +1524,13 @@ int main(int argc, char **argv) {
     if (getenv("YREMOTE_NO_SIDEBAR")) A.sidebar = false;
     if (getenv("YREMOTE_TEST_CORNER")) A.stats_corner = true;   /* (tests: the details in the picture's corner) */   /* (tests: the sidebar folded away) */   /* (tests and demos: take connections from the start) */
     if (getenv("YREMOTE_CONNECT")) {                 /* (tests: "address:port key [access password]") */
-        yr_snprintf(A.target, sizeof A.target, "%s", getenv("YREMOTE_CONNECT"));
+        yb_snprintf(A.target, sizeof A.target, "%s", getenv("YREMOTE_CONNECT"));
         char *sp = strchr(A.target, ' ');
         if (sp) {
             *sp = 0;
-            yr_snprintf(A.secret, sizeof A.secret, "%s", sp + 1);
+            yb_snprintf(A.secret, sizeof A.secret, "%s", sp + 1);
             char *sp2 = strchr(A.secret, ' ');
-            if (sp2) { *sp2 = 0; yr_snprintf(A.access, sizeof A.access, "%s", sp2 + 1); }
+            if (sp2) { *sp2 = 0; yb_snprintf(A.access, sizeof A.access, "%s", sp2 + 1); }
         }
         app_connect();
     }

@@ -1,6 +1,6 @@
 #include "service/conf.h"
-#include "base/util.h"
-#include "os/fs.h"
+#include "base/yrutil.h"
+#include "os/files.h"
 #include "os/net.h"
 
 #include <stdio.h>
@@ -9,19 +9,19 @@
 
 bool yr_conf_load(const char *dir, yr_conf *c) {
     memset(c, 0, sizeof *c);
-    yr_snprintf(c->dir, sizeof c->dir, "%s", dir);
+    yb_snprintf(c->dir, sizeof c->dir, "%s", dir);
     yr_mkdir(c->dir);
     char p[1100];
-    yr_snprintf(p, sizeof p, "%s/platform.json", c->dir);
+    yb_snprintf(p, sizeof p, "%s/platform.json", c->dir);
     FILE *f = yr_fopen(p, "rb");
     if (f) {
-        c->platform = yr_malloc(65537);
+        c->platform = yb_malloc(65537);
         c->platform_len = fread(c->platform, 1, 65536, f);
         c->platform[c->platform_len] = 0;
         fclose(f);
         if (!c->platform_len) { free(c->platform); c->platform = NULL; }
     }
-    yr_snprintf(p, sizeof p, "%s/access", c->dir);
+    yb_snprintf(p, sizeof p, "%s/access", c->dir);
     f = yr_fopen(p, "rb");
     if (f) {
         char hex[2 * (YR_SALT + YR_PWKEY) + 2] = "";
@@ -30,11 +30,11 @@ bool yr_conf_load(const char *dir, yr_conf *c) {
         c->has_pw = n >= 2 * (YR_SALT + YR_PWKEY) && yr_hex_get(hex, 2 * YR_SALT, c->pw_salt, YR_SALT) &&
                     yr_hex_get(hex + 2 * YR_SALT, 2 * YR_PWKEY, c->pw_key, YR_PWKEY);
     }
-    yr_snprintf(c->log_path, sizeof c->log_path, "%s/sessions.log", c->dir);
-    yr_snprintf(c->npf_dir, sizeof c->npf_dir, "%s/host-npf", c->dir);
-    yr_snprintf(p, sizeof p, "%s/agent-as-user", c->dir);
+    yb_snprintf(c->log_path, sizeof c->log_path, "%s/sessions.log", c->dir);
+    yb_snprintf(c->npf_dir, sizeof c->npf_dir, "%s/host-npf", c->dir);
+    yb_snprintf(p, sizeof p, "%s/agent-as-user", c->dir);
     c->agent_as_user = yr_exists(p) != 0;
-    yr_snprintf(p, sizeof p, "%s/direct-key", c->dir);
+    yb_snprintf(p, sizeof p, "%s/direct-key", c->dir);
     f = yr_fopen(p, "rb");
     if (f) {
         size_t n = fread(c->key, 1, sizeof c->key - 1, f);
@@ -48,7 +48,7 @@ bool yr_conf_load(const char *dir, yr_conf *c) {
         for (int i = 0; i < 12; i++) c->key[i] = abc[r[i] % (sizeof abc - 1)];
         c->key[12] = 0;
         char tmp[1100];
-        yr_snprintf(tmp, sizeof tmp, "%s.tmp", p);
+        yb_snprintf(tmp, sizeof tmp, "%s.tmp", p);
         f = yr_fopen(tmp, "wb");
         if (!f) return false;
         fputs(c->key, f);
@@ -66,14 +66,14 @@ void yr_conf_free(yr_conf *c) {
 
 void yr_conf_service_dir(char *out, size_t cap) {
     const char *d = getenv("YREMOTE_SERVICE_DIR");
-    if (d && *d) { yr_snprintf(out, cap, "%s", d); return; }
+    if (d && *d) { yb_snprintf(out, cap, "%s", d); return; }
 #ifdef _WIN32
     const char *pd = getenv("ProgramData");
-    yr_snprintf(out, cap, "%s\\yremote", pd && *pd ? pd : "C:\\ProgramData");
+    yb_snprintf(out, cap, "%s\\yremote", pd && *pd ? pd : "C:\\ProgramData");
 #elif defined(__APPLE__)
-    yr_snprintf(out, cap, "/Library/Application Support/yremote");
+    yb_snprintf(out, cap, "/Library/Application Support/yremote");
 #else
-    yr_snprintf(out, cap, "/var/lib/yremote");
+    yb_snprintf(out, cap, "/var/lib/yremote");
 #endif
 }
 
@@ -85,10 +85,10 @@ void yr_conf_agent_pipe(const char *dir, char *out, size_t cap) {
     if (d && *d) {
         uint32_t h = 2166136261u;
         for (const char *s = d; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
-        yr_snprintf(out, cap, "yremote-agent-%08x", h);
-    } else yr_snprintf(out, cap, "yremote-agent");
+        yb_snprintf(out, cap, "yremote-agent-%08x", h);
+    } else yb_snprintf(out, cap, "yremote-agent");
 #else
-    yr_snprintf(out, cap, "%s/agent.sock", dir);
+    yb_snprintf(out, cap, "%s/agent.sock", dir);
 #endif
 }
 
@@ -99,8 +99,8 @@ bool yr_conf_set_password(const char *dir, const char *pw, size_t len, yr_conf *
     char hex[2 * (YR_SALT + YR_PWKEY) + 1], p[1100], tmp[1100];
     yr_hex_put(salt, YR_SALT, hex);
     yr_hex_put(key, YR_PWKEY, hex + 2 * YR_SALT);
-    yr_snprintf(p, sizeof p, "%s/access", dir);
-    yr_snprintf(tmp, sizeof tmp, "%s.tmp", p);
+    yb_snprintf(p, sizeof p, "%s/access", dir);
+    yb_snprintf(tmp, sizeof tmp, "%s.tmp", p);
     FILE *f = yr_fopen(tmp, "wb");
     if (!f) return false;
     fputs(hex, f);
@@ -121,11 +121,11 @@ void yr_conf_ui_pipe(char *out, size_t cap) {
     if (d && *d) {   /* (tests: a pipe of their own) */
         uint32_t h = 2166136261u;
         for (const char *s = d; *s; s++) h = (h ^ (uint8_t)*s) * 16777619u;
-        yr_snprintf(out, cap, "yremote-ui-%08x", h);
-    } else yr_snprintf(out, cap, "yremote-ui");
+        yb_snprintf(out, cap, "yremote-ui-%08x", h);
+    } else yb_snprintf(out, cap, "yremote-ui");
 #else
     /* (the service's folder is root's 0700: nobody else reaches a socket in it) */
-    if (d && *d) yr_snprintf(out, cap, "%s/ui.sock", d);
-    else yr_snprintf(out, cap, "/var/run/yremote-ui.sock");
+    if (d && *d) yb_snprintf(out, cap, "%s/ui.sock", d);
+    else yb_snprintf(out, cap, "/var/run/yremote-ui.sock");
 #endif
 }

@@ -1,7 +1,7 @@
 #include "session/xfer.h"
 #include "base/sha256.h"
-#include "base/util.h"
-#include "os/fs.h"
+#include "base/yrutil.h"
+#include "os/files.h"
 #include "os/time.h"
 
 #include <uv.h>
@@ -56,7 +56,7 @@ struct yr_xfer {
         char path[1024], name[YR_FILE_NAME_MAX + 1];
         uint16_t flags;
         uint64_t size, at;
-        yr_sha256 sha;
+        yb_sha256 sha;
         uint64_t told_us;
         uint8_t pending[YR_FILE_DATA_HEAD + YR_FILE_CHUNK];   /* a message the channel was too full for */
         size_t pending_len;
@@ -69,7 +69,7 @@ struct yr_xfer {
         uint16_t flags;
         const char *dir;             /* where it goes (dir, or clip_dir for an image) */
         uint64_t size, got;
-        yr_sha256 sha;
+        yb_sha256 sha;
         uint64_t told_us;
     } rx;
 };
@@ -118,7 +118,7 @@ static void tx_next(yr_xfer *x) {
     if (!x->nq) { uv_mutex_unlock(&x->lock); return; }
     x->tx.id = x->q[0].id;
     x->tx.flags = x->q[0].flags;
-    yr_snprintf(x->tx.path, sizeof x->tx.path, "%s", x->q[0].path);
+    yb_snprintf(x->tx.path, sizeof x->tx.path, "%s", x->q[0].path);
     memmove(&x->q[0], &x->q[1], sizeof x->q[0] * (size_t)(x->nq - 1));
     x->nq--;
     uv_mutex_unlock(&x->lock);
@@ -133,7 +133,7 @@ static void tx_next(yr_xfer *x) {
     yr_file_offer o;
     o.id = x->tx.id;
     o.size = x->tx.size;
-    yr_snprintf(o.name, sizeof o.name, "%s", x->tx.name);
+    yb_snprintf(o.name, sizeof o.name, "%s", x->tx.name);
     o.flags = x->tx.flags;
     uint8_t b[YR_MSG_HEAD + 16 + YR_FILE_NAME_MAX];
     size_t n = yr_file_offer_put(b, sizeof b, &o);
@@ -146,14 +146,14 @@ static void tx_accepted(yr_xfer *x, uint32_t id, uint64_t offset) {
     if (x->tx.state != TX_OFFERED || id != x->tx.id) return;
     if (offset > x->tx.size) offset = 0;
     /* (resumed: the part the other side has goes into the hash first, read again here) */
-    yr_sha256_init(&x->tx.sha);
+    yb_sha256_init(&x->tx.sha);
     static uint8_t buf[1 << 16];
     uint64_t left = offset;
     if (yr_fseek64(x->tx.f, 0) != 0) { tx_end(x, false, "cannot read"); return; }
     while (left) {
         size_t k = left > sizeof buf ? sizeof buf : (size_t)left;
         if (fread(buf, 1, k, x->tx.f) != k) { tx_end(x, false, "cannot read"); return; }
-        yr_sha256_add(&x->tx.sha, buf, k);
+        yb_sha256_add(&x->tx.sha, buf, k);
         left -= k;
     }
     x->tx.at = offset;
@@ -190,7 +190,7 @@ static bool tx_pump(yr_xfer *x) {
             uint8_t *b = x->tx.pending;
             size_t h = yr_file_data_head(b, sizeof x->tx.pending, x->tx.id, x->tx.at, k);
             if (!h || fread(b + h, 1, k, x->tx.f) != k) { tx_end(x, false, "cannot read"); return false; }
-            yr_sha256_add(&x->tx.sha, b + h, k);
+            yb_sha256_add(&x->tx.sha, b + h, k);
             x->tx.at += k;
             uv_mutex_lock(&x->lock);
             x->st.sent_bytes += k;
@@ -207,7 +207,7 @@ static bool tx_pump(yr_xfer *x) {
     }
     if (x->tx.state == TX_DONE_PENDING) {
         uint8_t sha[32], b[64];
-        yr_sha256_done(&x->tx.sha, sha);
+        yb_sha256_done(&x->tx.sha, sha);
         size_t n = yr_file_done_put(b, sizeof b, x->tx.id, sha);
         put_ctl(x, b, n);
         tx_end(x, true, NULL);
@@ -248,15 +248,15 @@ static void rx_offer(yr_xfer *x, const yr_file_offer *o) {
     yr_file_name_clean(o->name, strlen(o->name), x->rx.name, sizeof x->rx.name);
     /* the part file: by name and size (the same file offered again resumes) */
     char key[YR_FILE_NAME_MAX + 32];
-    yr_snprintf(key, sizeof key, "%s\n%llu", x->rx.name, (unsigned long long)o->size);
+    yb_snprintf(key, sizeof key, "%s\n%llu", x->rx.name, (unsigned long long)o->size);
     uint8_t h[32];
     char hex[65];
-    yr_sha256_of(key, strlen(key), h);
-    yr_hex(h, 8, hex);
-    yr_snprintf(x->rx.part, sizeof x->rx.part, "%s/.yremote-%s.part", x->rx.dir, hex);
+    yb_sha256_of(key, strlen(key), h);
+    yb_hex(h, 8, hex);
+    yb_snprintf(x->rx.part, sizeof x->rx.part, "%s/.yremote-%s.part", x->rx.dir, hex);
     long long have = yr_file_size(x->rx.part);
     if (have < 0 || (uint64_t)have > o->size) { yr_remove(x->rx.part); have = 0; }
-    yr_sha256_init(&x->rx.sha);
+    yb_sha256_init(&x->rx.sha);
     if (have > 0) {   /* (what is there already goes into the hash) */
         FILE *f = yr_fopen(x->rx.part, "rb");
         static uint8_t buf[1 << 16];
@@ -264,11 +264,11 @@ static void rx_offer(yr_xfer *x, const yr_file_offer *o) {
         while (f && left > 0) {
             size_t k = left > (long long)sizeof buf ? sizeof buf : (size_t)left;
             if (fread(buf, 1, k, f) != k) break;
-            yr_sha256_add(&x->rx.sha, buf, k);
+            yb_sha256_add(&x->rx.sha, buf, k);
             left -= (long long)k;
         }
         if (f) fclose(f);
-        if (left) { yr_remove(x->rx.part); have = 0; yr_sha256_init(&x->rx.sha); }
+        if (left) { yr_remove(x->rx.part); have = 0; yb_sha256_init(&x->rx.sha); }
     }
     x->rx.f = yr_fopen(x->rx.part, have ? "ab" : "wb");
     if (!x->rx.f) { put_ctl(x, b, yr_file_cancel_put(b, sizeof b, o->id, YR_FILE_CANCEL_DISK)); return; }
@@ -282,7 +282,7 @@ static void rx_data(yr_xfer *x, const yr_file_data *d) {
     if (!x->rx.on || d->id != x->rx.id) return;
     if (d->offset != x->rx.got || x->rx.got + d->len > x->rx.size) { rx_cancel(x, YR_FILE_CANCEL_BAD, false, "bad data"); return; }
     if (d->len && fwrite(d->data, 1, d->len, x->rx.f) != d->len) { rx_cancel(x, YR_FILE_CANCEL_DISK, true, "disk"); return; }
-    yr_sha256_add(&x->rx.sha, d->data, d->len);
+    yb_sha256_add(&x->rx.sha, d->data, d->len);
     x->rx.got += d->len;
     uv_mutex_lock(&x->lock);
     x->st.recv_bytes += d->len;
@@ -297,7 +297,7 @@ static void rx_data(yr_xfer *x, const yr_file_data *d) {
 static void rx_done(yr_xfer *x, uint32_t id, const uint8_t sha[32]) {
     if (!x->rx.on || id != x->rx.id) return;
     uint8_t mine[32];
-    yr_sha256_done(&x->rx.sha, mine);
+    yb_sha256_done(&x->rx.sha, mine);
     bool ok = x->rx.got == x->rx.size && !memcmp(mine, sha, 32);
     ok = fclose(x->rx.f) == 0 && ok;
     x->rx.f = NULL;
@@ -306,9 +306,9 @@ static void rx_done(yr_xfer *x, uint32_t id, const uint8_t sha[32]) {
     char path[1400];
     const char *dot = strrchr(x->rx.name, '.');
     size_t stem = dot && dot != x->rx.name ? (size_t)(dot - x->rx.name) : strlen(x->rx.name);
-    yr_snprintf(path, sizeof path, "%s/%s", x->rx.dir, x->rx.name);
+    yb_snprintf(path, sizeof path, "%s/%s", x->rx.dir, x->rx.name);
     for (int i = 2; yr_exists(path) && i < 1000; i++)
-        yr_snprintf(path, sizeof path, "%s/%.*s (%d)%s", x->rx.dir, (int)stem, x->rx.name, i, dot && dot != x->rx.name ? dot : "");
+        yb_snprintf(path, sizeof path, "%s/%.*s (%d)%s", x->rx.dir, (int)stem, x->rx.name, i, dot && dot != x->rx.name ? dot : "");
     if (yr_rename(x->rx.part, path) != 0) { rx_cancel(x, 0, true, "cannot rename"); return; }
     const char *base = strrchr(path, '/');
     event(x, YR_XFER_RECEIVED, false, x->rx.id, base ? base + 1 : path, path, x->rx.got, x->rx.size, NULL);
@@ -382,10 +382,10 @@ static void run(void *arg) {
 }
 
 yr_xfer *yr_xfer_open(const yr_xfer_cfg *c) {
-    yr_xfer *x = yr_calloc(1, sizeof *x);
+    yr_xfer *x = yb_calloc(1, sizeof *x);
     x->cfg = *c;
-    if (c->dir) { yr_snprintf(x->dir, sizeof x->dir, "%s", c->dir); yr_mkdir(x->dir); }
-    if (c->clip_dir) { yr_snprintf(x->clip_dir, sizeof x->clip_dir, "%s", c->clip_dir); yr_mkdir(x->clip_dir); }
+    if (c->dir) { yb_snprintf(x->dir, sizeof x->dir, "%s", c->dir); yr_mkdir(x->dir); }
+    if (c->clip_dir) { yb_snprintf(x->clip_dir, sizeof x->clip_dir, "%s", c->clip_dir); yr_mkdir(x->clip_dir); }
     x->accept = c->accept ? c->accept : YR_XFER_ACCEPT_FILES;
     x->cfg.dir = x->dir[0] ? x->dir : NULL;
     uv_mutex_init(&x->lock);
@@ -423,7 +423,7 @@ uint32_t yr_xfer_send_flags(yr_xfer *x, const char *path, uint16_t flags) {
         id = ++x->next_id;
         x->q[x->nq].id = id;
         x->q[x->nq].flags = flags;
-        yr_snprintf(x->q[x->nq].path, sizeof x->q[x->nq].path, "%s", path);
+        yb_snprintf(x->q[x->nq].path, sizeof x->q[x->nq].path, "%s", path);
         x->nq++;
         uv_cond_signal(&x->cv);
     }

@@ -4,7 +4,7 @@
  *   yremote-lab bench [--codec h264|hevc] [--kbps 8000] [--max-qp 0] [--frame-cap 0] [--size 1920x1080] [--frames 300]
  *                     [--motion 1] */
 #include "lab.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "os/video.h"
 
 #include <math.h>
@@ -30,7 +30,7 @@ static void got(void *u, const yr_venc_out *o) {
     (void)u;
     if (nbf >= maxbf) return;
     bframe *f = &bf[nbf++];
-    f->data = yr_malloc(o->len);
+    f->data = yb_malloc(o->len);
     memcpy(f->data, o->data, o->len);
     f->len = o->len;
     f->params_len = o->params_len <= sizeof f->params ? o->params_len : 0;
@@ -56,7 +56,7 @@ static double psnr_luma(const uint8_t *bgra_src, const uint8_t *rgba_dec, int w,
 int lab_bench(const lab_opts *o) {
     int w = o->w, h = o->h, frames = o->frames ? o->frames : 300;
     maxbf = frames + 8;
-    bf = yr_calloc((size_t)maxbf, sizeof *bf);
+    bf = yb_calloc((size_t)maxbf, sizeof *bf);
     uint8_t codec = o->codec && !strcmp(o->codec, "h264") ? YR_CODEC_H264 : YR_CODEC_HEVC;
     yr_venc_cfg c = { codec, YR_CHROMA_420, (uint16_t)w, (uint16_t)h, (uint16_t)o->fps, (uint32_t)o->kbps,
                       (uint32_t)o->frame_cap, o->max_qp, true };
@@ -65,21 +65,21 @@ int lab_bench(const lab_opts *o) {
     if (!e) { fprintf(stderr, "bench: %s\n", err); return 2; }
     /* the sources kept (to compare after decoding): every 10th, to bound memory */
     int keep_every = 10;
-    uint8_t **src = yr_calloc((size_t)frames / (size_t)keep_every + 1, sizeof *src);
-    uint8_t *px = yr_malloc((size_t)w * h * 4);
+    uint8_t **src = yb_calloc((size_t)frames / (size_t)keep_every + 1, sizeof *src);
+    uint8_t *px = yb_malloc((size_t)w * h * 4);
     void *img = NULL;
     for (int i = 0; i < frames; i++) {
         lab_paint(px, w, h, w * 4, (uint32_t)i, o->motion);
         if (!img) img = yr_image_from_bgra(px, w, h, w * 4);
         else yr_image_write(img, px, w * 4);
-        if (i % keep_every == 0) { src[i / keep_every] = yr_malloc((size_t)w * h * 4); memcpy(src[i / keep_every], px, (size_t)w * h * 4); }
+        if (i % keep_every == 0) { src[i / keep_every] = yb_malloc((size_t)w * h * 4); memcpy(src[i / keep_every], px, (size_t)w * h * 4); }
         yr_venc_encode(e, img, yr_now_us(), 0, i == 0 ? YR_ENC_KEY : YR_ENC_NORMAL);
         yr_venc_flush(e);   /* (one at a time: the encode time is the frame's own) */
     }
     yr_image_release(img);
     yr_venc_close(e);
     yr_vdec *d = yr_vdec_open(err, sizeof err);
-    uint8_t *rgba = yr_malloc((size_t)w * h * 4);
+    uint8_t *rgba = yb_malloc((size_t)w * h * 4);
     double psum = 0, pmin = 99, enc_sum = 0;
     int pn = 0, dfail = 0;
     size_t bytes = 0, maxf = 0, keyb = 0;

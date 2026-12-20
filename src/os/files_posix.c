@@ -1,6 +1,6 @@
-#include "os/fs.h"
+#include "os/files.h"
 
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <dirent.h>
 #include <stdlib.h>
@@ -9,21 +9,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-int yr_mkdir(const char *path) { return mkdir(path, 0700) == 0 || errno == EEXIST ? 0 : -1; }
 FILE *yr_fopen(const char *path, const char *mode) { return fopen(path, mode); }
-int yr_rename(const char *from, const char *to) { return rename(from, to); }
 int yr_chmod_private(const char *path) { return chmod(path, 0600); }
-
-int yr_exists(const char *path) {
-    struct stat st;
-    return stat(path, &st) == 0;
-}
 
 static int copy_file(const char *a, const char *b, mode_t mode) {
     FILE *in = fopen(a, "rb");
     if (!in) return -1;
     char tmp[1200];
-    yr_snprintf(tmp, sizeof tmp, "%s.tmp", b);
+    yb_snprintf(tmp, sizeof tmp, "%s.tmp", b);
     FILE *out = fopen(tmp, "wb");
     if (!out) { fclose(in); return -1; }
     char buf[65536];
@@ -46,8 +39,8 @@ int yr_copy_tree(const char *from, const char *to, int overwrite) {
     while ((e = readdir(d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
         char a[1200], b[1200];
-        yr_snprintf(a, sizeof a, "%s/%s", from, e->d_name);
-        yr_snprintf(b, sizeof b, "%s/%s", to, e->d_name);
+        yb_snprintf(a, sizeof a, "%s/%s", from, e->d_name);
+        yb_snprintf(b, sizeof b, "%s/%s", to, e->d_name);
         struct stat st;
         if (lstat(a, &st) != 0) { rc = -1; continue; }
         if (S_ISDIR(st.st_mode)) { if (yr_copy_tree(a, b, overwrite) != 0) rc = -1; }
@@ -70,11 +63,10 @@ long long yr_file_size(const char *path) {
     return stat(path, &st) == 0 && S_ISREG(st.st_mode) ? (long long)st.st_size : -1;
 }
 
-int yr_remove(const char *path) { return remove(path) == 0 ? 0 : -1; }
 
 void yr_downloads_dir(char *out, size_t cap) {
     const char *h = getenv("HOME");
-    yr_snprintf(out, cap, "%s/Downloads", h && *h ? h : "/tmp");
+    yb_snprintf(out, cap, "%s/Downloads", h && *h ? h : "/tmp");
 }
 
 bool yr_dir_is_system_locked(const char *path) {

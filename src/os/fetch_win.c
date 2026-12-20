@@ -1,6 +1,6 @@
 /* (os/http.h) WinHTTP, synchronous on this (worker) thread; the system's proxy settings. */
-#include "os/http.h"
-#include "base/util.h"
+#include "os/fetch.h"
+#include "base/yrutil.h"
 
 #include <stdbool.h>
 #include <stdlib.h>
@@ -10,7 +10,7 @@
 
 static WCHAR *wide(const char *s, int n) {
     int k = MultiByteToWideChar(CP_UTF8, 0, s, n, NULL, 0);
-    WCHAR *w = yr_malloc((size_t)(k + 1) * sizeof(WCHAR));
+    WCHAR *w = yb_malloc((size_t)(k + 1) * sizeof(WCHAR));
     if (k > 0) MultiByteToWideChar(CP_UTF8, 0, s, n, w, k);
     w[k > 0 ? k : 0] = 0;
     return w;
@@ -26,9 +26,9 @@ int yr_http(const char *url, const char *body, size_t body_len, int timeout_s, c
     uc.dwHostNameLength = (DWORD)-1;
     uc.dwUrlPathLength = (DWORD)-1;
     uc.dwExtraInfoLength = (DWORD)-1;
-    if (!WinHttpCrackUrl(wu, 0, 0, &uc) || !uc.lpszHostName) { free(wu); yr_snprintf(err, errcap, "not an address"); return -1; }
+    if (!WinHttpCrackUrl(wu, 0, 0, &uc) || !uc.lpszHostName) { free(wu); yb_snprintf(err, errcap, "not an address"); return -1; }
     WCHAR host[256], path[2048];
-    if (uc.dwHostNameLength >= 256 || uc.dwUrlPathLength + uc.dwExtraInfoLength >= 2048) { free(wu); yr_snprintf(err, errcap, "address too long"); return -1; }
+    if (uc.dwHostNameLength >= 256 || uc.dwUrlPathLength + uc.dwExtraInfoLength >= 2048) { free(wu); yb_snprintf(err, errcap, "address too long"); return -1; }
     memcpy(host, uc.lpszHostName, uc.dwHostNameLength * sizeof(WCHAR));
     host[uc.dwHostNameLength] = 0;
     memcpy(path, uc.lpszUrlPath, uc.dwUrlPathLength * sizeof(WCHAR));
@@ -50,18 +50,18 @@ int yr_http(const char *url, const char *body, size_t body_len, int timeout_s, c
         DWORD code = 0, sz = sizeof code;
         WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz, WINHTTP_NO_HEADER_INDEX);
         size_t cap = 16384, n = 0;
-        char *buf = yr_malloc(cap + 1);
+        char *buf = yb_malloc(cap + 1);
         for (;;) {
             DWORD avail = 0, got = 0;
             if (!WinHttpQueryDataAvailable(r, &avail) || !avail) break;
-            if (n + avail > YR_HTTP_BODY_MAX) { ok = false; yr_snprintf(err, errcap, "the answer is too long"); break; }
-            if (n + avail > cap) { while (n + avail > cap) cap *= 2; buf = yr_realloc(buf, cap + 1); }
-            if (!WinHttpReadData(r, buf + n, avail, &got)) { ok = false; yr_snprintf(err, errcap, "the answer broke off"); break; }
+            if (n + avail > YR_HTTP_BODY_MAX) { ok = false; yb_snprintf(err, errcap, "the answer is too long"); break; }
+            if (n + avail > cap) { while (n + avail > cap) cap *= 2; buf = yb_realloc(buf, cap + 1); }
+            if (!WinHttpReadData(r, buf + n, avail, &got)) { ok = false; yb_snprintf(err, errcap, "the answer broke off"); break; }
             n += got;
         }
         if (ok) { buf[n] = 0; *out = buf; *out_len = n; status = (int)code; }
         else free(buf);
-    } else yr_snprintf(err, errcap, "no answer (%lu)", GetLastError());
+    } else yb_snprintf(err, errcap, "no answer (%lu)", GetLastError());
     if (r) WinHttpCloseHandle(r);
     if (c) WinHttpCloseHandle(c);
     if (s) WinHttpCloseHandle(s);

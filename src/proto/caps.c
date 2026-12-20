@@ -1,6 +1,6 @@
 #include "proto/caps.h"
 #include "proto/frame.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -44,8 +44,8 @@ static void str_get(yyjson_val *o, const char *key, char *out, size_t cap) {
     if (!yyjson_is_str(v)) return;
     const char *s = yyjson_get_str(v);
     size_t n = yyjson_get_len(v);
-    if (!yr_utf8_valid(s, n)) return;
-    n = yr_utf8_cut(s, n, cap - 1);
+    if (!yb_utf8_valid(s, n)) return;
+    n = yb_utf8_cut(s, n, cap - 1);
     memcpy(out, s, n);
     out[n] = 0;
 }

@@ -1,12 +1,12 @@
-/* Waking the UI thread's event loop from any thread (a decoded picture, a viewer's prompt). wake_mac.m: an empty
- * application-defined event ends CUI's wait in nextEventMatchingMask. */
-#ifndef YR_OS_WAKE_H
-#define YR_OS_WAKE_H
+/* The desktop's part of YRemote's window beyond ybase's os/wake.h (yb_wake_ui: waking the UI thread from any thread):
+ * the window given to both, staying awake while connected, the person's attention, the language. desk_mac.m, desk_win.c */
+#ifndef YR_OS_DESK_H
+#define YR_OS_DESK_H
 
+#include "os/wake.h"   /* (ybase's: yb_wake_ui) */
 #include <stdbool.h>
 
-void yr_wake_ui(void);
-/* Windows: CUI's window (cui_app_native_window), once at the start; elsewhere nothing */
+/* CUI's window (cui_app_native_window), once at the start: ybase's waking and this file's attention use it */
 void yr_wake_window(void *native);
 /* while connected or hosting: the system must not throttle this program (macOS App Nap: timers held back in the
  * background, the other side drops us after 5 s of silence). Elsewhere nothing */

@@ -1,7 +1,7 @@
 /* proto/keymap.h */
 #include "proto/keymap.h"
 #include "proto/caps.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <string.h>
 
@@ -51,11 +51,11 @@ bool yr_keymap_parse(const char *text, size_t len, yr_keymap *km) {
 
 size_t yr_keymap_write(const yr_keymap *km, char *out, size_t cap) {
     size_t at = 0;
-    int n = yr_snprintf(out, cap, "# YRemote key mapping (HID usages, hex): what a key pressed here is sent as\npreset %d\n", km->preset);
+    int n = yb_snprintf(out, cap, "# YRemote key mapping (HID usages, hex): what a key pressed here is sent as\npreset %d\n", km->preset);
     if (n < 0 || (size_t)n >= cap) return 0;
     at = (size_t)n;
     for (int i = 0; i < km->n; i++) {
-        n = yr_snprintf(out + at, cap - at, "map %x %x\n", km->from[i], km->to[i]);
+        n = yb_snprintf(out + at, cap - at, "map %x %x\n", km->from[i], km->to[i]);
         if (n < 0 || (size_t)n >= cap - at) return 0;
         at += (size_t)n;
     }

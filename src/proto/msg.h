@@ -7,7 +7,7 @@
 #ifndef YR_MSG_H
 #define YR_MSG_H
 
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #define YR_MSG_MAX (64u << 10)   /* one message's length; past it the channel is closed */
 #define YR_CLIP_INLINE 60000      /* clipboard text in one message (bigger goes on the files channel, later) */

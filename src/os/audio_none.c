@@ -1,14 +1,14 @@
 /* Systems without sound yet. */
 #include "os/audio.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 yr_audio_cap *yr_audio_capture_start(yr_audio_fn fn, void *u, char *err, size_t errcap) {
     (void)fn; (void)u;
-    yr_snprintf(err, errcap, "no sound capture on this system yet");
+    yb_snprintf(err, errcap, "no sound capture on this system yet");
     return NULL;
 }
 void yr_audio_capture_stop(yr_audio_cap *c) { (void)c; }
-yr_audio_out *yr_audio_play_open(char *err, size_t errcap) { yr_snprintf(err, errcap, "no sound output on this system yet"); return NULL; }
+yr_audio_out *yr_audio_play_open(char *err, size_t errcap) { yb_snprintf(err, errcap, "no sound output on this system yet"); return NULL; }
 int yr_audio_play_write(yr_audio_out *o, const float *pcm, int frames) { (void)o; (void)pcm; (void)frames; return 0; }
 int yr_audio_play_queued_ms(yr_audio_out *o) { (void)o; return 0; }
 void yr_audio_play_close(yr_audio_out *o) { (void)o; }

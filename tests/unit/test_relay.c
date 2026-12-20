@@ -2,8 +2,8 @@
  * windows' pipe sends calls on objects it does not own (a channel, a media stream, the host's answer, a stream of the
  * session process's): each is refused and counted; its own connect works. */
 #include "unit.h"
-#include "base/util.h"
-#include "os/fs.h"
+#include "base/yrutil.h"
+#include "os/files.h"
 #include "os/ipc.h"
 #include "os/time.h"
 #include "proto/npipe.h"
@@ -48,13 +48,13 @@ void test_session_relay(void) {
     stats_lengths();
     char root[512], dir[600], sock[700];
     const char *tmp = getenv("TMPDIR") ? getenv("TMPDIR") : getenv("TEMP") ? getenv("TEMP") : "/tmp";
-    yr_snprintf(root, sizeof root, "%s/yremote-relay-%d", tmp, (int)(yr_now_us() % 100000));
-    yr_snprintf(dir, sizeof dir, "%s/npf", root);
+    yb_snprintf(root, sizeof root, "%s/yremote-relay-%d", tmp, (int)(yr_now_us() % 100000));
+    yb_snprintf(dir, sizeof dir, "%s/npf", root);
     yr_mkdir(root);
 #ifdef _WIN32
-    yr_snprintf(sock, sizeof sock, "yremote-relay-test-%d", (int)(yr_now_us() % 100000));
+    yb_snprintf(sock, sizeof sock, "yremote-relay-test-%d", (int)(yr_now_us() % 100000));
 #else
-    yr_snprintf(sock, sizeof sock, "%s/ui.sock", root);
+    yb_snprintf(sock, sizeof sock, "%s/ui.sock", root);
 #endif
     uint8_t psk[32];
     yr_node_psk_from("yremote-relay-test", psk);

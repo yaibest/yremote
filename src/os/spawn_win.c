@@ -1,5 +1,5 @@
-#include "os/proc.h"
-#include "base/util.h"
+#include "os/spawn.h"
+#include "base/yrutil.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -62,7 +62,7 @@ yr_proc *yr_proc_start(const char *const *argv, int as, char *err, size_t errcap
     BOOL ok;
     if (console_session) {
         HANDLE tok = as == YR_PROC_CONSOLE_USER ? user_token() : console_token();
-        if (!tok) { yr_snprintf(err, errcap, "the console session's token: %lu", GetLastError()); return NULL; }
+        if (!tok) { yb_snprintf(err, errcap, "the console session's token: %lu", GetLastError()); return NULL; }
         void *env = NULL;
         CreateEnvironmentBlock(&env, tok, FALSE);
         ok = CreateProcessAsUserA(tok, argv[0], cl, NULL, NULL, FALSE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env,
@@ -70,9 +70,9 @@ yr_proc *yr_proc_start(const char *const *argv, int as, char *err, size_t errcap
         if (env) DestroyEnvironmentBlock(env);
         CloseHandle(tok);
     } else ok = CreateProcessA(argv[0], cl, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
-    if (!ok) { yr_snprintf(err, errcap, "start %s: %lu", argv[0], GetLastError()); return NULL; }
+    if (!ok) { yb_snprintf(err, errcap, "start %s: %lu", argv[0], GetLastError()); return NULL; }
     CloseHandle(pi.hThread);
-    yr_proc *p = yr_calloc(1, sizeof *p);
+    yr_proc *p = yb_calloc(1, sizeof *p);
     p->h = pi.hProcess;
     return p;
 }

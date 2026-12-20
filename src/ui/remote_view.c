@@ -1,8 +1,8 @@
 #include "ui/remote_view.h"
 #include "base/keys.h"
-#include "os/wake.h"
+#include "os/desk.h"
 
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "base/codec.h"
 #include "proto/caps.h"
 
@@ -34,7 +34,7 @@ void yr_remote_view_put(yr_remote_view *v, yr_vpic *pic, const yr_pic_meta *m) {
     v->meta = *m;
     pic->image = NULL;
     uv_mutex_unlock(&v->lock);
-    yr_wake_ui();
+    yb_wake_ui();
 }
 
 static void take(cui_ctx *ui, yr_remote_view *v) {
@@ -54,7 +54,7 @@ static void take(cui_ctx *ui, yr_remote_view *v) {
     }
     if (!t) {   /* (the renderer cannot wrap it: the pixels, uploaded into one texture) */
         size_t need = (size_t)pic.w * pic.h * 4;
-        if (need > v->rgba_cap) { free(v->rgba); v->rgba = yr_malloc(need); v->rgba_cap = need; }
+        if (need > v->rgba_cap) { free(v->rgba); v->rgba = yb_malloc(need); v->rgba_cap = need; }
         bool ok = need && yr_vpic_rgba(&pic, v->rgba, v->rgba_cap);
         yr_vdec_release(&pic);
         if (!ok) return;

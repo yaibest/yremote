@@ -1,5 +1,5 @@
-#include "os/proc.h"
-#include "base/util.h"
+#include "os/spawn.h"
+#include "base/yrutil.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -26,8 +26,8 @@ yr_proc *yr_proc_start(const char *const *argv, int as, char *err, size_t errcap
     pid_t pid;
     int rc = posix_spawn(&pid, argv[0], NULL, &at, (char *const *)argv, environ);
     posix_spawnattr_destroy(&at);
-    if (rc != 0) { yr_snprintf(err, errcap, "spawn %s: %s", argv[0], strerror(rc)); return NULL; }
-    yr_proc *p = yr_calloc(1, sizeof *p);
+    if (rc != 0) { yb_snprintf(err, errcap, "spawn %s: %s", argv[0], strerror(rc)); return NULL; }
+    yr_proc *p = yb_calloc(1, sizeof *p);
     p->pid = pid;
     return p;
 }
@@ -67,7 +67,7 @@ bool yr_self_path(char *out, size_t cap) {
     if (_NSGetExecutablePath(tmp, &tn) != 0) return false;
     char *r = realpath(tmp, NULL);
     if (!r) return false;
-    yr_snprintf(out, n, "%s", r);
+    yb_snprintf(out, n, "%s", r);
     free(r);
     return true;
 #else

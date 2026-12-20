@@ -1,9 +1,9 @@
 #include "service/service.h"
 #include "service/conf.h"
-#include "base/util.h"
-#include "os/fs.h"
+#include "base/yrutil.h"
+#include "os/files.h"
 #include "os/ipc.h"
-#include "os/proc.h"
+#include "os/spawn.h"
 #include "os/time.h"
 #include "session/node_relay.h"
 
@@ -89,7 +89,7 @@ static void accept_ui_run(void *arg) {
     }
 }
 
-static void slog(const char *fmt, ...) YR_PRINTF_FMT(1, 2);
+static void slog(const char *fmt, ...) YB_PRINTF_FMT(1, 2);
 static void slog(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);

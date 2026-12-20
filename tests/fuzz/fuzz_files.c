@@ -9,7 +9,7 @@ static void check_name(const char *s, size_t n) {
     char out[YR_FILE_NAME_MAX + 1];
     yr_file_name_clean(s, n, out, sizeof out);
     size_t l = strlen(out);
-    if (!l || strchr(out, '/') || strchr(out, '\\') || strchr(out, ':') || out[0] == '.' || !yr_utf8_valid(out, l)) abort();
+    if (!l || strchr(out, '/') || strchr(out, '\\') || strchr(out, ':') || out[0] == '.' || !yb_utf8_valid(out, l)) abort();
 }
 
 static int each(void *u, const yr_msg *m) {

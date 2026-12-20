@@ -11,11 +11,11 @@
  * Views use ykit; CUI directly only for layout and canvases (ykit's rule). Words: S(STR_*). */
 #include <ykit/kit.h>   /* (before app.h: see `small` below) */
 #include "app/app.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "base/keys.h"
 #include "os/capture.h"
 #include "os/inject.h"
-#include "os/proc.h"
+#include "os/spawn.h"
 #include "os/svc.h"
 #include "os/time.h"
 #include "proto/caps.h"
@@ -71,7 +71,7 @@ static void paint_dot(cui_ctx *ui, cui_rect r, void *u) {
 /* a number in threes ("730 283 994"): read out to the other side */
 static void number_text(uint64_t n, char *out, size_t cap) {
     char d[24];
-    yr_snprintf(d, sizeof d, "%llu", (unsigned long long)n);
+    yb_snprintf(d, sizeof d, "%llu", (unsigned long long)n);
     size_t len = strlen(d), o = 0;
     for (size_t i = 0; i < len && o + 2 < cap; i++) {
         if (i && (len - i) % 3 == 0) out[o++] = ' ';
@@ -160,8 +160,8 @@ static bool row(cui_ctx *ui, const char *id, row_paint *w) {
 /* a small dim heading over the sidebar's lists, with a count */
 static void heading(cui_ctx *ui, const char *text, int n) {
     char t[96];
-    if (n > 0) yr_snprintf(t, sizeof t, "%s  %d", text, n);
-    else yr_snprintf(t, sizeof t, "%s", text);
+    if (n > 0) yb_snprintf(t, sizeof t, "%s  %d", text, n);
+    else yb_snprintf(t, sizeof t, "%s", text);
     cui_box(ui, .width = CUI_FILL, .pad_left = 10, .pad_top = 12, .pad_bottom = 4) kit_text(ui, t, .tone = KIT_TONE_DIM, .small = true);
 }
 
@@ -192,7 +192,7 @@ static const char *why_text(const char *why) {
     if (!strcmp(why, "refused")) return "";   /* (the state says so already) */
     if (!strncmp(why, "capture: ", 9)) {   /* (allowed, but the capture failed: the system's words) */
         static char t[300];
-        yr_snprintf(t, sizeof t, S(STR_WHY_CAPTURE), why + 9);
+        yb_snprintf(t, sizeof t, S(STR_WHY_CAPTURE), why + 9);
         return t;
     }
     for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) if (!strcmp(why, m[i].k)) return S(m[i].s);
@@ -212,16 +212,16 @@ static void when_text(int64_t t, char *out, size_t cap) {
     localtime_r(&tt, &a);
     localtime_r(&now, &b);
 #endif
-    if (a.tm_year == b.tm_year && a.tm_yday == b.tm_yday) yr_snprintf(out, cap, "%02d:%02d", a.tm_hour, a.tm_min);
-    else if ((a.tm_year == b.tm_year && a.tm_yday + 1 == b.tm_yday)) yr_snprintf(out, cap, "%s", S(STR_YESTERDAY));
-    else yr_snprintf(out, cap, "%02d-%02d", a.tm_mon + 1, a.tm_mday);
+    if (a.tm_year == b.tm_year && a.tm_yday == b.tm_yday) yb_snprintf(out, cap, "%02d:%02d", a.tm_hour, a.tm_min);
+    else if ((a.tm_year == b.tm_year && a.tm_yday + 1 == b.tm_yday)) yb_snprintf(out, cap, "%s", S(STR_YESTERDAY));
+    else yb_snprintf(out, cap, "%02d-%02d", a.tm_mon + 1, a.tm_mday);
 }
 
 static const char *target_icon(const char *target) { return strchr(target, ':') ? CUI_ICON_MONITOR : CUI_ICON_HASH; }
 
 /* a recent one chosen: its target in the form, the key's field next (a key is never kept) */
 static void recent_pick(cui_ctx *ui, int i) {
-    yr_snprintf(A.target, sizeof A.target, "%s", A.recent.e[i].target);
+    yb_snprintf(A.target, sizeof A.target, "%s", A.recent.e[i].target);
     A.secret[0] = 0;
     A.page = PAGE_HOME;
     cui_request_component_focus(ui, cui_make_id(ui, "secret"));
@@ -233,7 +233,7 @@ static void me_card(cui_ctx *ui) {
     const kit_palette *p = kit_pal();
     cui_column(ui, .width = CUI_FILL, .pad = 10, .gap = 2, .radius = 9, .bg = kit_c(p->group_bg), .border = 1, .border_color = kit_c(p->border)) {
         char title[200];
-        yr_snprintf(title, sizeof title, S(STR_ME_TITLE), A.name);
+        yb_snprintf(title, sizeof title, S(STR_ME_TITLE), A.name);
         cui_row(ui, .width = CUI_FILL, .gap = 6, .align = CUI_ALIGN_CENTER) {
             int dt = A.by_service || A.hosting ? 1 : A.host_err[0] ? 2 : 3;
             uv_mutex_lock(&A.prompt_lock);
@@ -247,7 +247,7 @@ static void me_card(cui_ctx *ui) {
         uint64_t num = A.W.number;
         bool online = A.W.online;
         char code[160];
-        yr_snprintf(code, sizeof code, "%s", A.W.code);
+        yb_snprintf(code, sizeof code, "%s", A.W.code);
         uv_mutex_unlock(&A.prompt_lock);
         bool on_platform = A.plat_has_cred && (A.by_service || A.hosting);
         if (on_platform && num) {   /* (plans/08 Y2: what the other side types: the number, the code the first time) */
@@ -258,7 +258,7 @@ static void me_card(cui_ctx *ui) {
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER) {
                 cui_box(ui, .width = CUI_FILL, .clip = true) key_text(ui, "me-num", nt, 17);
                 char raw[24];
-                yr_snprintf(raw, sizeof raw, "%llu", (unsigned long long)num);
+                yb_snprintf(raw, sizeof raw, "%llu", (unsigned long long)num);
                 kit_copy_button(ui, "copy-num", raw);
             }
             cui_gap(ui, 4);
@@ -273,7 +273,7 @@ static void me_card(cui_ctx *ui) {
             kit_text(ui, S(STR_GETTING_NUMBER), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
         } else if (A.hosting) {
             char addr[96];
-            yr_snprintf(addr, sizeof addr, "%s:%d", A.ip[0] ? A.ip : "127.0.0.1", YR_DIRECT_PORT);
+            yb_snprintf(addr, sizeof addr, "%s:%d", A.ip[0] ? A.ip : "127.0.0.1", YR_DIRECT_PORT);
             cui_gap(ui, 6);
             kit_text(ui, S(STR_ADDRESS), .tone = KIT_TONE_DIM, .small = true);
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER) {
@@ -299,8 +299,8 @@ static void me_card(cui_ctx *ui) {
         int n = A.viewers;
         uv_mutex_unlock(&A.prompt_lock);
         char line[96];
-        if (n) yr_snprintf(line, sizeof line, S(STR_VIEWERS_N), n);
-        else yr_snprintf(line, sizeof line, "%s", S(STR_ME_SETTINGS));
+        if (n) yb_snprintf(line, sizeof line, S(STR_VIEWERS_N), n);
+        else yb_snprintf(line, sizeof line, "%s", S(STR_ME_SETTINGS));
         if (kit_nav_item(ui, "me-page", line, n ? CUI_ICON_EYE : CUI_ICON_SETTINGS, A.page == PAGE_ME)) A.page = PAGE_ME;
     }
 }
@@ -310,7 +310,7 @@ static void conn_row(cui_ctx *ui, int i) {
     row_paint w;
     memset(&w, 0, sizeof w);
     uv_mutex_lock(&A.prompt_lock);
-    yr_snprintf(w.name, sizeof w.name, "%s", c->name);
+    yb_snprintf(w.name, sizeof w.name, "%s", c->name);
     uv_mutex_unlock(&A.prompt_lock);
     w.icon = target_icon(c->target);
     w.selected = A.page == PAGE_CONN && i == A.front;
@@ -318,16 +318,16 @@ static void conn_row(cui_ctx *ui, int i) {
     memset(&st, 0, sizeof st);
     if (c->v) yr_viewer_stats_get(c->v, &st);
     if (c->state == YR_VS_LIVE) {
-        yr_snprintf(w.sub, sizeof w.sub, "%s · %d ms%s%s", path_text(st.path), st.rtt_ms > 0 ? st.rtt_ms : 0,
+        yb_snprintf(w.sub, sizeof w.sub, "%s · %d ms%s%s", path_text(st.path), st.rtt_ms > 0 ? st.rtt_ms : 0,
                     i != A.front ? " · " : "", i != A.front ? S(STR_PAUSED) : "");
         w.tone = st.path == YR_PATH_P2P ? 1 : 2;
     } else {
         const char *wt = why_text(c->why);
-        yr_snprintf(w.sub, sizeof w.sub, "%s%s%s", state_text(c), wt[0] ? " · " : "", wt);
+        yb_snprintf(w.sub, sizeof w.sub, "%s%s%s", state_text(c), wt[0] ? " · " : "", wt);
         w.tone = c->state == YR_VS_REFUSED || c->state == YR_VS_CLOSED ? 3 : 2;
     }
     char id[32];
-    yr_snprintf(id, sizeof id, "conn-%d", i);
+    yb_snprintf(id, sizeof id, "conn-%d", i);
     if (row(ui, id, &w)) { app_front_set(i); A.page = PAGE_CONN; }
 }
 
@@ -349,16 +349,16 @@ static void my_devices(cui_ctx *ui) {
         memset(&w, 0, sizeof w);
         char nt[32], num[48];
         number_text(d[i].number, nt, sizeof nt);
-        yr_snprintf(num, sizeof num, S(STR_NUMBER_N), nt);
-        yr_snprintf(w.name, sizeof w.name, "%s", d[i].name[0] ? d[i].name : nt);
-        yr_snprintf(w.sub, sizeof w.sub, "%s · %s", num, d[i].online ? S(STR_ONLINE) : S(STR_OFFLINE));
+        yb_snprintf(num, sizeof num, S(STR_NUMBER_N), nt);
+        yb_snprintf(w.name, sizeof w.name, "%s", d[i].name[0] ? d[i].name : nt);
+        yb_snprintf(w.sub, sizeof w.sub, "%s · %s", num, d[i].online ? S(STR_ONLINE) : S(STR_OFFLINE));
         w.icon = CUI_ICON_MONITOR;
         w.tone = d[i].online ? 1 : 3;
         char id[32];
-        yr_snprintf(id, sizeof id, "dev-%llu", (unsigned long long)d[i].number);
+        yb_snprintf(id, sizeof id, "dev-%llu", (unsigned long long)d[i].number);
         if (row(ui, id, &w) && d[i].online) {   /* (connected to before: its keys are pinned, the number is enough;
                                                    * else the form with the number, the code still to type) */
-            yr_snprintf(A.target, sizeof A.target, "%llu", (unsigned long long)d[i].number);
+            yb_snprintf(A.target, sizeof A.target, "%llu", (unsigned long long)d[i].number);
             A.secret[0] = 0;
             bool before = false;
             for (int k = 0; k < A.recent.n && !before; k++) before = !strcmp(A.recent.e[k].target, A.target);
@@ -432,18 +432,18 @@ static void home_page(cui_ctx *ui) {
                         for (int i = 0; i < A.recent.n; i++) {   /* (at most YR_RECENT_MAX: no virtual list needed) */
                             row_paint w;
                             memset(&w, 0, sizeof w);
-                            yr_snprintf(w.name, sizeof w.name, "%s", A.recent.e[i].name);
+                            yb_snprintf(w.name, sizeof w.name, "%s", A.recent.e[i].name);
                             char when[32];
                             when_text(A.recent.e[i].last, when, sizeof when);
-                            yr_snprintf(w.sub, sizeof w.sub, "%s%s%s", A.recent.e[i].target, when[0] ? " · " : "", when);
+                            yb_snprintf(w.sub, sizeof w.sub, "%s%s%s", A.recent.e[i].target, when[0] ? " · " : "", when);
                             w.icon = target_icon(A.recent.e[i].target);
                             char id[32];
-                            yr_snprintf(id, sizeof id, "tile-%d", i);
+                            yb_snprintf(id, sizeof id, "tile-%d", i);
                             const kit_palette *p = kit_pal();
                             cui_box(ui, .width = CUI_FILL, .pad = 4, .radius = 9, .bg = kit_c(p->popup_bg), .border = 1,
                                     .border_color = kit_c(p->border)) {
                                 if (row(ui, id, &w)) recent_pick(ui, i);
-                                yr_snprintf(id, sizeof id, "tile-menu-%d", i);
+                                yb_snprintf(id, sizeof id, "tile-menu-%d", i);
                                 kit_context_menu(ui, id) if (kit_menu_item(ui, S(STR_FORGET), .icon = CUI_ICON_X)) forget = i;
                             }
                         }
@@ -472,7 +472,7 @@ static void paint_chip(cui_ctx *ui, cui_rect r, void *u) {
 static cui_canvas_result chip(cui_ctx *ui, const char *id, const char *text, int t, float most) {
     chip_paint c;
     memset(&c, 0, sizeof c);
-    yr_snprintf(c.text, sizeof c.text, "%s", text);
+    yb_snprintf(c.text, sizeof c.text, "%s", text);
     c.tone = t;
     float w = cui_measure_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, c.text, -1).width + 20 + (t ? 11 : 0);
     if (w > most) w = most;
@@ -487,7 +487,7 @@ typedef struct { char k[40], v[72]; } detail_row;
 /* the rows for a connection (labels in the interface's words): their count */
 static int details(const conn_ui *c, const yr_viewer_stats *st, detail_row *d) {
     int n = 0;
-#define ROW(key, ...) do { yr_snprintf(d[n].k, sizeof d[n].k, "%s", S(key)); yr_snprintf(d[n].v, sizeof d[n].v, __VA_ARGS__); n++; } while (0)
+#define ROW(key, ...) do { yb_snprintf(d[n].k, sizeof d[n].k, "%s", S(key)); yb_snprintf(d[n].v, sizeof d[n].v, __VA_ARGS__); n++; } while (0)
     ROW(STR_D_PATH, "%s", path_text_long(st->path));
     ROW(STR_D_RTT, "%d ms", st->rtt_ms > 0 ? st->rtt_ms : 0);
     ROW(STR_D_FPS, "%.0f fps", c->fps);
@@ -555,19 +555,19 @@ static void toolbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w)
         }
         char name[128];
         uv_mutex_lock(&A.prompt_lock);
-        yr_snprintf(name, sizeof name, "%s", c->name);
+        yb_snprintf(name, sizeof name, "%s", c->name);
         uv_mutex_unlock(&A.prompt_lock);
         cui_box(ui, .max_width = narrow ? 140 : 260, .clip = true) kit_text(ui, name, .medium = true, .nowrap = true);
         char line[160];
         int t = 0;
         if (c->state == YR_VS_LIVE) {
             t = st->path == YR_PATH_P2P ? 1 : 2;
-            if (narrow) yr_snprintf(line, sizeof line, "%d ms", st->rtt_ms > 0 ? st->rtt_ms : 0);
-            else yr_snprintf(line, sizeof line, "%s %d ms · %.0f fps · %.1f Mbit/s", path_text(st->path), st->rtt_ms > 0 ? st->rtt_ms : 0,
+            if (narrow) yb_snprintf(line, sizeof line, "%d ms", st->rtt_ms > 0 ? st->rtt_ms : 0);
+            else yb_snprintf(line, sizeof line, "%s %d ms · %.0f fps · %.1f Mbit/s", path_text(st->path), st->rtt_ms > 0 ? st->rtt_ms : 0,
                              c->fps, c->mbps);
         } else {
             t = c->state == YR_VS_CLOSED || c->state == YR_VS_REFUSED ? 3 : 2;
-            yr_snprintf(line, sizeof line, "%s", state_text(c));
+            yb_snprintf(line, sizeof line, "%s", state_text(c));
         }
         cui_canvas_result ccr = chip(ui, "conn-chip", line, t, narrow ? 120 : 360);
         static int test_hover;   /* (tests: YREMOTE_TEST_DETAILS: the pointer rests on the chip, for its card's screenshot) */
@@ -604,11 +604,11 @@ static void toolbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w)
             static int test_open;   /* (tests: YREMOTE_TEST_MENU: the menu open, for its screenshot) */
             if (getenv("YREMOTE_TEST_MENU") && test_open++ == 30) cui_popover_open(ui, "displays-menu");
             char label[48];
-            yr_snprintf(label, sizeof label, S(STR_DISPLAY_N), cur + 1);
+            yb_snprintf(label, sizeof label, S(STR_DISPLAY_N), cur + 1);
             kit_dropdown(ui, "displays", .label = label, .tip = S(STR_DISPLAYS_TIP), .width = 240) {
                 for (int i = 0; i < nd; i++) {
                     char item[96];
-                    yr_snprintf(item, sizeof item, S(STR_DISPLAY_ITEM), i + 1, (unsigned)ds[i].w, (unsigned)ds[i].h, ds[i].main ? S(STR_DISPLAY_MAIN) : "");
+                    yb_snprintf(item, sizeof item, S(STR_DISPLAY_ITEM), i + 1, (unsigned)ds[i].w, (unsigned)ds[i].h, ds[i].main ? S(STR_DISPLAY_MAIN) : "");
                     if (kit_menu_item(ui, item, .checked = i == cur, .icon = CUI_ICON_MONITOR) && i != cur) yr_viewer_display(c->v, i);
                 }
             }
@@ -664,7 +664,7 @@ static void over_card(cui_ctx *ui, const char *title, const char *sub, int pct, 
         kit_text(ui, title, .medium = true, .nowrap = true);
         if (pct >= 0) {
             char id[16];
-            yr_snprintf(id, sizeof id, "meter");
+            yb_snprintf(id, sizeof id, "meter");
             kit_meter(ui, id, (float)pct / 100.0f, 276);
         }
         if (sub && sub[0]) kit_text(ui, sub, .tone = KIT_TONE_MUTED, .small = true, .fill = true);
@@ -695,10 +695,10 @@ static void conn_page(cui_ctx *ui, float w, float h) {
     char fl[200];
     int pct;
     uv_mutex_lock(&A.prompt_lock);
-    yr_snprintf(fl, sizeof fl, "%s", c->file_line);
+    yb_snprintf(fl, sizeof fl, "%s", c->file_line);
     pct = c->file_pct;
     uv_mutex_unlock(&A.prompt_lock);
-    if (strcmp(fl, c->file_seen)) { yr_snprintf(c->file_seen, sizeof c->file_seen, "%s", fl); c->file_t = now; }
+    if (strcmp(fl, c->file_seen)) { yb_snprintf(c->file_seen, sizeof c->file_seen, "%s", fl); c->file_t = now; }
     float file_k = fl[0] ? (pct >= 0 ? 1 : (float)(1 - (now - c->file_t - FILE_CARD_S) / 0.3)) : 0;
     if (file_k > 1) file_k = 1;
     if (file_k < 0) file_k = 0;
@@ -725,7 +725,7 @@ static void conn_page(cui_ctx *ui, float w, float h) {
                     cui_gap(ui, 10);
                     cui_row(ui, .gap = 8) {
                         if (kit_button(ui, "again", S(STR_TRY_AGAIN), KIT_BUTTON_PRIMARY, true)) {
-                            yr_snprintf(A.target, sizeof A.target, "%s", c->target);
+                            yb_snprintf(A.target, sizeof A.target, "%s", c->target);
                             app_conn_close(A.front);
                             A.page = PAGE_HOME;
                             cui_request_component_focus(ui, cui_make_id(ui, "secret"));
@@ -744,9 +744,9 @@ static void conn_page(cui_ctx *ui, float w, float h) {
                 char t[200];
                 char nm[128];
                 uv_mutex_lock(&A.prompt_lock);
-                yr_snprintf(nm, sizeof nm, "%s", c->name);
+                yb_snprintf(nm, sizeof nm, "%s", c->name);
                 uv_mutex_unlock(&A.prompt_lock);
-                yr_snprintf(t, sizeof t, S(STR_KEYS_REMOTE), nm, keys);
+                yb_snprintf(t, sizeof t, S(STR_KEYS_REMOTE), nm, keys);
                 cui_row(ui, .pad_x = 12, .pad_y = 6, .radius = 14, .bg = CUI_RGBA(0x16181dd8), .opacity = hint_k)
                     cui_text(ui, t, .color = CUI_RGBA(0xe6e8ecff), .size = KIT_FONT_SMALL);
             }
@@ -781,14 +781,14 @@ static const char *admin_text(unsigned mask, char *buf, size_t cap) {
     int run = A.W.admin_running, last = A.W.admin_last, end = A.W.admin_end;
     unsigned want = A.W.admin_want;
     char err[200];
-    yr_snprintf(err, sizeof err, "%s", A.W.admin_err);
+    yb_snprintf(err, sizeof err, "%s", A.W.admin_err);
     uv_mutex_unlock(&A.prompt_lock);
     if ((unsigned)run & mask || want & mask) return S(STR_SVC_WORKING);
     if (!((unsigned)last & mask) || end < 0) return NULL;
     if (end == 1) return S(STR_SVC_CANCELED);
     if (end == 2) {
-        if (err[0] == '#') yr_snprintf(buf, cap, S(STR_SVC_FAILED_CODE), atoi(err + 1));
-        else yr_snprintf(buf, cap, S(STR_SVC_FAILED), err);
+        if (err[0] == '#') yb_snprintf(buf, cap, S(STR_SVC_FAILED_CODE), atoi(err + 1));
+        else yb_snprintf(buf, cap, S(STR_SVC_FAILED), err);
         return buf;
     }
     return last == ADMIN_INSTALL ? S(STR_SVC_DONE_INSTALL) : last == ADMIN_UNINSTALL ? S(STR_SVC_DONE_UNINSTALL) : S(STR_SVC_SYNCED);
@@ -820,7 +820,7 @@ static bool app_runs_from_temp(void) {
 #ifdef __APPLE__
 static void open_privacy(const char *pane) {
     char url[160];
-    yr_snprintf(url, sizeof url, "x-apple.systempreferences:com.apple.preference.security?%s", pane);
+    yb_snprintf(url, sizeof url, "x-apple.systempreferences:com.apple.preference.security?%s", pane);
     cui_app_open_url(url);
 }
 #endif
@@ -843,13 +843,13 @@ static void me_page(cui_ctx *ui) {
                 uv_mutex_lock(&A.prompt_lock);
                 int n = A.viewers;
                 char fl[200];
-                yr_snprintf(fl, sizeof fl, "%s", A.host_file);
+                yb_snprintf(fl, sizeof fl, "%s", A.host_file);
                 uv_mutex_unlock(&A.prompt_lock);
                 kit_section(ui, S(STR_SEC_NOW)) {
                     if (!n) kit_setting_empty(ui, S(STR_NO_VIEWERS_ROW));
                     else {
                         char line[96];
-                        yr_snprintf(line, sizeof line, S(STR_VIEWERS_N), n);
+                        yb_snprintf(line, sizeof line, S(STR_VIEWERS_N), n);
                         kit_setting_begin_ex(ui, "viewers", line, &(kit_setting_opts){ .description = fl[0] ? fl : S(STR_FILE_FROM_HERE) });
                         if (kit_button(ui, "drop-all", S(STR_DISCONNECT_ALL), KIT_BUTTON_DANGER, A.hosting)) {
                             app_hosting_set(false);
@@ -862,14 +862,14 @@ static void me_page(cui_ctx *ui) {
                     uv_mutex_lock(&A.prompt_lock);
                     bool fetching = A.W.fetching || A.W.fetch;
                     char ferr[200];
-                    yr_snprintf(ferr, sizeof ferr, "%s", A.W.fetch_err);
+                    yb_snprintf(ferr, sizeof ferr, "%s", A.W.fetch_err);
                     uint64_t pnum = A.W.number;
                     uv_mutex_unlock(&A.prompt_lock);
                     if (A.plat_name[0]) {
                         char desc[300];
                         char nt[32] = "";
                         if (pnum) number_text(pnum, nt, sizeof nt);
-                        yr_snprintf(desc, sizeof desc, "%s%s%s", S(STR_PLAT_DESC), nt[0] ? " · " : "", nt);
+                        yb_snprintf(desc, sizeof desc, "%s%s%s", S(STR_PLAT_DESC), nt[0] ? " · " : "", nt);
                         kit_setting_begin_ex(ui, "plat", A.plat_name, &(kit_setting_opts){ .description = desc });
                         if (kit_button(ui, "plat-remove", S(STR_REMOVE), KIT_BUTTON_GHOST, !admin_busy())) app_platform_clear();
                         kit_setting_end(ui);
@@ -890,14 +890,14 @@ static void me_page(cui_ctx *ui) {
                     uint64_t acct = A.W.acct, owner = A.W.account;
                     bool busy = A.W.logging_in;
                     char lerr[200], lname[128];
-                    yr_snprintf(lerr, sizeof lerr, "%s", A.W.login_err);
-                    yr_snprintf(lname, sizeof lname, "%s", A.W.acct_login);
+                    yb_snprintf(lerr, sizeof lerr, "%s", A.W.login_err);
+                    yb_snprintf(lname, sizeof lname, "%s", A.W.acct_login);
                     uv_mutex_unlock(&A.prompt_lock);
                     static char user[128], pass[128];
                     if (acct) {
                         char who[200], fallback[64];
-                        yr_snprintf(fallback, sizeof fallback, S(STR_ACCOUNT_N), (unsigned long long)acct);
-                        yr_snprintf(who, sizeof who, S(STR_LOGGED_IN_AS), lname[0] ? lname : fallback);
+                        yb_snprintf(fallback, sizeof fallback, S(STR_ACCOUNT_N), (unsigned long long)acct);
+                        yb_snprintf(who, sizeof who, S(STR_LOGGED_IN_AS), lname[0] ? lname : fallback);
                         bool here = (A.by_service || (A.hosting && A.plat_has_cred));
                         kit_setting_begin_ex(ui, "acct", who, &(kit_setting_opts){ .description = !here ? NULL : owner == acct ? S(STR_THIS_IN_ACCOUNT) : S(STR_THIS_NOT_IN_ACCOUNT) });
                         if (kit_button(ui, "logout", S(STR_LOGOUT), KIT_BUTTON_GHOST, true)) app_logout();
@@ -906,13 +906,13 @@ static void me_page(cui_ctx *ui) {
                     uv_mutex_lock(&A.prompt_lock);
                     bool linking = A.W.linking;
                     char lurl[300], lcode[16];
-                    yr_snprintf(lurl, sizeof lurl, "%s", A.W.link_url);
-                    yr_snprintf(lcode, sizeof lcode, "%s", A.W.link_code);
+                    yb_snprintf(lurl, sizeof lurl, "%s", A.W.link_url);
+                    yb_snprintf(lcode, sizeof lcode, "%s", A.W.link_code);
                     uv_mutex_unlock(&A.prompt_lock);
                     static bool pw_form;
                     if (!acct) {
                         char wait[160];
-                        yr_snprintf(wait, sizeof wait, S(STR_LINK_WAITING), lcode);
+                        yb_snprintf(wait, sizeof wait, S(STR_LINK_WAITING), lcode);
                         kit_setting_begin_ex(ui, "link", S(STR_LOGIN_LABEL), &(kit_setting_opts){ .description = lcode[0] ? wait : busy ? S(STR_LOGGING_IN) : lerr[0] ? lerr : S(STR_LOGIN_DESC) });
                         if (lurl[0] && kit_button(ui, "link-again", S(STR_LINK_OPEN_AGAIN), KIT_BUTTON_GHOST, true)) cui_app_open_url(lurl);
                         if (!lcode[0] && kit_button(ui, "link-go", S(STR_LINK_LOGIN), KIT_BUTTON_PRIMARY, !linking && !busy)) app_link_login();
@@ -942,7 +942,7 @@ static void me_page(cui_ctx *ui) {
                     }
                     if (A.hosting) {
                         char addr[96];
-                        yr_snprintf(addr, sizeof addr, "%s:%d", A.ip[0] ? A.ip : "127.0.0.1", YR_DIRECT_PORT);
+                        yb_snprintf(addr, sizeof addr, "%s:%d", A.ip[0] ? A.ip : "127.0.0.1", YR_DIRECT_PORT);
                         kit_setting_begin_ex(ui, "address", A.plat_has_cred ? S(STR_DIRECT_LABEL) : S(STR_ADDRESS), &(kit_setting_opts){ .description = S(STR_ADDRESS_DESC) });
                         kit_text(ui, addr, .mono = true, .nowrap = true);
                         kit_copy_button(ui, "copy-addr2", addr);
@@ -1012,10 +1012,10 @@ static void me_page(cui_ctx *ui) {
                         char a[48], b[48], row[120], id[24];
                         yr_hid_name(A.keymap.from[i], mac, a, sizeof a);
                         yr_hid_name(A.keymap.to[i], mac, b, sizeof b);
-                        yr_snprintf(row, sizeof row, "%s  →  %s", a, b);
-                        yr_snprintf(id, sizeof id, "km-%d", i);
+                        yb_snprintf(row, sizeof row, "%s  →  %s", a, b);
+                        yb_snprintf(id, sizeof id, "km-%d", i);
                         kit_setting_begin_ex(ui, id, row, &(kit_setting_opts){ 0 });
-                        yr_snprintf(id, sizeof id, "km-x-%d", i);
+                        yb_snprintf(id, sizeof id, "km-x-%d", i);
                         if (kit_button(ui, id, S(STR_REMOVE), KIT_BUTTON_GHOST, true)) del = i;
                         kit_setting_end(ui);
                     }
@@ -1025,7 +1025,7 @@ static void me_page(cui_ctx *ui) {
                     if (A.km_capture == 2) {
                         char a[48];
                         yr_hid_name(A.km_from, mac, a, sizeof a);
-                        yr_snprintf(wait, sizeof wait, S(STR_KM_WAIT_TO), a);
+                        yb_snprintf(wait, sizeof wait, S(STR_KM_WAIT_TO), a);
                     }
                     kit_setting_begin_ex(ui, "km-add", S(STR_KM_ADD_LABEL), &(kit_setting_opts){
                         .description = A.km_capture == 1 ? S(STR_KM_WAIT_FROM) : A.km_capture == 2 ? wait : S(STR_KM_ADD_DESC) });
@@ -1049,11 +1049,11 @@ static void me_page(cui_ctx *ui) {
                     int forget = -1;
                     for (int i = 0; i < nt; i++) {   /* (at most TRUST_MAX) */
                         char id[24], when[32] = "", desc[200];
-                        yr_snprintf(id, sizeof id, "trust-%d", i);
+                        yb_snprintf(id, sizeof id, "trust-%d", i);
                         when_text(tl[i].at, when, sizeof when);
-                        yr_snprintf(desc, sizeof desc, "%s%s%s", tl[i].peer, when[0] ? " · " : "", when);
+                        yb_snprintf(desc, sizeof desc, "%s%s%s", tl[i].peer, when[0] ? " · " : "", when);
                         kit_setting_begin_ex(ui, id, tl[i].name[0] ? tl[i].name : tl[i].peer, &(kit_setting_opts){ .description = desc });
-                        yr_snprintf(id, sizeof id, "trust-x-%d", i);
+                        yb_snprintf(id, sizeof id, "trust-x-%d", i);
                         if (kit_button(ui, id, S(STR_FORGET_TRUST), KIT_BUTTON_GHOST, true)) forget = i;
                         kit_setting_end(ui);
                     }
@@ -1088,7 +1088,7 @@ static void prompt(cui_ctx *ui) {
     uv_mutex_lock(&A.prompt_lock);
     bool open = A.prompt_open && !A.prompt_done;
     char who[160];
-    yr_snprintf(who, sizeof who, "%s", A.prompt_who);
+    yb_snprintf(who, sizeof who, "%s", A.prompt_who);
     uv_mutex_unlock(&A.prompt_lock);
     if (!open) { A.ask_shown = false; return; }
     double now = cui_time(ui);
@@ -1115,7 +1115,7 @@ static void prompt(cui_ctx *ui) {
         for (size_t i = 0; i < sizeof boxes / sizeof boxes[0]; i++) {
             bool on = (A.ask_perms & boxes[i].bit) != 0;
             char id[16];
-            yr_snprintf(id, sizeof id, "ask-%u", boxes[i].bit);
+            yb_snprintf(id, sizeof id, "ask-%u", boxes[i].bit);
             if (kit_checkbox(ui, id, S(boxes[i].label), &on)) A.ask_perms = on ? A.ask_perms | boxes[i].bit : A.ask_perms & ~boxes[i].bit;
         }
         uv_mutex_lock(&A.prompt_lock);
@@ -1124,7 +1124,7 @@ static void prompt(cui_ctx *ui) {
         if (can_trust) { cui_gap(ui, 4); kit_checkbox(ui, "ask-trust", S(STR_ASK_TRUST), &A.ask_trust); }
         kit_dialog_footer(ui) {
             char cd[64];
-            yr_snprintf(cd, sizeof cd, S(STR_ASK_COUNTDOWN), left);
+            yb_snprintf(cd, sizeof cd, S(STR_ASK_COUNTDOWN), left);
             cui_box(ui, .width = CUI_FILL) kit_text(ui, cd, .tone = KIT_TONE_DIM, .small = true);
             if (kit_button(ui, "ask-refuse", S(STR_REFUSE), KIT_BUTTON_NEUTRAL, true)) answered = 2;
             if (kit_button(ui, "ask-allow", S(STR_ALLOW_SEL), KIT_BUTTON_PRIMARY, true)) answered = 1;
@@ -1146,7 +1146,7 @@ static void recent_note(void) {   /* (a connection first live: into the recent l
         if (c->v) yr_viewer_stats_get(c->v, &st);
         char name[128];
         uv_mutex_lock(&A.prompt_lock);
-        yr_snprintf(name, sizeof name, "%s", c->name);
+        yb_snprintf(name, sizeof name, "%s", c->name);
         uv_mutex_unlock(&A.prompt_lock);
         yr_recent_touch(&A.recent, name, c->target, (int64_t)time(NULL), st.path);
         app_recent_save();
@@ -1164,7 +1164,7 @@ void app_window(cui_ctx *ui, float w, float h) {
     {   /* the browser login's page, once, whichever page shows ("open again" on this computer's page) */
         char url[300] = "";
         uv_mutex_lock(&A.prompt_lock);
-        if (A.W.link_url[0] && !A.W.link_opened) { A.W.link_opened = true; yr_snprintf(url, sizeof url, "%s", A.W.link_url); }
+        if (A.W.link_url[0] && !A.W.link_opened) { A.W.link_opened = true; yb_snprintf(url, sizeof url, "%s", A.W.link_url); }
         uv_mutex_unlock(&A.prompt_lock);
         if (url[0] && getenv("YREMOTE_NO_OPEN")) fprintf(stderr, "yremote: link %s\n", url);   /* (tests: not the person's browser) */
         else if (url[0]) cui_app_open_url(url);

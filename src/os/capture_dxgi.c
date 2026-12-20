@@ -18,7 +18,7 @@
 #include "os/video_win.h"
 #include "os/win_util.h"
 #include "os/time.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -348,21 +348,21 @@ static DWORD WINAPI cap_thread(LPVOID p) {
 
 yr_capture *yr_capture_start(int index, uint16_t max_w, uint16_t max_h, uint16_t fps, yr_capture_fn fn, void *u, uint16_t *w, uint16_t *h,
                              char *err, size_t errcap) {
-    if (!yr_win_device()) { yr_snprintf(err, errcap, "no D3D11 device"); return NULL; }
+    if (!yr_win_device()) { yb_snprintf(err, errcap, "no D3D11 device"); return NULL; }
     yr_win_follow_input_desktop();
-    yr_capture *c = yr_calloc(1, sizeof *c);
+    yr_capture *c = yb_calloc(1, sizeof *c);
     c->index = index;
     c->last = -1;
     c->fps = fps;
     c->fn = fn;
     c->u = u;
     c->box = c->box_applied = ((LONG)max_w << 16) | (LONG)max_h;
-    if (!dup_open(c)) { yr_snprintf(err, errcap, "DuplicateOutput failed for display %d", index); free(c); return NULL; }
-    if (!textures(c)) { yr_snprintf(err, errcap, "no capture textures"); dup_close(c); free(c); return NULL; }
+    if (!dup_open(c)) { yb_snprintf(err, errcap, "DuplicateOutput failed for display %d", index); free(c); return NULL; }
+    if (!textures(c)) { yb_snprintf(err, errcap, "no capture textures"); dup_close(c); free(c); return NULL; }
     *w = (uint16_t)c->out_w;
     *h = (uint16_t)c->out_h;
     c->thread = CreateThread(NULL, 0, cap_thread, c, 0, NULL);
-    if (!c->thread) { yr_snprintf(err, errcap, "no capture thread"); yr_capture_stop(c); return NULL; }
+    if (!c->thread) { yb_snprintf(err, errcap, "no capture thread"); yr_capture_stop(c); return NULL; }
     return c;
 }
 

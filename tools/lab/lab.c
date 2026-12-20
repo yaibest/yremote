@@ -8,13 +8,13 @@
  *
  * A line every 2 s and a summary at the end; --same-clock (host and viewer on one machine): capture -> decoded too. */
 #include "lab.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "host/source.h"
 #include "proto/policy.h"
 #include "session/auth.h"
 #include "session/node.h"
 #include "os/net.h"
-#include "os/fs.h"
+#include "os/files.h"
 #include "viewer/viewer.h"
 #include "service/service.h"
 #include "service/conf.h"
@@ -46,7 +46,7 @@ static const char *tier_name(int t) {
 static char *read_file(const char *path, size_t *n) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
-    char *buf = yr_malloc(65537);
+    char *buf = yb_malloc(65537);
     *n = fread(buf, 1, 65536, f);
     buf[*n] = 0;
     fclose(f);
@@ -109,7 +109,7 @@ int lab_host(const lab_opts *o) {
     if (o->audio && !(o->src && !strcmp(o->src, "screen"))) c.audio = lab_tone_source();   /* (the screen: the system's sound) */
     c.files_dir = o->files_dir;
     static char logp[1100];
-    yr_snprintf(logp, sizeof logp, "%s/sessions.log", o->dir);
+    yb_snprintf(logp, sizeof logp, "%s/sessions.log", o->dir);
     c.log_path = logp;
     if (o->password) {
         c.has_password = true;
@@ -202,7 +202,7 @@ static void on_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
         uint8_t *px = malloc(cap);
         if (px && yr_vpic_rgba(pic, px, cap)) {
             char path[1100];
-            yr_snprintf(path, sizeof path, "%s/f%03u.ppm", dd, dumped++);
+            yb_snprintf(path, sizeof path, "%s/f%03u.ppm", dd, dumped++);
             FILE *f = fopen(path, "wb");
             if (f) {
                 fprintf(f, "P6 %u %u 255\n", pic->w, pic->h);
@@ -237,7 +237,7 @@ static int cmpf(const void *a, const void *b) {
 static void print_pct(const char *name, float *v, int from, int n) {
     int k = n - from;
     if (k <= 0) return;
-    float *t = yr_malloc(sizeof(float) * (size_t)k);
+    float *t = yb_malloc(sizeof(float) * (size_t)k);
     memcpy(t, v + from, sizeof(float) * (size_t)k);
     qsort(t, (size_t)k, sizeof t[0], cmpf);
     printf("  %-20s n=%-6d p50 %7.2f  p95 %7.2f  p99 %7.2f  max %7.2f ms\n", name, k, t[k / 2], t[(int)(k * 0.95)],
@@ -263,7 +263,7 @@ int lab_view(const lab_opts *o) {
     c.files_dir = o->files_dir;
     static char via[1100];   /* (through a service's instance: its pipe for windows; "service": by YREMOTE_SERVICE_DIR) */
     if (o->via && !strcmp(o->via, "service")) yr_conf_ui_pipe(via, sizeof via);
-    else if (o->via) yr_snprintf(via, sizeof via, "%s", o->via);
+    else if (o->via) yb_snprintf(via, sizeof via, "%s", o->via);
     c.node.pipe = o->via ? via : NULL;
     if (o->audio) c.want |= YR_PERM_AUDIO;
     c.play_audio = o->play;
@@ -272,8 +272,8 @@ int lab_view(const lab_opts *o) {
     c.hooks.displays = on_displays;
     c.hooks.picture = on_picture;
     c.hooks.state = on_state;
-    VS.total = yr_calloc(SAMPLES, sizeof(float));
-    VS.decode = yr_calloc(SAMPLES, sizeof(float));
+    VS.total = yb_calloc(SAMPLES, sizeof(float));
+    VS.decode = yb_calloc(SAMPLES, sizeof(float));
     VS.same_clock = o->same_clock;
     uv_mutex_init(&VS.lock);
     char err[256] = "";
@@ -475,7 +475,7 @@ int main(int argc, char **argv) {
 #define ARG(name) (!strcmp(a, name) && v && (i++, 1))
         if (ARG("--port")) o.port = atoi(v);
         else if (ARG("--connect")) {
-            yr_snprintf(hostbuf, sizeof hostbuf, "%s", v);
+            yb_snprintf(hostbuf, sizeof hostbuf, "%s", v);
             char *colon = strrchr(hostbuf, ':');
             if (colon) { *colon = 0; o.port = atoi(colon + 1); }
             o.host = hostbuf;

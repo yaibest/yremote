@@ -1,6 +1,6 @@
 /* os/ipc.h on POSIX: a Unix domain socket. name is the socket's path (at most 103 bytes). */
 #include "os/ipc.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -25,7 +25,7 @@ struct yr_ipc_listener { int fd, wake[2]; char path[108]; };   /* wake: a self-p
 static bool addr_of(const char *name, struct sockaddr_un *a, char *err, size_t errcap) {
     memset(a, 0, sizeof *a);
     a->sun_family = AF_UNIX;
-    if (strlen(name) >= sizeof a->sun_path) { yr_snprintf(err, errcap, "socket path too long"); return false; }
+    if (strlen(name) >= sizeof a->sun_path) { yb_snprintf(err, errcap, "socket path too long"); return false; }
     memcpy(a->sun_path, name, strlen(name));
     return true;
 }
@@ -42,17 +42,17 @@ static yr_ipc_listener *listen_mode(const char *name, int mode, char *err, size_
     struct sockaddr_un a;
     if (!addr_of(name, &a, err, errcap)) return NULL;
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) { yr_snprintf(err, errcap, "socket: %s", strerror(errno)); return NULL; }
+    if (fd < 0) { yb_snprintf(err, errcap, "socket: %s", strerror(errno)); return NULL; }
     unlink(name);
     mode_t old = umask(077);
     int r = bind(fd, (struct sockaddr *)&a, sizeof a);
     umask(old);
-    if (r < 0 || listen(fd, 4) < 0) { yr_snprintf(err, errcap, "bind %s: %s", name, strerror(errno)); close(fd); return NULL; }
+    if (r < 0 || listen(fd, 4) < 0) { yb_snprintf(err, errcap, "bind %s: %s", name, strerror(errno)); close(fd); return NULL; }
     chmod(name, (mode_t)mode);
-    yr_ipc_listener *l = yr_calloc(1, sizeof *l);
+    yr_ipc_listener *l = yb_calloc(1, sizeof *l);
     l->fd = fd;
-    if (pipe(l->wake) < 0) { yr_snprintf(err, errcap, "pipe: %s", strerror(errno)); close(fd); free(l); return NULL; }
-    yr_snprintf(l->path, sizeof l->path, "%s", name);
+    if (pipe(l->wake) < 0) { yb_snprintf(err, errcap, "pipe: %s", strerror(errno)); close(fd); free(l); return NULL; }
+    yb_snprintf(l->path, sizeof l->path, "%s", name);
     return l;
 }
 
@@ -63,7 +63,7 @@ yr_ipc *yr_ipc_accept(yr_ipc_listener *l) {
         if (pf[1].revents) return NULL;
         int fd = accept(l->fd, NULL, NULL);
         if (fd >= 0) {
-            yr_ipc *p = yr_calloc(1, sizeof *p);
+            yr_ipc *p = yb_calloc(1, sizeof *p);
             p->fd = fd;
             return p;
         }
@@ -88,9 +88,9 @@ yr_ipc *yr_ipc_connect(const char *name, char *err, size_t errcap) {
     struct sockaddr_un a;
     if (!addr_of(name, &a, err, errcap)) return NULL;
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) { yr_snprintf(err, errcap, "socket: %s", strerror(errno)); return NULL; }
+    if (fd < 0) { yb_snprintf(err, errcap, "socket: %s", strerror(errno)); return NULL; }
     if (connect(fd, (struct sockaddr *)&a, sizeof a) < 0) {
-        yr_snprintf(err, errcap, "connect %s: %s", name, strerror(errno));
+        yb_snprintf(err, errcap, "connect %s: %s", name, strerror(errno));
         close(fd);
         return NULL;
     }
@@ -98,7 +98,7 @@ yr_ipc *yr_ipc_connect(const char *name, char *err, size_t errcap) {
     int one = 1;
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
-    yr_ipc *p = yr_calloc(1, sizeof *p);
+    yr_ipc *p = yb_calloc(1, sizeof *p);
     p->fd = fd;
     return p;
 }

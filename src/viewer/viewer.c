@@ -1,10 +1,10 @@
 #include "viewer/viewer.h"
-#include "os/fs.h"
+#include "os/files.h"
 #include "os/audio.h"
 #include "proto/audio.h"
 #include <opus.h>
 #include "base/ring.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "os/time.h"
 #include "proto/frame.h"
 #include "proto/msg.h"
@@ -92,7 +92,7 @@ static void view_send(yr_viewer *v);
 static void set_state(yr_viewer *v, int st, const char *why) {
     if (v->state != st || strcmp(v->why, why ? why : "")) v->told = false;   /* (told by the decode thread's loop) */
     v->state = st;
-    yr_snprintf(v->why, sizeof v->why, "%s", why ? why : "");
+    yb_snprintf(v->why, sizeof v->why, "%s", why ? why : "");
 }
 
 static void send_main(yr_viewer *v, const uint8_t *buf, size_t len) {
@@ -124,14 +124,14 @@ static size_t hello_json(yr_viewer *v, char *out, size_t cap, const char *proof_
     yr_hello h;
     memset(&h, 0, sizeof h);
     h.v = YR_PROTO_VERSION;
-    yr_snprintf(h.app, sizeof h.app, "yremote");
-    yr_snprintf(h.name, sizeof h.name, "%s", v->cfg.name ? v->cfg.name : "");
+    yb_snprintf(h.app, sizeof h.app, "yremote");
+    yb_snprintf(h.name, sizeof h.name, "%s", v->cfg.name ? v->cfg.name : "");
     h.want = v->cfg.want ? v->cfg.want : YR_PERM_VIEW;
     h.ndecode = yr_vdec_caps(h.decode, YR_DECODE_MAX);
     h.screen_w = v->cfg.screen_w;
     h.screen_h = v->cfg.screen_h;
     h.scale = v->cfg.scale > 0 ? v->cfg.scale : 1;
-    if (proof_hex) { h.auth = YR_AUTH_PASSWORD; yr_snprintf(h.proof, sizeof h.proof, "%s", proof_hex); }
+    if (proof_hex) { h.auth = YR_AUTH_PASSWORD; yb_snprintf(h.proof, sizeof h.proof, "%s", proof_hex); }
     return yr_hello_json(&h, out, cap);
 }
 
@@ -215,7 +215,7 @@ static void hook_answered(void *u, uint32_t service, int rc, uint32_t channel, c
     pw_job *job = NULL;
     uv_mutex_lock(&v->lock);
     if (service == v->service && !ok && v->cfg.access_password && v->cfg.access_password[0] && v->pw_tries < 2) {
-        job = yr_calloc(1, sizeof *job);
+        job = yb_calloc(1, sizeof *job);
         if (pw_wanted(body, job->nonce, job->salt)) {
             job->v = v;
             job->session = v->session;
@@ -250,14 +250,14 @@ static void hook_answered(void *u, uint32_t service, int rc, uint32_t channel, c
         } else {
             char why[200] = "refused";
             const char *p = body ? strstr(body, "\"why\":\"") : NULL;
-            if (p) { p += 7; const char *e = strchr(p, '"'); if (e) yr_snprintf(why, sizeof why, "%.*s", (int)(e - p), p); }
+            if (p) { p += 7; const char *e = strchr(p, '"'); if (e) yb_snprintf(why, sizeof why, "%.*s", (int)(e - p), p); }
             if (!strcmp(why, "unavailable")) { v->service = 0; reask_later(v, "the host is starting"); }   /* (its session process) */
             else set_state(v, YR_VS_REFUSED, why);
         }
     }
     int st = v->state;
     char why2[200];
-    yr_snprintf(why2, sizeof why2, "%s", v->why);
+    yb_snprintf(why2, sizeof why2, "%s", v->why);
     bool sized = ok && service == v->service && v->want_w && v->want_h;
     uv_mutex_unlock(&v->lock);
     if (sized) view_send(v);   /* (the picture area said before the channel was there: the host fits to it now) */
@@ -299,7 +299,7 @@ static int on_main(void *u, const yr_msg *m) {
             v->disp_tell = true;
         }
     }
-    if (m->type == YR_MSG_CLIP_TEXT && m->len && m->len <= YR_CLIP_INLINE && yr_utf8_valid((const char *)m->body, m->len) &&
+    if (m->type == YR_MSG_CLIP_TEXT && m->len && m->len <= YR_CLIP_INLINE && yb_utf8_valid((const char *)m->body, m->len) &&
         v->cfg.hooks.clip)
         v->cfg.hooks.clip(v->cfg.hooks.u, (const char *)m->body, m->len);
     return 0;
@@ -461,7 +461,7 @@ static void hook_media_frame(void *u, uint32_t media, const void *buf, size_t le
             if (!(f.flags & YR_FF_STANDALONE)) { uv_mutex_unlock(&v->lock); return; }
             v->vs.waiting = false;
         }
-        yr_blob b = { yr_malloc(len), len, now };
+        yr_blob b = { yb_malloc(len), len, now };
         memcpy(b.p, buf, len);
         yr_ring_push(&v->queue, b);
         uv_cond_signal(&v->cv);
@@ -532,7 +532,7 @@ static void dec_run(void *arg) {
                 v->told = true;
                 int st = v->state;
                 char why[200];
-                yr_snprintf(why, sizeof why, "%s", v->why);
+                yb_snprintf(why, sizeof why, "%s", v->why);
                 uv_mutex_unlock(&v->lock);
                 if (v->cfg.hooks.state) v->cfg.hooks.state(v->cfg.hooks.u, st, why);
                 uv_mutex_lock(&v->lock);
@@ -607,7 +607,7 @@ static void dec_run(void *arg) {
 /* ---- open, close ---- */
 
 yr_viewer *yr_viewer_open(const yr_viewer_cfg *c, char *err, size_t errcap) {
-    yr_viewer *v = yr_calloc(1, sizeof *v);
+    yr_viewer *v = yb_calloc(1, sizeof *v);
     v->mode = YR_Q_SHARP;   /* (the toolbar's default: text sharp, the frame rate gives way first) */
     v->cfg = *c;
     uv_mutex_init(&v->lock);
@@ -618,10 +618,10 @@ yr_viewer *yr_viewer_open(const yr_viewer_cfg *c, char *err, size_t errcap) {
     yr_vstate_init(&v->vs);
     set_state(v, YR_VS_CONNECTING, NULL);
     char fdir[1024];
-    if (c->files_dir) yr_snprintf(fdir, sizeof fdir, "%s", c->files_dir);
+    if (c->files_dir) yb_snprintf(fdir, sizeof fdir, "%s", c->files_dir);
     else yr_downloads_dir(fdir, sizeof fdir);
     char cdir[1100];
-    yr_snprintf(cdir, sizeof cdir, "%s/.yremote-clipboard", fdir);
+    yb_snprintf(cdir, sizeof cdir, "%s/.yremote-clipboard", fdir);
     yr_xfer_cfg xc = { .send = files_send, .event = files_event, .u = v, .dir = fdir, .clip_dir = cdir,
                        .accept = YR_XFER_ACCEPT_FILES | YR_XFER_ACCEPT_CLIP };   /* (what it asked for) */
     v->xfer = yr_xfer_open(&xc);
@@ -762,8 +762,8 @@ void yr_viewer_pause(yr_viewer *v, bool pause) {
 }
 
 void yr_viewer_clip(yr_viewer *v, const char *text, size_t len) {
-    if (!len || len > YR_CLIP_INLINE || !yr_utf8_valid(text, len)) return;
-    uint8_t *buf = yr_malloc(len + YR_MSG_HEAD);
+    if (!len || len > YR_CLIP_INLINE || !yb_utf8_valid(text, len)) return;
+    uint8_t *buf = yb_malloc(len + YR_MSG_HEAD);
     size_t n = yr_msg_put(buf, len + YR_MSG_HEAD, YR_MSG_CLIP_TEXT, 0, text, len);
     uv_mutex_lock(&v->lock);
     uint32_t ch = v->chan;

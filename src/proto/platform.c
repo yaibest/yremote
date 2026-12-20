@@ -2,7 +2,7 @@
 /* platform.h */
 #include "proto/platform.h"
 #include "base/sha256.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include <stdlib.h>
 #include <string.h>
 #include <yyjson.h>
@@ -39,7 +39,7 @@ bool yr_b64url_decode(const char *s, size_t len, uint8_t *out, size_t cap, size_
 
 static void field(char *out, size_t cap, yyjson_val *o, const char *key) {
     const char *v = yyjson_get_str(yyjson_obj_get(o, key));
-    yr_snprintf(out, cap, "%s", v ? v : "");
+    yb_snprintf(out, cap, "%s", v ? v : "");
 }
 
 bool yr_platform_parse(const char *text, size_t n, yr_platform *out, const char **why) {
@@ -83,9 +83,9 @@ bool yr_platform_parse(const char *text, size_t n, yr_platform *out, const char 
     }
     yyjson_doc_free(d);
     unsigned char h[32];
-    yr_sha256_of(out->roots[0], 32, h);
-    yr_hex(h, 8, out->id);
-    if (!out->name[0]) yr_snprintf(out->name, sizeof out->name, "%s", out->id);
+    yb_sha256_of(out->roots[0], 32, h);
+    yb_hex(h, 8, out->id);
+    if (!out->name[0]) yb_snprintf(out->name, sizeof out->name, "%s", out->id);
     return true;
 }
 
@@ -103,6 +103,6 @@ bool yr_platform_address(const char *in, char *out, size_t cap) {
     else if (strstr(in, "://")) return false;
     size_t n = strcspn(rest, "/?# \t\r\n");
     if (n == 0 || n > 200 || memchr(rest, '@', n) || memchr(rest, '"', n) || memchr(rest, '\\', n)) return false;
-    yr_snprintf(out, cap, "%s%.*s/.well-known/ycode-platform.json", scheme, (int)n, rest);
+    yb_snprintf(out, cap, "%s%.*s/.well-known/ycode-platform.json", scheme, (int)n, rest);
     return true;
 }

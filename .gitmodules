@@ -10,3 +10,7 @@
 	path = third_party/ykit
 	url = https://github.com/yaibest/ykit.git
 	branch = main
+[submodule "third_party/ybase"]
+	path = third_party/ybase
+	url = https://github.com/yaibest/ybase.git
+	branch = main

@@ -10,7 +10,7 @@
  * (its calls, made on the node: those wait for libnpf's thread, which never waits for us). Each queue is bounded: a
  * client that stops reading is dropped, so libnpf's thread is never held up by it. */
 #include "session/node_relay.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "proto/npipe.h"
 
 #include <npf.h>
@@ -347,7 +347,7 @@ static void serve(yr_relay *r, int ci, const yr_np_msg *m) {
     switch (m->op) {
     case YR_NP_ANSWER: {   /* (the host's: the session process only, on a request routed to it) */
         if (!agent ? refuse(r) : !check(r, ci, K_SERVICE, m->a)) { reply(r, ci, m->id, NPF_EFORBIDDEN, 0, 0, 0, NULL, 0); break; }
-        char *body = yr_malloc(m->len + 1);
+        char *body = yb_malloc(m->len + 1);
         if (m->len) memcpy(body, m->data, m->len);
         body[m->len] = 0;
         uint32_t ch = 0;
@@ -458,10 +458,10 @@ static void serve(yr_relay *r, int ci, const yr_np_msg *m) {
             reply(r, ci, m->id, NPF_EFORBIDDEN, 0, 0, 0, NULL, 0);
             break;
         }
-        char *json = yr_malloc(m->len - tl);
+        char *json = yb_malloc(m->len - tl);
         memcpy(json, type + tl + 1, m->len - tl - 1);
         json[m->len - tl - 1] = 0;
-        req_back *b = yr_malloc(sizeof *b);
+        req_back *b = yb_malloc(sizeof *b);
         uv_mutex_lock(&r->lock);
         *b = (req_back){ r, ci, r->c[ci].gen, m->id };
         uv_mutex_unlock(&r->lock);
@@ -474,7 +474,7 @@ static void serve(yr_relay *r, int ci, const yr_np_msg *m) {
     case YR_NP_CONNECT_NUMBER: {   /* (a window's viewer: the peer is its own from now on) */
         char err[200] = "";
         uint32_t peer = 0;
-        if (agent) { refuse(r); yr_snprintf(err, sizeof err, "not for the session process"); }
+        if (agent) { refuse(r); yb_snprintf(err, sizeof err, "not for the session process"); }
         else if (m->op == YR_NP_CONNECT_DIRECT && m->len > 32 && m->len - 32 < 256) {
             char host[256];
             memcpy(host, m->data + 32, m->len - 32);
@@ -485,7 +485,7 @@ static void serve(yr_relay *r, int ci, const yr_np_msg *m) {
             if (m->len) memcpy(pw, m->data, m->len);
             pw[m->len] = 0;
             peer = yr_node_connect_number(n, (uint64_t)m->a | (uint64_t)m->b << 32, m->len ? pw : NULL, err, sizeof err);
-        } else yr_snprintf(err, sizeof err, "bad request");
+        } else yb_snprintf(err, sizeof err, "bad request");
         if (peer) { uv_mutex_lock(&r->lock); own_set(r, K_PEER, peer, ci); uv_mutex_unlock(&r->lock); }
         reply(r, ci, m->id, peer ? 0 : NPF_EFAIL, peer, 0, 0, peer ? NULL : err, peer ? 0 : strlen(err));
         break;
@@ -502,7 +502,7 @@ static void serve(yr_relay *r, int ci, const yr_np_msg *m) {
         uint32_t svc = 0;
         int rc = NPF_EFORBIDDEN;
         if (!agent && check(r, ci, K_SESSION, m->a)) {
-            char *body = yr_malloc(m->len + 1);
+            char *body = yb_malloc(m->len + 1);
             if (m->len) memcpy(body, m->data, m->len);
             body[m->len] = 0;
             /* (owned before the ask: its answer may come on libnpf's thread before we are back) */
@@ -647,7 +647,7 @@ bool yr_relay_wait_detached(yr_relay *r, int ms) {
 }
 
 yr_relay *yr_relay_open(const yr_node_cfg *c, char *err, size_t errcap) {
-    yr_relay *r = yr_calloc(1, sizeof *r);
+    yr_relay *r = yb_calloc(1, sizeof *r);
     uv_mutex_init(&r->lock);
     uv_cond_init(&r->dcv);
     static const yr_node_hooks hooks = { h_session, h_request, h_answered, h_channel_open, h_channel_data, h_channel_writable,

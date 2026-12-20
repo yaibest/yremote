@@ -1,7 +1,7 @@
 /* os/admin.h on Windows: ShellExecuteEx's "runas" (UAC asks the person), waited for, its exit code. Nothing it prints
  * is seen (an elevated process cannot be given this one's pipes): the exit code only. */
 #include "os/admin.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -42,16 +42,16 @@ static bool arg_quote(wchar_t *w, size_t cap, size_t *at, const char *s) {
 }
 
 int yr_run_admin(const char *exe, const char *const *args, int n, char *err, size_t errcap) {
-    if (n < 0 || n > YR_ADMIN_ARGS_MAX) { yr_snprintf(err, errcap, "too many arguments"); return -1; }
+    if (n < 0 || n > YR_ADMIN_ARGS_MAX) { yb_snprintf(err, errcap, "too many arguments"); return -1; }
     static wchar_t wexe[1100], params[ADMIN_CMD_MAX];   /* (the worker's only: one run at a time) */
     if (MultiByteToWideChar(CP_UTF8, 0, exe, -1, wexe, (int)(sizeof wexe / sizeof wexe[0])) <= 0) {
-        yr_snprintf(err, errcap, "the program's path");
+        yb_snprintf(err, errcap, "the program's path");
         return -1;
     }
     size_t at = 0;
     params[0] = 0;
     for (int i = 0; i < n; i++)
-        if (!arg_quote(params, sizeof params / sizeof params[0], &at, args[i])) { yr_snprintf(err, errcap, "the command is too long"); return -1; }
+        if (!arg_quote(params, sizeof params / sizeof params[0], &at, args[i])) { yb_snprintf(err, errcap, "the command is too long"); return -1; }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);   /* (ShellExecuteEx asks for COM on its thread) */
     SHELLEXECUTEINFOW si;
     memset(&si, 0, sizeof si);
@@ -63,13 +63,13 @@ int yr_run_admin(const char *exe, const char *const *args, int n, char *err, siz
     si.nShow = SW_HIDE;
     if (!ShellExecuteExW(&si) || !si.hProcess) {
         DWORD e = GetLastError();
-        if (e == ERROR_CANCELLED) yr_snprintf(err, errcap, "canceled");
-        else yr_snprintf(err, errcap, "ShellExecuteEx: %lu", (unsigned long)e);
+        if (e == ERROR_CANCELLED) yb_snprintf(err, errcap, "canceled");
+        else yb_snprintf(err, errcap, "ShellExecuteEx: %lu", (unsigned long)e);
         return -1;
     }
     DWORD w = WaitForSingleObject(si.hProcess, ADMIN_WAIT_MS);
     DWORD code = 1;
-    if (w != WAIT_OBJECT_0) yr_snprintf(err, errcap, "it did not finish in %d s", ADMIN_WAIT_MS / 1000);
+    if (w != WAIT_OBJECT_0) yb_snprintf(err, errcap, "it did not finish in %d s", ADMIN_WAIT_MS / 1000);
     else if (!GetExitCodeProcess(si.hProcess, &code)) code = 1;
     else err[0] = 0;
     CloseHandle(si.hProcess);

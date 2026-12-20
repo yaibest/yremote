@@ -12,7 +12,7 @@
 #import <Accelerate/Accelerate.h>
 
 #include "os/video.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -88,7 +88,7 @@ static void enc_cb(void *ref, void *src, OSStatus st, VTEncodeInfoFlags flags, C
     CMBlockBufferRef bb = CMSampleBufferGetDataBuffer(sb);
     size_t len = CMBlockBufferGetDataLength(bb);
     if (len > e->cap) {
-        e->buf = yr_realloc(e->buf, len);
+        e->buf = yb_realloc(e->buf, len);
         e->cap = len;
     }
     if (CMBlockBufferCopyDataBytes(bb, 0, len, e->buf) != noErr) return;
@@ -181,12 +181,12 @@ int yr_venc_caps(yr_codec_cap *out, int max) {
 }
 
 yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, size_t errcap) {
-    if (c->codec != YR_CODEC_H264 && c->codec != YR_CODEC_HEVC) { yr_snprintf(err, errcap, "codec %d not here", c->codec); return NULL; }
-    yr_venc *e = yr_calloc(1, sizeof *e);
+    if (c->codec != YR_CODEC_H264 && c->codec != YR_CODEC_HEVC) { yb_snprintf(err, errcap, "codec %d not here", c->codec); return NULL; }
+    yr_venc *e = yb_calloc(1, sizeof *e);
     e->cfg = *c;
     e->fn = fn;
     e->u = u;
-    e->pbuf = yr_malloc(1024);
+    e->pbuf = yb_malloc(1024);
     pthread_mutex_init(&e->lock, NULL);
     @autoreleasepool {
         NSDictionary *spec = @{ (id)kVTVideoEncoderSpecification_EnableLowLatencyRateControl : @YES,
@@ -198,7 +198,7 @@ yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, s
         OSStatus st = VTCompressionSessionCreate(NULL, c->w, c->h, type, (__bridge CFDictionaryRef)spec,
                                                  (__bridge CFDictionaryRef)attrs, NULL, enc_cb, e, &e->s);
         if (st != noErr) {
-            yr_snprintf(err, errcap, "VTCompressionSessionCreate: %d", (int)st);
+            yb_snprintf(err, errcap, "VTCompressionSessionCreate: %d", (int)st);
             free(e->pbuf);
             free(e);
             return NULL;
@@ -309,7 +309,7 @@ int yr_vdec_caps(yr_codec_cap *out, int max) {
 
 yr_vdec *yr_vdec_open(char *err, size_t errcap) {
     (void)err; (void)errcap;
-    return yr_calloc(1, sizeof(yr_vdec));
+    return yb_calloc(1, sizeof(yr_vdec));
 }
 
 static void dec_drop(yr_vdec *d) {

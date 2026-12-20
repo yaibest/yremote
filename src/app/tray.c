@@ -2,7 +2,7 @@
  * without the window. Closing the window leaves YRemote here (it can still be connected to); "Quit" ends it. The menu
  * is built when it opens; the icon gets a dot while someone is connected to this computer. YREMOTE_NO_TRAY: none. */
 #include "app/app.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "os/time.h"
 #include "ui/strings.h"
 
@@ -24,7 +24,7 @@ static struct {
 
 static void tray_number_text(uint64_t n, char *out, size_t cap) {   /* (as the card: groups of three) */
     char d[24];
-    yr_snprintf(d, sizeof d, "%llu", (unsigned long long)n);
+    yb_snprintf(d, sizeof d, "%llu", (unsigned long long)n);
     size_t len = strlen(d), o = 0;
     for (size_t i = 0; i < len && o + 2 < cap; i++) {
         if (i && (len - i) % 3 == 0) out[o++] = ' ';
@@ -38,7 +38,7 @@ static void tray_opened(void) {
     uint64_t num = A.W.number;
     bool online = A.W.online;
     char code[160];
-    yr_snprintf(code, sizeof code, "%s", A.W.code);
+    yb_snprintf(code, sizeof code, "%s", A.W.code);
     int viewers = A.viewers;
     uv_mutex_unlock(&A.prompt_lock);
     bool on_platform = A.plat_has_cred && (A.by_service || A.hosting);
@@ -48,16 +48,16 @@ static void tray_opened(void) {
     kit_tray_item rows[16];
     int n = 0;
 #define ROW(...) do { if (n < (int)(sizeof rows / sizeof rows[0])) rows[n++] = (kit_tray_item){ __VA_ARGS__ }; } while (0)
-    yr_snprintf(l_head, sizeof l_head, S(STR_ME_TITLE), A.name);
+    yb_snprintf(l_head, sizeof l_head, S(STR_ME_TITLE), A.name);
     ROW(.label = l_head);
     if (on_platform && num) {
         char nt[32];
         tray_number_text(num, nt, sizeof nt);
-        yr_snprintf(l_num, sizeof l_num, S(STR_TRAY_NUMBER), nt);
+        yb_snprintf(l_num, sizeof l_num, S(STR_TRAY_NUMBER), nt);
         ROW(.label = l_num, .detail = online ? NULL : S(STR_PLAT_OFFLINE), .child = true);
         ROW(.label = S(STR_TRAY_COPY_NUMBER), .id = TR_COPY_NUMBER, .child = true);
         if (code[0]) {
-            yr_snprintf(l_code, sizeof l_code, S(STR_TRAY_CODE), code);
+            yb_snprintf(l_code, sizeof l_code, S(STR_TRAY_CODE), code);
             ROW(.label = l_code, .id = TR_COPY_CODE, .child = true);
         }
         ROW(.label = S(STR_NEW_CODE), .id = TR_NEW_CODE, .child = true);
@@ -67,7 +67,7 @@ static void tray_opened(void) {
         ROW(.label = S(STR_BY_SERVICE_SHORT), .child = true);
     }
     if (viewers) {
-        yr_snprintf(l_view, sizeof l_view, S(STR_VIEWERS_N), viewers);
+        yb_snprintf(l_view, sizeof l_view, S(STR_VIEWERS_N), viewers);
         ROW(.label = l_view, .child = true);
         if (!A.by_service) ROW(.label = S(STR_DISCONNECT_ALL), .id = TR_DROP_ALL, .child = true);
     }
@@ -77,7 +77,7 @@ static void tray_opened(void) {
     }
     if (conns) {
         ROW(.separator = true);
-        yr_snprintf(l_conns, sizeof l_conns, S(STR_TRAY_CONNS_N), conns);
+        yb_snprintf(l_conns, sizeof l_conns, S(STR_TRAY_CONNS_N), conns);
         ROW(.label = l_conns);
     }
     ROW(.separator = true);
@@ -91,7 +91,7 @@ static void tray_clicked(int id) {
     uv_mutex_lock(&A.prompt_lock);
     uint64_t num = A.W.number;
     char code[160];
-    yr_snprintf(code, sizeof code, "%s", A.W.code);
+    yb_snprintf(code, sizeof code, "%s", A.W.code);
     int viewers = A.viewers;
     uv_mutex_unlock(&A.prompt_lock);
     switch (id) {
@@ -109,7 +109,7 @@ static void tray_clicked(int id) {
     case TR_COPY_NUMBER:
         if (num) {
             char raw[24];
-            yr_snprintf(raw, sizeof raw, "%llu", (unsigned long long)num);
+            yb_snprintf(raw, sizeof raw, "%llu", (unsigned long long)num);
             app_copy_text(raw);
         }
         break;

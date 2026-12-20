@@ -2,7 +2,7 @@
  * The DACL lets in SYSTEM, and this user unless system_only. Overlapped I/O, so yr_ipc_shutdown (an event) ends a
  * blocked read or write from another thread. */
 #include "os/ipc.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -29,7 +29,7 @@ struct yr_ipc_listener {
     HANDLE stop;
 };
 
-static void pipe_name(const char *name, char *out, size_t cap) { yr_snprintf(out, cap, "\\\\.\\pipe\\%s", name); }
+static void pipe_name(const char *name, char *out, size_t cap) { yb_snprintf(out, cap, "\\\\.\\pipe\\%s", name); }
 
 /* this process's user as an SDDL SID string (LocalFree it) */
 static char *user_sid(void) {
@@ -50,23 +50,23 @@ yr_ipc_listener *yr_ipc_listen_users(const char *name, char *err, size_t errcap)
 }
 
 yr_ipc_listener *yr_ipc_listen(const char *name, bool system_only, char *err, size_t errcap) {
-    yr_ipc_listener *l = yr_calloc(1, sizeof *l);
+    yr_ipc_listener *l = yb_calloc(1, sizeof *l);
     pipe_name(name, l->name, sizeof l->name);
     char sddl[256];
     char *sid = system_only ? NULL : user_sid();
     if (sid) {
-        yr_snprintf(sddl, sizeof sddl, "D:P(A;;GA;;;SY)(A;;GA;;;%s)", sid);
+        yb_snprintf(sddl, sizeof sddl, "D:P(A;;GA;;;SY)(A;;GA;;;%s)", sid);
         LocalFree(sid);
-    } else yr_snprintf(sddl, sizeof sddl, "D:P(A;;GA;;;SY)");
+    } else yb_snprintf(sddl, sizeof sddl, "D:P(A;;GA;;;SY)");
     free(l);
     return listen_sddl(name, sddl, err, errcap);
 }
 
 static yr_ipc_listener *listen_sddl(const char *name, const char *sddl, char *err, size_t errcap) {
-    yr_ipc_listener *l = yr_calloc(1, sizeof *l);
+    yr_ipc_listener *l = yb_calloc(1, sizeof *l);
     pipe_name(name, l->name, sizeof l->name);
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(sddl, SDDL_REVISION_1, &l->sd, NULL)) {
-        yr_snprintf(err, errcap, "security descriptor: %lu", GetLastError());
+        yb_snprintf(err, errcap, "security descriptor: %lu", GetLastError());
         free(l);
         return NULL;
     }
@@ -77,7 +77,7 @@ static yr_ipc_listener *listen_sddl(const char *name, const char *sddl, char *er
 }
 
 static yr_ipc *wrap(HANDLE h, bool server) {
-    yr_ipc *p = yr_calloc(1, sizeof *p);
+    yr_ipc *p = yb_calloc(1, sizeof *p);
     p->h = h;
     p->server = server;
     p->stop = CreateEventA(NULL, TRUE, FALSE, NULL);
@@ -135,10 +135,10 @@ yr_ipc *yr_ipc_connect(const char *name, char *err, size_t errcap) {
         HANDLE h = CreateFileA(pn, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
         if (h != INVALID_HANDLE_VALUE) return wrap(h, false);
         DWORD e = GetLastError();
-        if (e != ERROR_PIPE_BUSY) { yr_snprintf(err, errcap, "open %s: %lu", pn, e); return NULL; }
+        if (e != ERROR_PIPE_BUSY) { yb_snprintf(err, errcap, "open %s: %lu", pn, e); return NULL; }
         WaitNamedPipeA(pn, 100);
     }
-    yr_snprintf(err, errcap, "open %s: busy", pn);
+    yb_snprintf(err, errcap, "open %s: busy", pn);
     return NULL;
 }
 

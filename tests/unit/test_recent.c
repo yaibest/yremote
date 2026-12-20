@@ -1,7 +1,7 @@
 /* proto/recent: the list of computers connected to before */
 #include "unit.h"
 #include "proto/recent.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 void test_proto_recent(void) {
     yr_recent_list l;
@@ -15,7 +15,7 @@ void test_proto_recent(void) {
     CHECK(!strcmp(l.e[0].name, "Home PC 2") && l.e[0].last == 300 && !strcmp(l.e[1].target, "482113905"));
     for (int i = 0; i < YR_RECENT_MAX + 5; i++) {
         char t[32];
-        yr_snprintf(t, sizeof t, "10.0.0.%d:7300", i);
+        yb_snprintf(t, sizeof t, "10.0.0.%d:7300", i);
         yr_recent_touch(&l, NULL, t, 1000 + i, 0);
     }
     CHECK_EQ(l.n, YR_RECENT_MAX);   /* the cap: the oldest went */

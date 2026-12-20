@@ -1,5 +1,5 @@
 #include "os/svc.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -44,7 +44,7 @@ static void WINAPI svc_main(DWORD argc, LPSTR *argv) {
 }
 
 bool yr_svc_dispatch(const char *name, int (*run)(void), void (*stop)(void)) {
-    yr_snprintf(g_name, sizeof g_name, "%s", name);
+    yb_snprintf(g_name, sizeof g_name, "%s", name);
     g_run = run;
     g_stop = stop;
     SERVICE_TABLE_ENTRYA t[2] = { { g_name, svc_main }, { NULL, NULL } };
@@ -53,16 +53,16 @@ bool yr_svc_dispatch(const char *name, int (*run)(void), void (*stop)(void)) {
 
 bool yr_svc_install(const char *name, const char *display, const char *exe, char *err, size_t errcap) {
     SC_HANDLE m = OpenSCManagerA(NULL, NULL, SC_MANAGER_CREATE_SERVICE);
-    if (!m) { yr_snprintf(err, errcap, "the service manager: %lu (an administrator?)", GetLastError()); return false; }
+    if (!m) { yb_snprintf(err, errcap, "the service manager: %lu (an administrator?)", GetLastError()); return false; }
     char cmd[1200];
-    yr_snprintf(cmd, sizeof cmd, "\"%s\" --service", exe);
+    yb_snprintf(cmd, sizeof cmd, "\"%s\" --service", exe);
     SC_HANDLE s = CreateServiceA(m, name, display, SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START,
                                  SERVICE_ERROR_NORMAL, cmd, NULL, NULL, NULL, NULL, NULL);
     if (!s && GetLastError() == ERROR_SERVICE_EXISTS) {   /* (there already: this program's path from now on, an installer's upgrade) */
         s = OpenServiceA(m, name, SERVICE_ALL_ACCESS);
         if (s) ChangeServiceConfigA(s, SERVICE_NO_CHANGE, SERVICE_AUTO_START, SERVICE_NO_CHANGE, cmd, NULL, NULL, NULL, NULL, NULL, display);
     }
-    if (!s) { yr_snprintf(err, errcap, "CreateService: %lu", GetLastError()); CloseServiceHandle(m); return false; }
+    if (!s) { yb_snprintf(err, errcap, "CreateService: %lu", GetLastError()); CloseServiceHandle(m); return false; }
     /* delayed start (host.md), and started again 1 s / 5 s / 30 s after a crash */
     SERVICE_DELAYED_AUTO_START_INFO d = { TRUE };
     ChangeServiceConfig2A(s, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, &d);
@@ -81,14 +81,14 @@ bool yr_svc_install(const char *name, const char *display, const char *exe, char
 
 bool yr_svc_uninstall(const char *name, char *err, size_t errcap) {
     SC_HANDLE m = OpenSCManagerA(NULL, NULL, SC_MANAGER_CONNECT);
-    if (!m) { yr_snprintf(err, errcap, "the service manager: %lu", GetLastError()); return false; }
+    if (!m) { yb_snprintf(err, errcap, "the service manager: %lu", GetLastError()); return false; }
     SC_HANDLE s = OpenServiceA(m, name, SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
-    if (!s) { yr_snprintf(err, errcap, "OpenService: %lu", GetLastError()); CloseServiceHandle(m); return false; }
+    if (!s) { yb_snprintf(err, errcap, "OpenService: %lu", GetLastError()); CloseServiceHandle(m); return false; }
     SERVICE_STATUS st;
     ControlService(s, SERVICE_CONTROL_STOP, &st);
     for (int i = 0; i < 50 && QueryServiceStatus(s, &st) && st.dwCurrentState != SERVICE_STOPPED; i++) Sleep(100);
     bool ok = DeleteService(s) != 0;
-    if (!ok) yr_snprintf(err, errcap, "DeleteService: %lu", GetLastError());
+    if (!ok) yb_snprintf(err, errcap, "DeleteService: %lu", GetLastError());
     CloseServiceHandle(s);
     CloseServiceHandle(m);
     return ok;
@@ -106,7 +106,7 @@ bool yr_svc_installed(const char *name) {
 /* netsh with these arguments, no window, up to 20 s: its exit code, -1 when it did not run or end */
 static int netsh(const char *args) {
     char cmd[2400];
-    yr_snprintf(cmd, sizeof cmd, "netsh.exe %s", args);
+    yb_snprintf(cmd, sizeof cmd, "netsh.exe %s", args);
     WCHAR wcmd[2400];
     if (!MultiByteToWideChar(CP_UTF8, 0, cmd, -1, wcmd, 2400)) return -1;
     STARTUPINFOW si;
@@ -126,31 +126,31 @@ static int netsh(const char *args) {
 
 bool yr_firewall_allow(const char *name, const char *exe, char *err, size_t errcap) {
     char a[1400];
-    yr_snprintf(a, sizeof a, "advfirewall firewall delete rule name=all program=\"%s\"", exe);
+    yb_snprintf(a, sizeof a, "advfirewall firewall delete rule name=all program=\"%s\"", exe);
     netsh(a);   /* (none there: netsh says so and fails; that is fine) */
-    yr_snprintf(a, sizeof a, "advfirewall firewall add rule name=\"%s\" dir=in action=allow program=\"%s\" enable=yes profile=any",
+    yb_snprintf(a, sizeof a, "advfirewall firewall add rule name=\"%s\" dir=in action=allow program=\"%s\" enable=yes profile=any",
                 name, exe);
     int rc = netsh(a);
-    if (rc != 0) { yr_snprintf(err, errcap, "netsh add rule: %d", rc); return false; }
+    if (rc != 0) { yb_snprintf(err, errcap, "netsh add rule: %d", rc); return false; }
     return true;
 }
 
 void yr_firewall_remove(const char *name, const char *exe) {
     char a[1400];
-    yr_snprintf(a, sizeof a, "advfirewall firewall delete rule name=\"%s\" program=\"%s\"", name, exe);
+    yb_snprintf(a, sizeof a, "advfirewall firewall delete rule name=\"%s\" program=\"%s\"", name, exe);
     netsh(a);
 }
 
 bool yr_svc_restart(const char *name, char *err, size_t errcap) {
     SC_HANDLE m = OpenSCManagerA(NULL, NULL, SC_MANAGER_CONNECT);
-    if (!m) { yr_snprintf(err, errcap, "the service manager: %lu (an administrator?)", GetLastError()); return false; }
+    if (!m) { yb_snprintf(err, errcap, "the service manager: %lu (an administrator?)", GetLastError()); return false; }
     SC_HANDLE s = OpenServiceA(m, name, SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS);
-    if (!s) { yr_snprintf(err, errcap, "OpenService: %lu", GetLastError()); CloseServiceHandle(m); return false; }
+    if (!s) { yb_snprintf(err, errcap, "OpenService: %lu", GetLastError()); CloseServiceHandle(m); return false; }
     SERVICE_STATUS st;
     ControlService(s, SERVICE_CONTROL_STOP, &st);
     for (int i = 0; i < 100 && QueryServiceStatus(s, &st) && st.dwCurrentState != SERVICE_STOPPED; i++) Sleep(100);
     bool ok = StartServiceA(s, 0, NULL) != 0;
-    if (!ok) yr_snprintf(err, errcap, "StartService: %lu", GetLastError());
+    if (!ok) yb_snprintf(err, errcap, "StartService: %lu", GetLastError());
     CloseServiceHandle(s);
     CloseServiceHandle(m);
     return ok;

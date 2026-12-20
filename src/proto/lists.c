@@ -1,5 +1,5 @@
 #include "proto/lists.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -11,8 +11,8 @@ static void field(yyjson_val *o, const char *key, char *out, size_t cap) {
     if (!yyjson_is_str(v)) return;
     const char *s = yyjson_get_str(v);
     size_t n = yyjson_get_len(v);
-    if (!yr_utf8_valid(s, n) || memchr(s, 0, n)) return;
-    n = yr_utf8_cut(s, n, cap - 1);
+    if (!yb_utf8_valid(s, n) || memchr(s, 0, n)) return;
+    n = yb_utf8_cut(s, n, cap - 1);
     memcpy(out, s, n);
     out[n] = 0;
 }
@@ -167,7 +167,7 @@ bool yr_reply_error(const char *json, size_t len, char *out, size_t cap) {
     char k[64], m[160];
     field(o, "error", k, sizeof k);
     field(o, "message", m, sizeof m);
-    if (k[0]) yr_snprintf(out, cap, "%s%s%s%s", k, m[0] ? " (" : "", m, m[0] ? ")" : "");
+    if (k[0]) yb_snprintf(out, cap, "%s%s%s%s", k, m[0] ? " (" : "", m, m[0] ? ")" : "");
     yyjson_doc_free(d);
     return k[0] != 0;
 }

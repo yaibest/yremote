@@ -1,24 +1,24 @@
 #include "unit.h"
 #include "base/ring.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <stdlib.h>
 
 void test_base_utf8(void) {
     const char *s = "a\xe4\xb8\xad\xe6\x96\x87";   /* "a中文" */
-    CHECK_EQ(yr_utf8_cut(s, 7, 3), 1u);             /* (not inside 中) */
-    CHECK_EQ(yr_utf8_cut(s, 7, 4), 4u);
-    CHECK_EQ(yr_utf8_ceil(s, 7, 2), 4u);
-    CHECK_EQ(yr_utf8_trim(s, 6), 4u);              /* (文 cut short) */
-    CHECK(yr_utf8_valid(s, 7));
-    CHECK(!yr_utf8_valid(s, 6));
-    CHECK(!yr_utf8_valid("a\0b", 3));
-    CHECK(!yr_utf8_valid("\xc0\xaf", 2));           /* overlong */
-    CHECK(!yr_utf8_valid("\xed\xa0\x80", 3));       /* surrogate */
-    CHECK(yr_utf8_valid("\xf0\x9f\x98\x80", 4));    /* emoji */
-    CHECK(!yr_utf8_valid("\xf4\x90\x80\x80", 4));   /* past U+10FFFF */
+    CHECK_EQ(yb_utf8_cut(s, 7, 3), 1u);             /* (not inside 中) */
+    CHECK_EQ(yb_utf8_cut(s, 7, 4), 4u);
+    CHECK_EQ(yb_utf8_ceil(s, 7, 2), 4u);
+    CHECK_EQ(yb_utf8_trim(s, 6), 4u);              /* (文 cut short) */
+    CHECK(yb_utf8_valid(s, 7));
+    CHECK(!yb_utf8_valid(s, 6));
+    CHECK(!yb_utf8_valid("a\0b", 3));
+    CHECK(!yb_utf8_valid("\xc0\xaf", 2));           /* overlong */
+    CHECK(!yb_utf8_valid("\xed\xa0\x80", 3));       /* surrogate */
+    CHECK(yb_utf8_valid("\xf0\x9f\x98\x80", 4));    /* emoji */
+    CHECK(!yb_utf8_valid("\xf4\x90\x80\x80", 4));   /* past U+10FFFF */
     char buf[5];
-    int n = yr_snprintf(buf, sizeof buf, "%s", s);
+    int n = yb_snprintf(buf, sizeof buf, "%s", s);
     CHECK(!strcmp(buf, "a\xe4\xb8\xad"));
     CHECK_EQ(n, 7);
 }
@@ -36,7 +36,7 @@ void test_base_buf(void) {
 }
 
 static yr_blob blob(size_t n, uint64_t tag) {
-    yr_blob b = { yr_malloc(n), n, tag };
+    yr_blob b = { yb_malloc(n), n, tag };
     memset(b.p, (int)tag, n);
     return b;
 }

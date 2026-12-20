@@ -1,5 +1,5 @@
 #include "ui/strings.h"
-#include "os/wake.h"
+#include "os/desk.h"
 
 #include <string.h>
 

@@ -25,7 +25,7 @@
 
 #include "os/video.h"
 #include "os/video_win.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,7 +40,7 @@ static void mf_log(const char *what) {
 
 static void mf_hr(const char *what, HRESULT hr) {
     char b[160];
-    yr_snprintf(b, sizeof b, "%s: %#lx", what, (unsigned long)hr);
+    yb_snprintf(b, sizeof b, "%s: %#lx", what, (unsigned long)hr);
     mf_log(b);
 }
 
@@ -102,7 +102,7 @@ static ID3D11Texture2D *bgra_texture(int w, int h, const void *px, int stride) {
 void *yr_image_from_bgra(const uint8_t *bgra, int w, int h, int stride) {
     ID3D11Texture2D *t = bgra_texture(w, h, bgra, stride);
     if (!t) return NULL;
-    yr_win_image *im = yr_calloc(1, sizeof *im);
+    yr_win_image *im = yb_calloc(1, sizeof *im);
     im->tex = t;
     im->w = w;
     im->h = h;
@@ -279,7 +279,7 @@ static void split_nal(void *u, const uint8_t *nal, size_t len) {
     if (s->au_len + 4 + len > s->au_cap) {
         size_t c = s->au_cap ? s->au_cap * 2 : 65536;
         while (c < s->au_len + 4 + len) c *= 2;
-        s->au = yr_realloc(s->au, c);
+        s->au = yb_realloc(s->au, c);
         s->au_cap = c;
     }
     s->au[s->au_len] = (uint8_t)(len >> 24);
@@ -360,17 +360,17 @@ static IMFMediaType *video_type(const GUID *sub, int w, int h, int fps, uint32_t
 
 yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, size_t errcap) {
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    if (!yr_win_device() || !g_mgr) { yr_snprintf(err, errcap, "no D3D11 device"); return NULL; }
-    if (c->codec != YR_CODEC_H264 && c->codec != YR_CODEC_HEVC) { yr_snprintf(err, errcap, "codec %d not here", c->codec); return NULL; }
+    if (!yr_win_device() || !g_mgr) { yb_snprintf(err, errcap, "no D3D11 device"); return NULL; }
+    if (c->codec != YR_CODEC_H264 && c->codec != YR_CODEC_HEVC) { yb_snprintf(err, errcap, "codec %d not here", c->codec); return NULL; }
     bool hevc = c->codec == YR_CODEC_HEVC;
     MFT_REGISTER_TYPE_INFO in = { MFMediaType_Video, MFVideoFormat_NV12 }, o = { MFMediaType_Video, hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264 };
     IMFActivate **acts = NULL;
     UINT32 cnt = 0;
     if (FAILED(MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, &in, &o, &acts, &cnt)) || !cnt) {
-        yr_snprintf(err, errcap, "no hardware %s encoder", hevc ? "HEVC" : "H.264");
+        yb_snprintf(err, errcap, "no hardware %s encoder", hevc ? "HEVC" : "H.264");
         return NULL;
     }
-    yr_venc *e = yr_calloc(1, sizeof *e);
+    yr_venc *e = yb_calloc(1, sizeof *e);
     e->cfg = *c;
     e->fn = fn;
     e->u = u;
@@ -378,7 +378,7 @@ yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, s
     HRESULT hr = IMFActivate_ActivateObject(acts[0], &IID_IMFTransform, (void **)&e->mft);
     for (UINT32 k = 0; k < cnt; k++) IMFActivate_Release(acts[k]);
     CoTaskMemFree(acts);
-    if (FAILED(hr)) { yr_snprintf(err, errcap, "ActivateObject: %#lx", (unsigned long)hr); free(e); return NULL; }
+    if (FAILED(hr)) { yb_snprintf(err, errcap, "ActivateObject: %#lx", (unsigned long)hr); free(e); return NULL; }
     IMFAttributes *at = NULL;
     if (SUCCEEDED(IMFTransform_GetAttributes(e->mft, &at))) {
         IMFAttributes_SetUINT32(at, &MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
@@ -395,7 +395,7 @@ yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, s
     if (SUCCEEDED(hr)) hr = it ? IMFTransform_SetInputType(e->mft, e->in_id, it, 0) : E_FAIL;
     if (ot) IMFMediaType_Release(ot);
     if (it) IMFMediaType_Release(it);
-    if (FAILED(hr)) { yr_snprintf(err, errcap, "the encoder's types: %#lx", (unsigned long)hr); yr_venc_close(e); return NULL; }
+    if (FAILED(hr)) { yb_snprintf(err, errcap, "the encoder's types: %#lx", (unsigned long)hr); yr_venc_close(e); return NULL; }
     if (SUCCEEDED(IMFTransform_QueryInterface(e->mft, &IID_ICodecAPI, (void **)&e->api))) {
         set_bool(e->api, &CODECAPI_AVLowLatencyMode, true);
         set_ui4(e->api, &CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR);
@@ -405,7 +405,7 @@ yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, s
         if (c->max_qp > 0) set_ui4(e->api, &CODECAPI_AVEncVideoMaxQP, (ULONG)c->max_qp);   /* (not every encoder takes it) */
     }
     if (FAILED(IMFTransform_QueryInterface(e->mft, &IID_IMFMediaEventGenerator, (void **)&e->ev))) {
-        yr_snprintf(err, errcap, "the encoder is not asynchronous");
+        yb_snprintf(err, errcap, "the encoder is not asynchronous");
         yr_venc_close(e);
         return NULL;
     }
@@ -415,7 +415,7 @@ yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, s
     bool vp = vproc_open(&e->vp, c->w, c->h);
     for (int i = 0; i < 4 && vp; i++) vp = (e->nv12[i] = nv12_texture(c->w, c->h)) != NULL;
     yr_win_unlock();
-    if (!vp) { yr_snprintf(err, errcap, "no video processor for NV12"); yr_venc_close(e); return NULL; }
+    if (!vp) { yb_snprintf(err, errcap, "no video processor for NV12"); yr_venc_close(e); return NULL; }
     return e;
 }
 
@@ -616,8 +616,8 @@ int yr_vdec_caps(yr_codec_cap *out, int max) {
 
 yr_vdec *yr_vdec_open(char *err, size_t errcap) {
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    if (!yr_win_device()) { yr_snprintf(err, errcap, "no D3D11 device"); return NULL; }
-    return yr_calloc(1, sizeof(yr_vdec));
+    if (!yr_win_device()) { yb_snprintf(err, errcap, "no D3D11 device"); return NULL; }
+    return yb_calloc(1, sizeof(yr_vdec));
 }
 
 static void dec_drop(yr_vdec *d) {
@@ -838,7 +838,7 @@ static int dec_gpu_picture(yr_vdec *d, IMFSample *s, yr_vpic *out) {
             ID3D11DeviceContext_Flush(g_ctx);
             for (int i = 0; i < 2000 && ID3D11DeviceContext_GetData(g_ctx, (ID3D11Asynchronous *)d->done, NULL, 0, 0) == S_FALSE; i++)
                 YieldProcessor();
-            yr_win_image *im = yr_calloc(1, sizeof *im);
+            yr_win_image *im = yb_calloc(1, sizeof *im);
             ID3D11Texture2D_AddRef(dst);
             im->tex = dst;
             im->shared = sh;
@@ -873,7 +873,7 @@ int yr_vdec_decode(yr_vdec *d, uint8_t codec, uint8_t chroma, const uint8_t *par
     if (!d->typed && !dec_out_type(d)) { mf_log("decoder: no NV12 output"); return -1; }
     /* the access unit back to Annex B, the parameter sets first when they came */
     size_t need = len + params_len * 2 + 64;
-    if (need > d->cap) { d->annexb = yr_realloc(d->annexb, need); d->cap = need; }
+    if (need > d->cap) { d->annexb = yb_realloc(d->annexb, need); d->cap = need; }
     size_t at = 0;
     for (size_t p = 0; p + 2 <= params_len;) {
         size_t l = (size_t)(params[p] | params[p + 1] << 8);
@@ -965,10 +965,10 @@ int yr_vdec_decode(yr_vdec *d, uint8_t codec, uint8_t chroma, const uint8_t *par
         if (pitch < d->w) pitch = d->w;
         int rows = (int)(plen * 2 / 3) / pitch;
         if ((size_t)pitch * rows * 3 / 2 <= plen && rows >= d->h) {
-            yr_win_image *im = yr_calloc(1, sizeof *im);
+            yr_win_image *im = yb_calloc(1, sizeof *im);
             im->w = d->w;
             im->h = d->h;
-            im->rgba = yr_malloc((size_t)d->w * d->h * 4);
+            im->rgba = yb_malloc((size_t)d->w * d->h * 4);
             nv12_rgba(p, p + (size_t)pitch * rows, pitch, d->w, d->h, im->rgba);
             out->image = im;
             out->w = (uint16_t)d->w;

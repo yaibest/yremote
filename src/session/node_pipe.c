@@ -6,7 +6,7 @@
  * closes do not wait. The pipe gone (the service stopped, or the queue overflowed), every call fails, `lost` is set and
  * the process is expected to end (the service starts a new one). */
 #include "session/node_pipe.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "os/ipc.h"
 #include "proto/npipe.h"
 
@@ -83,7 +83,7 @@ static void reader_run(void *arg) {
                 q->reply = m;
                 q->data = NULL;
                 if (m.len) {
-                    q->data = yr_malloc(m.len);
+                    q->data = yb_malloc(m.len);
                     memcpy(q->data, m.data, m.len);
                 }
                 q->reply.data = q->data;
@@ -131,7 +131,7 @@ static void hook(yr_npipe *n, const yr_np_msg *m) {
     case YR_NP_EV_SESSION: if (h->session) h->session(n->u, m->a, m->f1 != 0); break;
     case YR_NP_EV_REQUEST: {
         if (!h->request) break;
-        char *body = yr_malloc(m->len + 1);   /* (the hook wants a C string) */
+        char *body = yb_malloc(m->len + 1);   /* (the hook wants a C string) */
         if (m->len) memcpy(body, m->data, m->len);
         body[m->len] = 0;
         h->request(n->u, m->a, m->b, body);
@@ -148,7 +148,7 @@ static void hook(yr_npipe *n, const yr_np_msg *m) {
     case YR_NP_EV_SERVICE_END: if (h->service_end) h->service_end(n->u, m->a); break;
     case YR_NP_EV_ANSWERED: {
         if (!h->answered) break;
-        char *body = yr_malloc(m->len + 1);
+        char *body = yb_malloc(m->len + 1);
         if (m->len) memcpy(body, m->data, m->len);
         body[m->len] = 0;
         h->answered(n->u, m->a, m->rc, m->b, body);
@@ -184,8 +184,8 @@ static void hooker_run(void *arg) {
 yr_npipe *yr_npipe_open(const char *name, const yr_node_hooks *hooks, void *u, bool hold, char *err, size_t errcap) {
     yr_ipc *p = yr_ipc_connect(name, err, errcap);
     if (!p) return NULL;
-    if (!yr_ipc_peer_ok(p)) { yr_snprintf(err, errcap, "the pipe's other end is not the service"); yr_ipc_close(p); return NULL; }
-    yr_npipe *n = yr_calloc(1, sizeof *n);
+    if (!yr_ipc_peer_ok(p)) { yb_snprintf(err, errcap, "the pipe's other end is not the service"); yr_ipc_close(p); return NULL; }
+    yr_npipe *n = yb_calloc(1, sizeof *n);
     n->p = p;
     n->hooks = *hooks;
     n->u = u;
@@ -412,7 +412,7 @@ void yr_npipe_session_peer(yr_npipe *n, uint32_t session, char *out, size_t cap)
     if (cap) out[0] = 0;
     if (!call(n, &m, &r)) return;
     if (cap && r.len) {
-        size_t k = yr_utf8_cut((const char *)r.data, r.len, cap - 1);
+        size_t k = yb_utf8_cut((const char *)r.data, r.len, cap - 1);
         memcpy(out, r.data, k);
         out[k] = 0;
     }
@@ -421,9 +421,9 @@ void yr_npipe_session_peer(yr_npipe *n, uint32_t session, char *out, size_t cap)
 
 static uint32_t connect_reply(yr_npipe *n, yr_np_msg *m, char *err, size_t errcap) {
     yr_np_msg r;
-    if (!call(n, m, &r)) { yr_snprintf(err, errcap, "the service went away"); return 0; }
+    if (!call(n, m, &r)) { yb_snprintf(err, errcap, "the service went away"); return 0; }
     uint32_t peer = r.rc == 0 ? r.a : 0;
-    if (!peer) yr_snprintf(err, errcap, "%.*s", (int)yr_utf8_cut((const char *)r.data, r.len, 200), r.data ? (const char *)r.data : "");
+    if (!peer) yb_snprintf(err, errcap, "%.*s", (int)yb_utf8_cut((const char *)r.data, r.len, 200), r.data ? (const char *)r.data : "");
     free((void *)r.data);
     return peer;
 }
@@ -431,7 +431,7 @@ static uint32_t connect_reply(yr_npipe *n, yr_np_msg *m, char *err, size_t errca
 uint32_t yr_npipe_connect_direct(yr_npipe *n, const char *host, uint16_t port, const uint8_t psk[32], char *err, size_t errcap) {
     uint8_t d[32 + 256];
     size_t hl = strlen(host);
-    if (hl > 255) { yr_snprintf(err, errcap, "host too long"); return 0; }
+    if (hl > 255) { yb_snprintf(err, errcap, "host too long"); return 0; }
     memcpy(d, psk, 32);
     memcpy(d + 32, host, hl);
     yr_np_msg m = { 0 };
@@ -494,7 +494,7 @@ int yr_npipe_pairing(yr_npipe *n, const char *set, char *out, size_t cap) {
 int yr_npipe_request(yr_npipe *n, const char *type, const char *json, bool key_proof, yr_node_reply_fn fn, void *u) {
     size_t tl = strlen(type), jl = json ? strlen(json) : 2;
     if (tl > 31 || jl > (64u << 10)) return NPF_EINVAL;
-    uint8_t *d = yr_malloc(tl + 1 + jl);
+    uint8_t *d = yb_malloc(tl + 1 + jl);
     memcpy(d, type, tl + 1);
     memcpy(d + tl + 1, json ? json : "{}", jl);
     yr_np_msg m = { 0 }, r;
@@ -506,7 +506,7 @@ int yr_npipe_request(yr_npipe *n, const char *type, const char *json, bool key_p
     free(d);
     if (!got) { if (fn) fn(u, false, NULL); return NPF_OK; }   /* (no answer in time: as no reply) */
     if (r.rc != 0) { free((void *)r.data); return r.rc; }
-    char *text = yr_malloc(r.len + 1);
+    char *text = yb_malloc(r.len + 1);
     if (r.len) memcpy(text, r.data, r.len);
     text[r.len] = 0;
     free((void *)r.data);

@@ -1,7 +1,7 @@
 /* os/admin.h on POSIX. macOS: osascript's `do shell script ... with administrator privileges` (the system's password
  * dialog; the command runs as root through sh, every argument single-quoted); elsewhere pkexec. */
 #include "os/admin.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -40,7 +40,7 @@ static bool sh_quote(char *out, size_t cap, size_t *at, const char *s) {
 }
 
 int yr_run_admin(const char *exe, const char *const *args, int n, char *err, size_t errcap) {
-    if (n < 0 || n > YR_ADMIN_ARGS_MAX) { yr_snprintf(err, errcap, "too many arguments"); return -1; }
+    if (n < 0 || n > YR_ADMIN_ARGS_MAX) { yb_snprintf(err, errcap, "too many arguments"); return -1; }
     char *argv[YR_ADMIN_ARGS_MAX + 5];
     int ac = 0;
 #ifdef __APPLE__
@@ -49,7 +49,7 @@ int yr_run_admin(const char *exe, const char *const *args, int n, char *err, siz
     cmd[0] = 0;
     bool ok = sh_quote(cmd, sizeof cmd, &at, exe);
     for (int i = 0; i < n && ok; i++) ok = sh_quote(cmd, sizeof cmd, &at, args[i]);
-    if (!ok) { yr_snprintf(err, errcap, "the command is too long"); return -1; }
+    if (!ok) { yb_snprintf(err, errcap, "the command is too long"); return -1; }
     /* inside an AppleScript string: backslashes and double quotes escaped; its output and errors as one (2>&1) */
     size_t j = 0;
     const char *pre = "do shell script \"";
@@ -71,7 +71,7 @@ int yr_run_admin(const char *exe, const char *const *args, int n, char *err, siz
 #endif
     argv[ac] = NULL;
     int fd[2];
-    if (pipe(fd) != 0) { yr_snprintf(err, errcap, "pipe: %s", strerror(errno)); return -1; }
+    if (pipe(fd) != 0) { yb_snprintf(err, errcap, "pipe: %s", strerror(errno)); return -1; }
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, fd[1], 1);
@@ -81,7 +81,7 @@ int yr_run_admin(const char *exe, const char *const *args, int n, char *err, siz
     int rc = posix_spawnp(&pid, argv[0], &fa, NULL, argv, environ);
     posix_spawn_file_actions_destroy(&fa);
     close(fd[1]);
-    if (rc != 0) { close(fd[0]); yr_snprintf(err, errcap, "%s: %s", argv[0], strerror(rc)); return -1; }
+    if (rc != 0) { close(fd[0]); yb_snprintf(err, errcap, "%s: %s", argv[0], strerror(rc)); return -1; }
     char out[ADMIN_OUT_MAX + 1];
     size_t got = 0;
     for (;;) {
@@ -104,11 +104,11 @@ int yr_run_admin(const char *exe, const char *const *args, int n, char *err, siz
     const char *last = strrchr(out, '\n');
     last = last ? last + 1 : out;
 #ifdef __APPLE__
-    if (code != 0 && strstr(out, "(-128)")) { yr_snprintf(err, errcap, "canceled"); return -1; }
+    if (code != 0 && strstr(out, "(-128)")) { yb_snprintf(err, errcap, "canceled"); return -1; }
     /* (osascript's own exit code is 1 for any failure of the command: the command's message says which) */
 #else
-    if (code == 126 || code == 127) { yr_snprintf(err, errcap, "canceled"); return -1; }
+    if (code == 126 || code == 127) { yb_snprintf(err, errcap, "canceled"); return -1; }
 #endif
-    yr_snprintf(err, errcap, "%s", code == 0 ? "" : last);
+    yb_snprintf(err, errcap, "%s", code == 0 ? "" : last);
     return code;
 }

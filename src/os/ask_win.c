@@ -2,8 +2,8 @@
  * terminal services call shows it on that session's desktop and waits with a timeout. Its buttons are the system's
  * Yes / No (MB_YESNO), so the body says which is which; allow and refuse are not used. */
 #include "os/ask.h"
-#include "os/proc.h"
-#include "base/util.h"
+#include "os/spawn.h"
+#include "base/yrutil.h"
 
 #include <stdbool.h>
 #include <stdlib.h>
@@ -13,7 +13,7 @@
 
 static WCHAR *wide(const char *s) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-    WCHAR *w = yr_malloc((size_t)(n > 0 ? n : 1) * sizeof(WCHAR));
+    WCHAR *w = yb_malloc((size_t)(n > 0 ? n : 1) * sizeof(WCHAR));
     if (n <= 0 || !MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n)) w[0] = 0;
     return w;
 }

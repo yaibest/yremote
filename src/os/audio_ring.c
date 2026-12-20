@@ -1,5 +1,5 @@
 #include "os/audio_ring.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -22,7 +22,7 @@ void yr_aring_init(yr_aring *r) {
     memset(r, 0, sizeof *r);
     M_INIT(&r->lock);
     r->cap = 48000 * YR_AUDIO_QUEUE_MS / 1000;
-    r->buf = yr_calloc((size_t)r->cap * 2, sizeof(float));
+    r->buf = yb_calloc((size_t)r->cap * 2, sizeof(float));
 }
 
 void yr_aring_free(yr_aring *r) {

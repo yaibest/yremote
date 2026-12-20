@@ -1,5 +1,5 @@
 #include "proto/recent.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -12,8 +12,8 @@ static void field(yyjson_val *o, const char *key, char *out, size_t cap) {
     if (!yyjson_is_str(v)) return;
     const char *s = yyjson_get_str(v);
     size_t n = yyjson_get_len(v);
-    if (!yr_utf8_valid(s, n) || memchr(s, 0, n)) return;
-    n = yr_utf8_cut(s, n, cap - 1);
+    if (!yb_utf8_valid(s, n) || memchr(s, 0, n)) return;
+    n = yb_utf8_cut(s, n, cap - 1);
     memcpy(out, s, n);
     out[n] = 0;
 }
@@ -34,7 +34,7 @@ bool yr_recent_parse(const char *json, size_t len, yr_recent_list *l) {
         field(o, "target", e->target, sizeof e->target);
         if (!e->target[0]) continue;
         field(o, "name", e->name, sizeof e->name);
-        if (!e->name[0]) yr_snprintf(e->name, sizeof e->name, "%s", e->target);
+        if (!e->name[0]) yb_snprintf(e->name, sizeof e->name, "%s", e->target);
         yyjson_val *t = yyjson_obj_get(o, "last");
         e->last = yyjson_is_int(t) && !(yyjson_is_uint(t) && yyjson_get_uint(t) > (uint64_t)INT64_MAX) ? yyjson_get_sint(t) : 0;
         if (e->last < 0) e->last = 0;
@@ -79,8 +79,8 @@ void yr_recent_touch(yr_recent_list *l, const char *name, const char *target, in
     if (at < 0) at = l->n < YR_RECENT_MAX ? l->n++ : YR_RECENT_MAX - 1;   /* (full: the oldest, at the end, goes) */
     yr_recent e;
     memset(&e, 0, sizeof e);
-    yr_snprintf(e.name, sizeof e.name, "%s", name && name[0] ? name : target);
-    yr_snprintf(e.target, sizeof e.target, "%s", target);
+    yb_snprintf(e.name, sizeof e.name, "%s", name && name[0] ? name : target);
+    yb_snprintf(e.target, sizeof e.target, "%s", target);
     e.last = when;
     e.path = path;
     memmove(&l->e[1], &l->e[0], (size_t)at * sizeof l->e[0]);

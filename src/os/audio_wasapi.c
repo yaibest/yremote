@@ -16,7 +16,7 @@
 #include "os/audio.h"
 #include "os/audio_ring.h"
 #include "os/time.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -74,7 +74,7 @@ static IAudioClient *default_client(char *err, size_t errcap) {
     if (SUCCEEDED(hr)) hr = IMMDevice_Activate(dev, &YR_IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&ac);
     if (dev) IMMDevice_Release(dev);
     if (en) IMMDeviceEnumerator_Release(en);
-    if (FAILED(hr)) { yr_snprintf(err, errcap, "the default output: %#lx", (unsigned long)hr); return NULL; }
+    if (FAILED(hr)) { yb_snprintf(err, errcap, "the default output: %#lx", (unsigned long)hr); return NULL; }
     return ac;
 }
 
@@ -103,7 +103,7 @@ static DWORD WINAPI cap_run(LPVOID arg) {
     if (SUCCEEDED(hr)) hr = IAudioClient_GetService(ac, &YR_IID_IAudioCaptureClient, (void **)&cc);
     if (SUCCEEDED(hr)) hr = IAudioClient_Start(ac);
     c->ok = SUCCEEDED(hr);
-    if (!c->ok && !c->err[0]) yr_snprintf(c->err, sizeof c->err, "loopback: %#lx", (unsigned long)hr);
+    if (!c->ok && !c->err[0]) yb_snprintf(c->err, sizeof c->err, "loopback: %#lx", (unsigned long)hr);
     SetEvent(c->ready);
     fmt f = wf ? fmt_of(wf) : (fmt){ 0 };
     static float out[CHUNK * 2];
@@ -145,14 +145,14 @@ static DWORD WINAPI cap_run(LPVOID arg) {
 }
 
 yr_audio_cap *yr_audio_capture_start(yr_audio_fn fn, void *u, char *err, size_t errcap) {
-    yr_audio_cap *c = yr_calloc(1, sizeof *c);
+    yr_audio_cap *c = yb_calloc(1, sizeof *c);
     c->fn = fn;
     c->u = u;
     c->ready = CreateEventA(NULL, TRUE, FALSE, NULL);
     c->thread = CreateThread(NULL, 0, cap_run, c, 0, NULL);
     WaitForSingleObject(c->ready, 5000);
     if (!c->ok) {
-        yr_snprintf(err, errcap, "%s", c->err[0] ? c->err : "the capture did not start");
+        yb_snprintf(err, errcap, "%s", c->err[0] ? c->err : "the capture did not start");
         yr_audio_capture_stop(c);
         return NULL;
     }
@@ -191,7 +191,7 @@ static DWORD WINAPI play_run(LPVOID arg) {
     if (SUCCEEDED(hr)) hr = IAudioClient_GetService(ac, &YR_IID_IAudioRenderClient, (void **)&rc);
     if (SUCCEEDED(hr)) hr = IAudioClient_Start(ac);
     o->ok = SUCCEEDED(hr);
-    if (!o->ok && !o->err[0]) yr_snprintf(o->err, sizeof o->err, "playback: %#lx", (unsigned long)hr);
+    if (!o->ok && !o->err[0]) yb_snprintf(o->err, sizeof o->err, "playback: %#lx", (unsigned long)hr);
     SetEvent(o->ready);
     fmt f = wf ? fmt_of(wf) : (fmt){ 0 };
     static float in[CHUNK * 2 + 4];
@@ -240,13 +240,13 @@ static DWORD WINAPI play_run(LPVOID arg) {
 }
 
 yr_audio_out *yr_audio_play_open(char *err, size_t errcap) {
-    yr_audio_out *o = yr_calloc(1, sizeof *o);
+    yr_audio_out *o = yb_calloc(1, sizeof *o);
     yr_aring_init(&o->ring);
     o->ready = CreateEventA(NULL, TRUE, FALSE, NULL);
     o->thread = CreateThread(NULL, 0, play_run, o, 0, NULL);
     WaitForSingleObject(o->ready, 5000);
     if (!o->ok) {
-        yr_snprintf(err, errcap, "%s", o->err[0] ? o->err : "the output did not start");
+        yb_snprintf(err, errcap, "%s", o->err[0] ? o->err : "the output did not start");
         yr_audio_play_close(o);
         return NULL;
     }

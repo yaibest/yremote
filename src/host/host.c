@@ -1,7 +1,7 @@
 #include "host/host.h"
 #include "os/capture.h"
-#include "base/util.h"
-#include "os/fs.h"
+#include "base/yrutil.h"
+#include "os/files.h"
 #include "os/net.h"
 #include "os/time.h"
 #include "os/video.h"
@@ -123,7 +123,7 @@ struct yr_host {
 };
 
 /* the session log: one JSON line, the file rotated once past LOG_MAX (bounded: two files) */
-static void log_line(yr_host *h, const char *fmt, ...) YR_PRINTF_FMT(2, 3);
+static void log_line(yr_host *h, const char *fmt, ...) YB_PRINTF_FMT(2, 3);
 static void log_line(yr_host *h, const char *fmt, ...) {
     if (!h->cfg.log_path) return;
     char line[768];
@@ -131,13 +131,13 @@ static void log_line(yr_host *h, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
-    line[yr_utf8_trim(line, strlen(line))] = 0;
+    line[yb_utf8_trim(line, strlen(line))] = 0;
     uv_mutex_lock(&h->log_lock);
     FILE *f = yr_fopen(h->cfg.log_path, "a");
     if (f && fseek(f, 0, SEEK_END) == 0 && ftell(f) > (long)LOG_MAX) {
         fclose(f);
         char old[1100];
-        yr_snprintf(old, sizeof old, "%s.old", h->cfg.log_path);
+        yb_snprintf(old, sizeof old, "%s.old", h->cfg.log_path);
         yr_rename(h->cfg.log_path, old);
         f = yr_fopen(h->cfg.log_path, "a");
     }
@@ -155,7 +155,7 @@ static void json_esc(const char *s, char *out, size_t cap) {
     for (; *s && k + 7 < cap; s++) {
         unsigned char ch = (unsigned char)*s;
         if (ch == '"' || ch == '\\') { out[k++] = '\\'; out[k++] = (char)ch; }
-        else if (ch < 0x20) k += (size_t)yr_snprintf(out + k, cap - k, "\\u%04x", ch);
+        else if (ch < 0x20) k += (size_t)yb_snprintf(out + k, cap - k, "\\u%04x", ch);
         else out[k++] = (char)ch;
     }
     out[k] = 0;
@@ -236,7 +236,7 @@ static void enc_out(void *u, const yr_venc_out *o) {
     f.params_len = o->params_len;
     size_t need = YR_FRAME_HEAD_MAX + o->len, hl = 0;
     if (need <= YR_FRAME_MAX) {
-        if (need > c->outcap) { c->out = yr_realloc(c->out, need); c->outcap = need; }
+        if (need > c->outcap) { c->out = yb_realloc(c->out, need); c->outcap = need; }
         hl = yr_frame_head_put(c->out, c->outcap, &f);
     }
     uint64_t now = yr_now_us();
@@ -400,7 +400,7 @@ static void source_apply(yr_host *h) {
         uv_mutex_lock(&h->lock);
         h->src_w = w;
         h->src_h = hh;
-        yr_snprintf(h->src_err, sizeof h->src_err, "%s", running ? "" : err[0] ? err : "?");
+        yb_snprintf(h->src_err, sizeof h->src_err, "%s", running ? "" : err[0] ? err : "?");
         uv_mutex_unlock(&h->lock);
     }
     uv_mutex_lock(&h->lock);
@@ -420,7 +420,7 @@ static int qp_cap(uint8_t mode) {
 
 static bool conn_encoder(yr_host *h, conn *c, char *err, size_t cap) {
     uint16_t w = h->src_w, hh = h->src_h;
-    if (!w || !hh) { yr_snprintf(err, cap, "no picture size"); return false; }
+    if (!w || !hh) { yb_snprintf(err, cap, "no picture size"); return false; }
     c->tier = yr_tier_pick(c->path, c->rtt_ms, 0);
     c->kbps = yr_rate_kbps(0, &c->tier);
     c->fps = c->tier.max_fps;
@@ -434,7 +434,7 @@ static bool conn_encoder(yr_host *h, conn *c, char *err, size_t cap) {
     for (size_t i = 0; i < YR_COUNT(ctxs) && !x; i++) if (!ctxs[i].h || (ctxs[i].h == h && ctxs[i].c == c)) x = &ctxs[i];
     if (x) { x->h = h; x->c = c; }
     uv_mutex_unlock(&ctxs_lock);
-    if (!x) { yr_snprintf(err, cap, "no encoder slot"); return false; }
+    if (!x) { yb_snprintf(err, cap, "no encoder slot"); return false; }
     yr_venc *e = yr_venc_open(&vc, enc_out, x, err, cap);
     if (!e) return false;
     uv_mutex_lock(&c->enc_lock);
@@ -509,7 +509,7 @@ static int on_main(void *u, const yr_msg *m) {
     }
     case YR_MSG_BYE: c->dead = true; c->why = "the viewer said bye"; break;
     case YR_MSG_CLIP_TEXT:
-        if ((c->grant & YR_PERM_CLIP) && m->len && m->len <= YR_CLIP_INLINE && yr_utf8_valid((const char *)m->body, m->len) &&
+        if ((c->grant & YR_PERM_CLIP) && m->len && m->len <= YR_CLIP_INLINE && yb_utf8_valid((const char *)m->body, m->len) &&
             h->cfg.hooks.clip)
             h->cfg.hooks.clip(h->cfg.hooks.u, (const char *)m->body, m->len);   /* (security.md: only when granted) */
         break;
@@ -542,11 +542,11 @@ static unsigned password_check(yr_host *h, conn *c, const yr_hello *hello, char 
         if (h->pw[i].peer[0] && !strcmp(h->pw[i].peer, c->peer)) { s = i; break; }
         if (h->pw[i].issued_us < h->pw[oldest].issued_us) oldest = i;
     }
-    if (s < 0) { s = oldest; memset(&h->pw[s], 0, sizeof h->pw[s]); yr_snprintf(h->pw[s].peer, sizeof h->pw[s].peer, "%s", c->peer); }
+    if (s < 0) { s = oldest; memset(&h->pw[s], 0, sizeof h->pw[s]); yb_snprintf(h->pw[s].peer, sizeof h->pw[s].peer, "%s", c->peer); }
     if (h->pw[s].fail_start_us && now - h->pw[s].fail_start_us > PW_LOCK_US) { h->pw[s].fails = 0; h->pw[s].fail_start_us = 0; }
     unsigned grant = 0;
     if (h->pw[s].fails >= PW_FAILS) {
-        yr_snprintf(why, cap, "{\"why\":\"locked\"}");
+        yb_snprintf(why, cap, "{\"why\":\"locked\"}");
     } else {
         uint8_t proof[YR_PROOF];
         bool have = hello->auth == YR_AUTH_PASSWORD && yr_hex_get(hello->proof, strlen(hello->proof), proof, YR_PROOF) &&
@@ -565,7 +565,7 @@ static unsigned password_check(yr_host *h, conn *c, const yr_hello *hello, char 
             char n[2 * YR_NONCE + 1], sl[2 * YR_SALT + 1];
             yr_hex_put(h->pw[s].nonce, YR_NONCE, n);
             yr_hex_put(h->cfg.pw_salt, YR_SALT, sl);
-            yr_snprintf(why, cap, "{\"why\":\"password\",\"nonce\":\"%s\",\"salt\":\"%s\"}", n, sl);
+            yb_snprintf(why, cap, "{\"why\":\"password\",\"nonce\":\"%s\",\"salt\":\"%s\"}", n, sl);
         }
     }
     uv_mutex_unlock(&h->lock);
@@ -625,7 +625,7 @@ static void audio_apply(yr_host *h) {
         }
         static char said[160];   /* (tried again on every tick while wanted: the same reason said once, not each time) */
         const char *why = h->opus ? e : "the Opus encoder";
-        if (!h->aud_running && strcmp(said, why)) { fprintf(stderr, "yremote host: no sound: %s\n", why); yr_snprintf(said, sizeof said, "%s", why); }
+        if (!h->aud_running && strcmp(said, why)) { fprintf(stderr, "yremote host: no sound: %s\n", why); yb_snprintf(said, sizeof said, "%s", why); }
     } else if (!want && h->aud_running) {
         if (h->cfg.audio) h->cfg.audio->stop(h->cfg.audio);
         else yr_audio_capture_stop(h->aud_cap);
@@ -700,8 +700,8 @@ static void decide_run(void *arg) {
         return;
     }
     if (!(grant & YR_PERM_VIEW) || pick < 0) {
-        if (pw_why[0] && ok && pick >= 0) yr_snprintf(body, sizeof body, "%s", pw_why);
-        else yr_snprintf(body, sizeof body, "{\"why\":\"%s\"}", !ok ? "hello" : pick < 0 ? "codec" : "refused");
+        if (pw_why[0] && ok && pick >= 0) yb_snprintf(body, sizeof body, "%s", pw_why);
+        else yb_snprintf(body, sizeof body, "{\"why\":\"%s\"}", !ok ? "hello" : pick < 0 ? "codec" : "refused");
         yr_node_answer(h->node, c->service, false, body, 0, 0, NULL);
         uv_mutex_lock(&h->lock);
         c->dead = true;
@@ -724,8 +724,8 @@ static void decide_run(void *arg) {
     yr_welcome wl;
     memset(&wl, 0, sizeof wl);
     wl.v = YR_PROTO_VERSION;
-    yr_snprintf(wl.app, sizeof wl.app, "yremote");
-    yr_snprintf(wl.name, sizeof wl.name, "%s", h->cfg.name ? h->cfg.name : "");
+    yb_snprintf(wl.app, sizeof wl.app, "yremote");
+    yb_snprintf(wl.name, sizeof wl.name, "%s", h->cfg.name ? h->cfg.name : "");
     wl.grant = grant;
     wl.codec = c->codec;
     wl.os = YR_OS_HERE;
@@ -761,13 +761,13 @@ static void decide_run(void *arg) {
             uint32_t fch = 0;
             if (yr_node_open_channel(h->node, c->session, c->service, YR_TAG_FILES, 3, &fch) == NPF_OK && fch) {
                 char dir[1024];
-                if (h->cfg.files_dir) yr_snprintf(dir, sizeof dir, "%s", h->cfg.files_dir);
+                if (h->cfg.files_dir) yb_snprintf(dir, sizeof dir, "%s", h->cfg.files_dir);
                 else yr_downloads_dir(dir, sizeof dir);
-                files_ctx *fc = yr_calloc(1, sizeof *fc);
+                files_ctx *fc = yb_calloc(1, sizeof *fc);
                 fc->h = h;
                 fc->ch = fch;
                 char cdir[1100];
-                yr_snprintf(cdir, sizeof cdir, "%s/.yremote-clipboard", dir);
+                yb_snprintf(cdir, sizeof cdir, "%s/.yremote-clipboard", dir);
                 yr_xfer_cfg xc = { .send = files_send, .event = files_event, .u = fc, .dir = dir, .clip_dir = cdir,
                                    .accept = ((grant & YR_PERM_FILE) ? YR_XFER_ACCEPT_FILES : 0u) |
                                              ((grant & YR_PERM_CLIP) ? YR_XFER_ACCEPT_CLIP : 0u) };
@@ -785,16 +785,16 @@ static void decide_run(void *arg) {
         uv_mutex_lock(&h->lock);
         bool no_screen = h->cfg.screen_check && !h->src_running;   /* (the screen did not start) */
         char serr[160];
-        yr_snprintf(serr, sizeof serr, "%s", h->src_err);
+        yb_snprintf(serr, sizeof serr, "%s", h->src_err);
         uv_mutex_unlock(&h->lock);
         /* no permission: "screen"; allowed but the capture failed: "capture: <the system's words>" (a viewer that does
          * not know it shows the words as they are). Quotes and backslashes made plain: the viewer's reader stops at a quote */
         char body[256];
-        if (no_screen && !yr_capture_allowed(false)) yr_snprintf(body, sizeof body, "{\"why\":\"screen\"}");
+        if (no_screen && !yr_capture_allowed(false)) yb_snprintf(body, sizeof body, "{\"why\":\"screen\"}");
         else if (no_screen) {
             for (char *q = serr; *q; q++) if (*q == '"' || *q == '\\' || (unsigned char)*q < 0x20) *q = '\'';
-            yr_snprintf(body, sizeof body, "{\"why\":\"capture: %s\"}", serr);
-        } else yr_snprintf(body, sizeof body, "{\"why\":\"encoder\"}");
+            yb_snprintf(body, sizeof body, "{\"why\":\"capture: %s\"}", serr);
+        } else yb_snprintf(body, sizeof body, "{\"why\":\"encoder\"}");
         yr_node_answer(h->node, c->service, false, body, 0, 0, NULL);
     }
     uv_mutex_lock(&h->lock);
@@ -849,10 +849,10 @@ static void hook_request(void *u, uint32_t session, uint32_t service, const char
     uv_mutex_unlock(&h->lock);
     if (!c) { yr_node_answer(h->node, service, false, "{\"why\":\"full\"}", 0, 0, NULL); return; }
     yr_node_session_peer(h->node, session, c->peer, sizeof c->peer);
-    decide_job *j = yr_calloc(1, sizeof *j);
+    decide_job *j = yb_calloc(1, sizeof *j);
     j->h = h;
     j->c = c;
-    yr_snprintf(j->body, sizeof j->body, "%s", body);
+    yb_snprintf(j->body, sizeof j->body, "%s", body);
     /* (the decision may wait for a person: off libnpf's thread) */
     if (uv_thread_create(&c->decider, decide_run, j) == 0) c->decider_running = true;
     else decide_run(j);
@@ -1164,7 +1164,7 @@ static void tick_run(void *arg) {
 /* ---- open, close, stats ---- */
 
 yr_host *yr_host_open(const yr_host_cfg *c, char *err, size_t errcap) {
-    yr_host *h = yr_calloc(1, sizeof *h);
+    yr_host *h = yb_calloc(1, sizeof *h);
     h->cfg = *c;
     h->src = c->source;
     uv_mutex_init(&h->lock);
@@ -1243,8 +1243,8 @@ void yr_host_cursor(yr_host *h, int kind) {
 }
 
 void yr_host_clip(yr_host *h, const char *text, size_t len) {
-    if (!len || len > YR_CLIP_INLINE || !yr_utf8_valid(text, len)) return;
-    uint8_t *buf = yr_malloc(len + YR_MSG_HEAD);
+    if (!len || len > YR_CLIP_INLINE || !yb_utf8_valid(text, len)) return;
+    uint8_t *buf = yb_malloc(len + YR_MSG_HEAD);
     size_t n = yr_msg_put(buf, len + YR_MSG_HEAD, YR_MSG_CLIP_TEXT, 0, text, len);
     uint32_t chans[YR_HOST_CONNS];
     int k = 0;

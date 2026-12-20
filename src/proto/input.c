@@ -22,7 +22,7 @@ size_t yr_input_put(uint8_t *out, size_t cap, const yr_input *e) {
         yr_wr_u8(&w, e->down ? 1 : 0);
         break;
     case YR_IN_TEXT:
-        if (!e->text_len || e->text_len > YR_TEXT_MAX || !yr_utf8_valid(e->text, e->text_len)) return 0;
+        if (!e->text_len || e->text_len > YR_TEXT_MAX || !yb_utf8_valid(e->text, e->text_len)) return 0;
         yr_wr_bytes(&w, e->text, e->text_len);
         break;
     case YR_IN_RELEASE_ALL: break;
@@ -60,7 +60,7 @@ bool yr_input_get(const yr_msg *m, yr_input *e) {
     case YR_IN_TEXT:
         e->text_len = yr_rd_left(&r);
         e->text = (const char *)yr_rd_bytes(&r, e->text_len);
-        if (!e->text_len || e->text_len > YR_TEXT_MAX || !yr_utf8_valid(e->text, e->text_len)) return false;
+        if (!e->text_len || e->text_len > YR_TEXT_MAX || !yb_utf8_valid(e->text, e->text_len)) return false;
         break;
     case YR_IN_RELEASE_ALL: break;
     default: return false;

@@ -2,8 +2,8 @@
  * through a message reader), a file sent, checked byte for byte; a transfer cut half way and resumed from the part
  * the receiver kept; a name from the other side that tries to leave the folder. */
 #include "unit.h"
-#include "base/util.h"
-#include "os/fs.h"
+#include "base/yrutil.h"
+#include "os/files.h"
 #include "os/time.h"
 #include "proto/files.h"
 #include "session/xfer.h"
@@ -47,7 +47,7 @@ static int s_send(void *u, const void *buf, size_t len) {
 static void s_event(void *u, const yr_xfer_ev *e) {
     side *s = u;
     uv_mutex_lock(&s->lock);
-    if (e->kind == YR_XFER_RECEIVED) { s->received++; s->last_flags = e->flags; yr_snprintf(s->last_path, sizeof s->last_path, "%s", e->path); }
+    if (e->kind == YR_XFER_RECEIVED) { s->received++; s->last_flags = e->flags; yb_snprintf(s->last_path, sizeof s->last_path, "%s", e->path); }
     if (e->kind == YR_XFER_SENT) s->sent_files++;
     if (e->kind == YR_XFER_FAILED) s->failed++;
     uv_mutex_unlock(&s->lock);
@@ -102,10 +102,10 @@ static bool same_file(const char *a, const char *b) {
 void test_session_xfer(void) {
     char root[512], dir[600], src[600];
     const char *tmp = getenv("TMPDIR") ? getenv("TMPDIR") : getenv("TEMP") ? getenv("TEMP") : "/tmp";
-    yr_snprintf(root, sizeof root, "%s/yremote-xfer-%d", tmp, (int)(yr_now_us() % 100000));
+    yb_snprintf(root, sizeof root, "%s/yremote-xfer-%d", tmp, (int)(yr_now_us() % 100000));
     yr_mkdir(root);
-    yr_snprintf(dir, sizeof dir, "%s/in", root);
-    yr_snprintf(src, sizeof src, "%s/report 2026.bin", root);
+    yb_snprintf(dir, sizeof dir, "%s/in", root);
+    yb_snprintf(src, sizeof src, "%s/report 2026.bin", root);
     FILE *f = yr_fopen(src, "wb");
     CHECK(f != NULL);
     if (!f) return;
@@ -146,7 +146,7 @@ void test_session_xfer(void) {
     CHECK_EQ(b.received, 0);
     unpair(&a, &b);
     char cdir[700];
-    yr_snprintf(cdir, sizeof cdir, "%s/clip", root);
+    yb_snprintf(cdir, sizeof cdir, "%s/clip", root);
     pair(&a, &b, dir);
     yr_xfer_close(b.x);
     yr_xfer_cfg cb = { .send = s_send, .event = s_event, .u = &b, .dir = dir, .clip_dir = cdir,
@@ -176,5 +176,5 @@ void test_session_xfer(void) {
     yr_file_name_clean("\xe4\xb8\xad\xe6\x96\x87.txt", 10, out, sizeof out);
     CHECK(!strcmp(out, "\xe4\xb8\xad\xe6\x96\x87.txt"));
     yr_file_name_clean("\xff\xfe.txt", 6, out, sizeof out);
-    CHECK(yr_utf8_valid(out, strlen(out)));
+    CHECK(yb_utf8_valid(out, strlen(out)));
 }

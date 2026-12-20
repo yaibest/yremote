@@ -2,7 +2,7 @@
  * viewers' input injected here, the clipboard and the pointer's kind watched here (this session's). */
 #include "service/service.h"
 #include "service/conf.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "host/host.h"
 #include "host/source.h"
 #include "os/ask.h"
@@ -10,9 +10,9 @@
 #include "os/cursor.h"
 #include "os/inject.h"
 #include "os/net.h"
-#include "os/proc.h"
+#include "os/spawn.h"
 #include "os/time.h"
-#include "os/wake.h"
+#include "os/desk.h"
 #include "proto/msg.h"
 
 #include <uv.h>
@@ -39,15 +39,15 @@ static unsigned agent_decide(void *u, const yr_hello *h, const char *peer) {
     bool zh = !strncmp(loc, "zh", 2);   /* (this process has no interface table: the box's few words here, en and zh) */
     char who[200], body[400];
     bool known = peer && peer[0] && strcmp(peer, "-");   /* ("-": the node does not know where it came from) */
-    yr_snprintf(who, sizeof who, "%s%s%s", h->name[0] ? h->name : known ? peer : "?", h->name[0] && known ? " · " : "",
+    yb_snprintf(who, sizeof who, "%s%s%s", h->name[0] ? h->name : known ? peer : "?", h->name[0] && known ? " · " : "",
                 h->name[0] && known ? peer : "");
 #ifdef _WIN32   /* (Windows' box has the system's Yes / No: the body says which is which; macOS names its buttons) */
     const char *hint = zh ? "\n（是 = 允许，否 = 拒绝）" : "\n(Yes = allow, No = refuse)";
 #else
     const char *hint = "";
 #endif
-    if (zh) yr_snprintf(body, sizeof body, "%s 请求连接这台电脑，可以看画面、操作键盘鼠标。\n\n允许吗？%d 秒内不回答就拒绝。%s", who, ASK_S, hint);
-    else yr_snprintf(body, sizeof body, "%s asks to connect to this computer: to see the screen and use the keyboard and mouse.\n\n"
+    if (zh) yb_snprintf(body, sizeof body, "%s 请求连接这台电脑，可以看画面、操作键盘鼠标。\n\n允许吗？%d 秒内不回答就拒绝。%s", who, ASK_S, hint);
+    else yb_snprintf(body, sizeof body, "%s asks to connect to this computer: to see the screen and use the keyboard and mouse.\n\n"
                                        "Allow it? Refused if not answered in %d seconds.%s", who, ASK_S, hint);
     int r = yr_ask_person(zh ? "YRemote：有人请求连接" : "YRemote: someone asks to connect", body, zh ? "允许" : "Allow", zh ? "拒绝" : "Refuse", ASK_S);
     if (r == YR_ASK_YES) {
@@ -90,7 +90,7 @@ static void agent_clip(void *u, const char *text, size_t len) {
     (void)u;
     uv_mutex_lock(&G.lock);
     free(G.clip_in);
-    G.clip_in = yr_strndup(text, len);
+    G.clip_in = yb_strndup(text, len);
     G.clip_len = len;
     uv_mutex_unlock(&G.lock);
 }

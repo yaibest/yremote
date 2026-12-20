@@ -5,7 +5,7 @@
 
 #include "os/capture.h"
 #include "os/time.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #define WAIT_S 10          /* the stream's start and stop: longer than this, it failed */
 /* the shareable content (the displays to capture): replayd lists the system's windows for it, 5.4 s on a desktop with
@@ -171,7 +171,7 @@ yr_capture *yr_capture_start(int index, uint16_t max_w, uint16_t max_h, uint16_t
         NSError *e = nil;
         SCShareableContent *c = content_now(&e);
         if (!c || (int)in_order(c).count <= index || index < 0) {
-            yr_snprintf(err, errcap, "%s", c ? "no such display" : e ? e.localizedDescription.UTF8String
+            yb_snprintf(err, errcap, "%s", c ? "no such display" : e ? e.localizedDescription.UTF8String
                                                                      : "the system gave no list of screens in time (ScreenCaptureKit)");
             return NULL;
         }
@@ -191,7 +191,7 @@ yr_capture *yr_capture_start(int index, uint16_t max_w, uint16_t max_h, uint16_t
         dispatch_queue_t q = dispatch_queue_create("yremote.capture", DISPATCH_QUEUE_SERIAL);
         obj.q = q;
         if (![obj.stream addStreamOutput:obj type:SCStreamOutputTypeScreen sampleHandlerQueue:q error:&e]) {
-            yr_snprintf(err, errcap, "%s", e.localizedDescription.UTF8String);
+            yb_snprintf(err, errcap, "%s", e.localizedDescription.UTF8String);
             return NULL;
         }
         __block NSError *se = nil;
@@ -201,7 +201,7 @@ yr_capture *yr_capture_start(int index, uint16_t max_w, uint16_t max_h, uint16_t
             dispatch_semaphore_signal(sem);
         }];
         if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)WAIT_S * NSEC_PER_SEC)) || se) {
-            yr_snprintf(err, errcap, "%s", se ? se.localizedDescription.UTF8String : "the capture did not start");
+            yb_snprintf(err, errcap, "%s", se ? se.localizedDescription.UTF8String : "the capture did not start");
             return NULL;
         }
         obj.repeat = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);   /* (on the capture's queue) */
@@ -209,7 +209,7 @@ yr_capture *yr_capture_start(int index, uint16_t max_w, uint16_t max_h, uint16_t
         __weak YRCapture *wobj = obj;
         dispatch_source_set_event_handler(obj.repeat, ^{ [wobj repeatTick]; });
         dispatch_resume(obj.repeat);
-        yr_capture *cap = yr_calloc(1, sizeof *cap);
+        yr_capture *cap = yb_calloc(1, sizeof *cap);
         cap->obj = obj;
         cap->pw = native_w;
         cap->ph = native_h;

@@ -58,6 +58,7 @@
 | 依赖 | 来源 | 用途 |
 |---|---|---|
 | CUI | submodule `third_party/cui`（`yaibest/CUI` 的 `yaibest` 分支） | 界面、渲染 |
+| ybase | submodule `third_party/ybase`（`yaibest/ybase`，ycode 拆出来的无界面底层） | 字符串、UTF-8、分配、SHA-256、写盘、唤醒 UI 线程 |
 | YKit | submodule `third_party/ykit`（`yaibest/ykit`，ycode 抽出来的组件和布局） | 界面组件（界面换上它见 B4） |
 | libnpf | submodule `third_party/libnpf`（`yaibest/libnpf` 的 `yaibest` 分支，含 ycode 的补丁） | 会话、打洞、中转、加密 |
 | libuv | vendored `third_party/libuv`（v1.53.0，和 ycode 的同一份，带它的两处 Windows 改动） | 服务和会话进程的事件循环、管道、子进程 |

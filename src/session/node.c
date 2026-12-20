@@ -1,6 +1,6 @@
 #include "session/node.h"
 #include "session/node_pipe.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "proto/platform.h"
 #include "proto/policy.h"
 
@@ -127,7 +127,7 @@ static void cb_media_closed(void *user, uint32_t media) {
 }
 
 yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
-    yr_node *n = yr_calloc(1, sizeof *n);
+    yr_node *n = yb_calloc(1, sizeof *n);
     if (c->pipe) {
         n->pipe = yr_npipe_open(c->pipe, c->hooks, c->u, c->pipe_hold, err, errcap);
         if (!n->pipe) { free(n); return NULL; }
@@ -166,7 +166,7 @@ yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
     if (platform) {
         const char *why = NULL;
         if (!yr_platform_parse(c->platform_json, c->platform_len, &pl, &why)) {
-            yr_snprintf(err, errcap, "platform config: %s", why ? why : "not one");
+            yb_snprintf(err, errcap, "platform config: %s", why ? why : "not one");
             if (n->platform) platform_count(-1);
             free(n);
             return NULL;
@@ -200,7 +200,7 @@ yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
     int rc = npf_create(&o, &n->n, e2, sizeof e2);
     yr_platform_free(&pl);
     if (rc != NPF_OK) {
-        yr_snprintf(err, errcap, "libnpf: %s", e2);
+        yb_snprintf(err, errcap, "libnpf: %s", e2);
         if (n->platform) platform_count(-1);
         free(n);
         return NULL;
@@ -217,7 +217,7 @@ yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
         r.nproto = 1;
         r.up = 1;
         if (npf_resource_put(n->n, &r, e2, sizeof e2) != NPF_OK) {
-            yr_snprintf(err, errcap, "publishing: %s", e2);
+            yb_snprintf(err, errcap, "publishing: %s", e2);
             npf_destroy(n->n);
             if (n->platform) platform_count(-1);
             free(n);
@@ -225,7 +225,7 @@ yr_node *yr_node_open(const yr_node_cfg *c, char *err, size_t errcap) {
         }
     }
     if (npf_start(n->n) != NPF_OK) {
-        yr_snprintf(err, errcap, "libnpf did not start");
+        yb_snprintf(err, errcap, "libnpf did not start");
         npf_destroy(n->n);
         if (n->platform) platform_count(-1);
         free(n);
@@ -249,7 +249,7 @@ static uint32_t peer_connect(yr_node *n, npf_peer_opt *po, char *err, size_t err
     uint32_t peer = 0;
     char e2[256] = "";
     if (npf_peer_create(n->n, po, &peer, e2, sizeof e2) != NPF_OK) {
-        yr_snprintf(err, errcap, "%s", e2);
+        yb_snprintf(err, errcap, "%s", e2);
         return 0;
     }
     return peer;
@@ -381,13 +381,13 @@ void yr_node_session_peer(yr_node *n, uint32_t session, char *out, size_t cap) {
     char *json = npf_sessions_json(n->n);
     if (!json) return;
     char needle[48];
-    yr_snprintf(needle, sizeof needle, "\"session\":%u", session);
+    yb_snprintf(needle, sizeof needle, "\"session\":%u", session);
     const char *at = strstr(json, needle);
     const char *peer = at ? strstr(at, "\"peer\":\"") : NULL;
     if (peer) {
         peer += 8;
         const char *end = strchr(peer, '"');
-        if (end) yr_snprintf(out, cap, "%.*s", (int)yr_utf8_cut(peer, (size_t)(end - peer), cap - 1), peer);
+        if (end) yb_snprintf(out, cap, "%.*s", (int)yb_utf8_cut(peer, (size_t)(end - peer), cap - 1), peer);
     }
     npf_free(json);
 }
@@ -429,7 +429,7 @@ static void cb_reply(void *user, int ok, const char *reply) {
 
 int yr_node_request(yr_node *n, const char *type, const char *json, bool key_proof, yr_node_reply_fn fn, void *u) {
     if (n->pipe) return yr_npipe_request(n->pipe, type, json, key_proof, fn, u);
-    req_ctx *r = yr_malloc(sizeof *r);
+    req_ctx *r = yb_malloc(sizeof *r);
     r->fn = fn;
     r->u = u;
     int rc = npf_request(n->n, type, json ? json : "{}", key_proof ? 1 : 0, cb_reply, r);

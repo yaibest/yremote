@@ -1,5 +1,5 @@
 #include "base/ring.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -8,7 +8,7 @@ void yr_ring_init(yr_ring *r, size_t max, size_t max_bytes) {
     memset(r, 0, sizeof *r);
     r->max = max ? max : 1;
     r->max_bytes = max_bytes;
-    r->items = yr_calloc(r->max, sizeof *r->items);
+    r->items = yb_calloc(r->max, sizeof *r->items);
 }
 
 void yr_ring_clear(yr_ring *r) {

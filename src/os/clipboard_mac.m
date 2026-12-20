@@ -1,6 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #include "os/clipboard.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 int64_t yr_clip_count(void) { return (int64_t)[NSPasteboard generalPasteboard].changeCount; }
 
@@ -13,7 +13,7 @@ int yr_clip_text(char *out, size_t cap) {
         NSString *s = [pb stringForType:NSPasteboardTypeString];
         if (!s || !cap) return -1;
         const char *u = s.UTF8String;
-        size_t n = strlen(u), k = yr_utf8_cut(u, n, cap - 1);
+        size_t n = strlen(u), k = yb_utf8_cut(u, n, cap - 1);
         memcpy(out, u, k);
         out[k] = 0;
         return (int)k;
@@ -53,7 +53,7 @@ size_t yr_clip_image(uint8_t **png) {
             d = rep ? [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
         }
         if (!d || !d.length || d.length > YR_CLIP_IMAGE_MAX) return 0;
-        *png = yr_malloc(d.length);
+        *png = yb_malloc(d.length);
         memcpy(*png, d.bytes, d.length);
         return d.length;
     }
@@ -81,7 +81,7 @@ int yr_clip_files(char **out, int max) {
         for (NSURL *u in file_urls(pb)) {
             if (n == max) break;
             const char *p = u.path.fileSystemRepresentation;
-            if (p) out[n++] = yr_strndup(p, strlen(p));
+            if (p) out[n++] = yb_strndup(p, strlen(p));
         }
         return n;
     }

@@ -110,3 +110,4 @@
 - 要定：留着继续用，还是测完卸载、删目录、删规则（说一声我就清）。
 - 决定（2026-12-19）：留着。
 - 决定（2026-12-20，ycode 的第 18 批）：libuv、yyjson、Monocypher 改成和 ycode 同一份的 vendored 目录（不再是上游 submodule）；fork 的分支 `ycode` 改名 `yaibest`（GitHub 上旧名被规则禁止推送）；CUI、libnpf 的指针和 ycode 对齐。以后 ycode 的 ybase 换掉这里重复的 base / os。
+- 决定（2026-12-20，ycode 第 18 批第 2 步）：base 和 os 里和 ycode 重复的换成 ybase（`third_party/ybase`）：`base/util` 的字符串、UTF-8、`snprintf`、分配和 `sha256` 删掉，用 `yb_*`；`os/files.c` 的建目录、改名、删除、是否存在走 ybase 的 `os/fs.h`；唤醒 UI 线程用 `yb_wake_ui`。留下的是 YRemote 自己的：带上限的字节缓冲（ybase 的 `yb_buf` 不限长）、按会话和桌面启动进程（`os/spawn.h`）、阻塞的单个 HTTPS 请求（`os/fetch.h`，ybase 的是异步的）、跨进程一致的微秒时钟（`os/time.h`）、App Nap、要求注意（Critical，ybase 的是 Informational 加角标）和语言（`os/desk.h`）、CJK 字体（`os/font.h`），以及剪贴板、管道、服务等只有 YRemote 用的；等 ycode 也要时再挪进 ybase。和 ybase 同名的头文件都改了名，免得同一个 include 路径找到两个文件。

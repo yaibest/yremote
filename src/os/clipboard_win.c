@@ -1,7 +1,7 @@
 #define COBJMACROS
 #include "os/clipboard.h"
 #include "os/win_util.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -79,7 +79,7 @@ static size_t bgra_png(const uint8_t *px, int w, int h, uint8_t **out) {
             if (SUCCEEDED(GetHGlobalFromStream(st, &g)) && SUCCEEDED(IStream_Stat(st, &ss, STATFLAG_NONAME)) &&
                 ss.cbSize.QuadPart <= YR_CLIP_IMAGE_MAX) {
                 n = (size_t)ss.cbSize.QuadPart;
-                *out = yr_malloc(n);
+                *out = yb_malloc(n);
                 memcpy(*out, GlobalLock(g), n);
                 GlobalUnlock(g);
             }
@@ -108,7 +108,7 @@ static uint8_t *png_bgra(const uint8_t *png, size_t len, int *w, int *h) {
         SUCCEEDED(IWICFormatConverter_Initialize(cv, (IWICBitmapSource *)fr, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, NULL,
                                                  0, WICBitmapPaletteTypeCustom)) &&
         SUCCEEDED(IWICFormatConverter_GetSize(cv, &uw, &uh)) && uw && uh && (uint64_t)uw * uh * 4 <= 4ull * YR_CLIP_IMAGE_MAX) {
-        px = yr_malloc((size_t)uw * uh * 4);
+        px = yb_malloc((size_t)uw * uh * 4);
         if (FAILED(IWICFormatConverter_CopyPixels(cv, NULL, uw * 4, uw * 4 * uh, px))) { free(px); px = NULL; }
     }
     if (cv) IWICFormatConverter_Release(cv);
@@ -131,7 +131,7 @@ size_t yr_clip_image(uint8_t **png) {
         if (IsClipboardFormatAvailable(pngf) && (h = GetClipboardData(pngf)) != NULL) {
             SIZE_T sz = GlobalSize(h);
             const void *p = GlobalLock(h);
-            if (p && sz && sz <= YR_CLIP_IMAGE_MAX) { *png = yr_malloc(sz); memcpy(*png, p, sz); n = sz; }
+            if (p && sz && sz <= YR_CLIP_IMAGE_MAX) { *png = yb_malloc(sz); memcpy(*png, p, sz); n = sz; }
             if (p) GlobalUnlock(h);
         } else if ((h = GetClipboardData(CF_DIB)) != NULL) {   /* (a screenshot: a DIB, 24 or 32 bits, bottom-up mostly) */
             const BITMAPINFOHEADER *bi = (const BITMAPINFOHEADER *)GlobalLock(h);
@@ -140,7 +140,7 @@ size_t yr_clip_image(uint8_t **png) {
             size_t stride = ((size_t)w * bpp / 8 + 3) & ~(size_t)3;
             size_t off = bi ? bi->biSize + (bi->biCompression == BI_BITFIELDS ? 12 : 0) + (size_t)bi->biClrUsed * 4 : 0;
             if (bi && w > 0 && hh > 0 && (bpp == 24 || bpp == 32) && off + stride * hh <= sz && (uint64_t)w * hh * 4 <= 4ull * YR_CLIP_IMAGE_MAX) {
-                uint8_t *px = yr_malloc((size_t)w * hh * 4);
+                uint8_t *px = yb_malloc((size_t)w * hh * 4);
                 const uint8_t *src = (const uint8_t *)bi + off;
                 for (int y = 0; y < hh; y++) {
                     const uint8_t *row = src + stride * (size_t)(bi->biHeight < 0 ? y : hh - 1 - y);
@@ -208,7 +208,7 @@ int yr_clip_files(char **out, int max) {
             if (!DragQueryFileW(d, i, w, 1024)) continue;
             char u[3072];
             yr_from_wide(w, u, sizeof u);
-            out[n++] = yr_strndup(u, strlen(u));
+            out[n++] = yb_strndup(u, strlen(u));
         }
     }
     CloseClipboard();
@@ -222,7 +222,7 @@ int64_t yr_clip_set_files(const char *const *paths, int n) {
     for (int i = 0; i < n && k < YR_CLIP_FILES_MAX; i++) {
         int m = MultiByteToWideChar(CP_UTF8, 0, paths[i], -1, NULL, 0);
         if (m <= 0) continue;
-        ws[k] = yr_malloc((size_t)m * sizeof(wchar_t));
+        ws[k] = yb_malloc((size_t)m * sizeof(wchar_t));
         MultiByteToWideChar(CP_UTF8, 0, paths[i], -1, ws[k], m);
         for (wchar_t *c = ws[k]; *c; c++) if (*c == L'/') *c = L'\\';
         chars += (size_t)m;

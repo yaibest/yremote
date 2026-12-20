@@ -1,6 +1,6 @@
 #include "proto/files.h"
 #include "base/bytes.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <ctype.h>
 #include <string.h>
@@ -8,7 +8,7 @@
 size_t yr_file_offer_put(uint8_t *out, size_t cap, const yr_file_offer *o) {
     uint8_t b[16 + YR_FILE_NAME_MAX];
     size_t nl = strlen(o->name);
-    if (nl > YR_FILE_NAME_MAX) nl = yr_utf8_cut(o->name, nl, YR_FILE_NAME_MAX);
+    if (nl > YR_FILE_NAME_MAX) nl = yb_utf8_cut(o->name, nl, YR_FILE_NAME_MAX);
     yr_wr w = yr_wr_make(b, sizeof b);
     yr_wr_u32(&w, o->id);
     yr_wr_u64(&w, o->size);
@@ -132,8 +132,8 @@ void yr_file_name_clean(const char *name, size_t len, char *out, size_t cap) {
             i++;
             continue;
         }
-        size_t k = yr_utf8_ceil(name, len, i + 1);   /* (the whole character, or nothing) */
-        if (k - i > 4 || !yr_utf8_valid(name + i, k - i) || at + (k - i) > lim) { if (at + (k - i) > lim) break; out[at++] = '_'; i = k; continue; }
+        size_t k = yb_utf8_ceil(name, len, i + 1);   /* (the whole character, or nothing) */
+        if (k - i > 4 || !yb_utf8_valid(name + i, k - i) || at + (k - i) > lim) { if (at + (k - i) > lim) break; out[at++] = '_'; i = k; continue; }
         memcpy(out + at, name + i, k - i);
         at += k - i;
         i = k;
@@ -144,10 +144,10 @@ void yr_file_name_clean(const char *name, size_t len, char *out, size_t cap) {
     memmove(out, out + lead, at - lead);
     at -= lead;
     out[at] = 0;
-    if (!at) { yr_snprintf(out, cap, "file"); return; }
+    if (!at) { yb_snprintf(out, cap, "file"); return; }
     if (device_name(out, at)) {
         char tmp[YR_FILE_NAME_MAX + 2];
-        yr_snprintf(tmp, sizeof tmp, "_%s", out);
-        yr_snprintf(out, cap, "%s", tmp);
+        yb_snprintf(tmp, sizeof tmp, "_%s", out);
+        yb_snprintf(out, cap, "%s", tmp);
     }
 }

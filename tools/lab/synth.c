@@ -2,7 +2,7 @@
  * own, handed to the host engine as system images. motion 0: a little (cursor, a small window), 1: the editor scrolls
  * three pixels a frame (every frame changes), 2: everything moves. */
 #include "lab.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "os/video.h"
 #include "os/time.h"
 
@@ -173,7 +173,7 @@ static void synth_run(void *arg) {
     static page_img page;   /* (loaded once for the process) */
     static bool page_tried;
     if (!page_tried) { page_tried = true; page = page_load(); }
-    uint8_t *px = yr_malloc((size_t)s->w * s->h * 4);
+    uint8_t *px = yb_malloc((size_t)s->w * s->h * 4);
     /* four images in turn: the encoder may still hold the last one or two (a new IOSurface a frame costs ~10 ms) */
     void *imgs[4];
     synth_paint(px, s->w, s->h, s->w * 4, 0, s->motion);
@@ -252,8 +252,8 @@ static void y_size(yr_source *src, uint16_t *w, uint16_t *h) {
 }
 
 yr_source *lab_synth_source(int w, int h, int motion) {
-    yr_source *src = yr_calloc(1, sizeof *src);
-    synth *s = yr_calloc(1, sizeof *s);
+    yr_source *src = yb_calloc(1, sizeof *src);
+    synth *s = yb_calloc(1, sizeof *s);
     s->w = s->base_w = w;
     s->h = s->base_h = h;
     s->motion = motion;
@@ -315,9 +315,9 @@ static void tone_stop(yr_audio_source *s) {
 }
 
 yr_audio_source *lab_tone_source(void) {
-    yr_audio_source *s = yr_calloc(1, sizeof *s);
+    yr_audio_source *s = yb_calloc(1, sizeof *s);
     s->start = tone_start;
     s->stop = tone_stop;
-    s->impl = yr_calloc(1, sizeof(tone));
+    s->impl = yb_calloc(1, sizeof(tone));
     return s;
 }

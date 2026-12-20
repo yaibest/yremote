@@ -1,6 +1,6 @@
 /* (os/http.h) NSURLSession, waited for on this (worker) thread. */
-#include "os/http.h"
-#include "base/util.h"
+#include "os/fetch.h"
+#include "base/yrutil.h"
 
 #import <Foundation/Foundation.h>
 
@@ -12,7 +12,7 @@ int yr_http(const char *url, const char *body, size_t body_len, int timeout_s, c
     *out_len = 0;
     @autoreleasepool {
         NSURL *u = [NSURL URLWithString:[NSString stringWithUTF8String:url ? url : ""]];
-        if (!u || !u.scheme || !u.host) { yr_snprintf(err, errcap, "not an address"); return -1; }
+        if (!u || !u.scheme || !u.host) { yb_snprintf(err, errcap, "not an address"); return -1; }
         NSMutableURLRequest *rq = [NSMutableURLRequest requestWithURL:u cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                       timeoutInterval:timeout_s];
         if (body) {
@@ -41,13 +41,13 @@ int yr_http(const char *url, const char *body, size_t body_len, int timeout_s, c
         if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout_s + 2) * NSEC_PER_SEC)) != 0) {
             [t cancel];
             [s invalidateAndCancel];
-            yr_snprintf(err, errcap, "no answer in %d s", timeout_s);
+            yb_snprintf(err, errcap, "no answer in %d s", timeout_s);
             return -1;
         }
         [s finishTasksAndInvalidate];
-        if (status < 0) { yr_snprintf(err, errcap, "%s", why ? why.UTF8String : "no answer"); return -1; }
-        if (got.length > YR_HTTP_BODY_MAX) { yr_snprintf(err, errcap, "the answer is too long"); return -1; }
-        *out = yr_malloc(got.length + 1);
+        if (status < 0) { yb_snprintf(err, errcap, "%s", why ? why.UTF8String : "no answer"); return -1; }
+        if (got.length > YR_HTTP_BODY_MAX) { yb_snprintf(err, errcap, "the answer is too long"); return -1; }
+        *out = yb_malloc(got.length + 1);
         memcpy(*out, got.bytes, got.length);
         (*out)[got.length] = 0;
         *out_len = got.length;

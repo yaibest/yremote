@@ -2,7 +2,7 @@
 #include <ws2tcpip.h>
 #include "os/net.h"
 #include "os/win_util.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 
 #include <iphlpapi.h>
 #include <bcrypt.h>
@@ -13,7 +13,7 @@ size_t yr_from_wide(const wchar_t *w, char *out, size_t cap) {
     if (!cap) return 0;
     int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)cap, NULL, NULL);
     if (n <= 0) { out[0] = 0; return 0; }
-    size_t len = yr_utf8_trim(out, strlen(out));
+    size_t len = yb_utf8_trim(out, strlen(out));
     out[len] = 0;
     return len;
 }
@@ -21,7 +21,7 @@ size_t yr_from_wide(const wchar_t *w, char *out, size_t cap) {
 void yr_local_ipv4(char *out, size_t cap) {
     out[0] = 0;
     ULONG size = 16384;
-    IP_ADAPTER_ADDRESSES *a = (IP_ADAPTER_ADDRESSES *)yr_malloc(size);
+    IP_ADAPTER_ADDRESSES *a = (IP_ADAPTER_ADDRESSES *)yb_malloc(size);
     if (GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, NULL, a, &size) == NO_ERROR) {
         for (IP_ADAPTER_ADDRESSES *i = a; i && !out[0]; i = i->Next) {
             if (i->OperStatus != IfOperStatusUp || i->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;

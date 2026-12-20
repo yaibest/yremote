@@ -1,4 +1,4 @@
-#include "os/fs.h"
+#include "os/files.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -7,7 +7,7 @@
 #include <aclapi.h>
 #include <stdbool.h>
 #include <sddl.h>
-#include "base/util.h"
+#include "base/yrutil.h"
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -20,14 +20,6 @@ static wchar_t *wide(const char *s) {
     return w;
 }
 
-int yr_mkdir(const char *path) {
-    wchar_t *w = wide(path);
-    if (!w) return -1;
-    BOOL ok = CreateDirectoryW(w, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
-    free(w);
-    return ok ? 0 : -1;
-}
-
 FILE *yr_fopen(const char *path, const char *mode) {
     wchar_t *w = wide(path), *m = wide(mode);
     FILE *f = w && m ? _wfopen(w, m) : NULL;
@@ -36,27 +28,12 @@ FILE *yr_fopen(const char *path, const char *mode) {
     return f;
 }
 
-int yr_rename(const char *from, const char *to) {
-    wchar_t *a = wide(from), *b = wide(to);
-    BOOL ok = a && b && MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING);
-    free(a);
-    free(b);
-    return ok ? 0 : -1;
-}
-
 int yr_chmod_private(const char *path) { (void)path; return 0; }
-
-int yr_exists(const char *path) {
-    wchar_t *w = wide(path);
-    DWORD a = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
-    free(w);
-    return a != INVALID_FILE_ATTRIBUTES;
-}
 
 int yr_copy_tree(const char *from, const char *to, int overwrite) {
     if (yr_mkdir(to) != 0) return -1;
     char pat[1200];
-    yr_snprintf(pat, sizeof pat, "%s\\*", from);
+    yb_snprintf(pat, sizeof pat, "%s\\*", from);
     wchar_t *wp = wide(pat);
     WIN32_FIND_DATAW fd;
     HANDLE h = wp ? FindFirstFileW(wp, &fd) : INVALID_HANDLE_VALUE;
@@ -69,8 +46,8 @@ int yr_copy_tree(const char *from, const char *to, int overwrite) {
         char name[600];
         if (!WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, name, sizeof name, NULL, NULL)) { rc = -1; continue; }
         char a[1200], b[1200];
-        yr_snprintf(a, sizeof a, "%s\\%s", from, name);
-        yr_snprintf(b, sizeof b, "%s\\%s", to, name);
+        yb_snprintf(a, sizeof a, "%s\\%s", from, name);
+        yb_snprintf(b, sizeof b, "%s\\%s", to, name);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (yr_copy_tree(a, b, overwrite) != 0) rc = -1; continue; }
         wchar_t *wa = wide(a), *wb = wide(b);
         if (!wa || !wb || !CopyFileW(wa, wb, overwrite ? FALSE : TRUE)) {
@@ -110,18 +87,11 @@ long long yr_file_size(const char *path) {
     return ok ? (long long)(((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow) : -1;
 }
 
-int yr_remove(const char *path) {
-    wchar_t *w = wide(path);
-    BOOL ok = w && DeleteFileW(w);
-    free(w);
-    return ok ? 0 : -1;
-}
-
 void yr_downloads_dir(char *out, size_t cap) {
     /* (a service's session process is SYSTEM: its own profile is no person's; the public one then) */
     const char *u = getenv("USERPROFILE"), *pub = getenv("PUBLIC");
     bool system = u && strstr(u, "systemprofile");
-    yr_snprintf(out, cap, "%s\\Downloads", system && pub ? pub : u ? u : "C:\\Users\\Public");
+    yb_snprintf(out, cap, "%s\\Downloads", system && pub ? pub : u ? u : "C:\\Users\\Public");
 }
 
 static bool admin_sid(PSID s) {

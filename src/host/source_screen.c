@@ -1,6 +1,6 @@
 /* The screen as the host engine's source (host.h's yr_source over os/capture.h). */
 #include "host/source.h"
-#include "base/util.h"
+#include "base/yrutil.h"
 #include "os/capture.h"
 
 #include <stdlib.h>
@@ -60,8 +60,8 @@ static void s_size(yr_source *s, uint16_t *w, uint16_t *h) {
 }
 
 yr_source *yr_source_screen(void) {
-    yr_source *s = yr_calloc(1, sizeof *s);
-    s->impl = yr_calloc(1, sizeof(screen));
+    yr_source *s = yb_calloc(1, sizeof *s);
+    s->impl = yb_calloc(1, sizeof(screen));
     s->start = s_start;
     s->resize = s_resize;
     s->stop = s_stop;
