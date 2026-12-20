@@ -12,6 +12,7 @@
 #include <cuikit/kit.h>   /* (before app.h: see `small` below) */
 #include "app/app.h"
 #include "base/util.h"
+#include "base/keys.h"
 #include "os/capture.h"
 #include "os/inject.h"
 #include "os/proc.h"
@@ -607,6 +608,20 @@ static void toolbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w)
                 }
             }
         }
+        if (c->state == YR_VS_LIVE && c->v && c->view.control && !narrow) {   /* (the key mapping's preset; its own keys: the page) */
+            static const str_id kn[YR_KM_PRESETS] = { STR_KM_PHYSICAL, STR_KM_AUTO, STR_KM_CTRL_CMD, STR_KM_ALT_CMD };
+            static const str_id kd[YR_KM_PRESETS] = { STR_KM_PHYSICAL_D, STR_KM_AUTO_D, STR_KM_CTRL_CMD_D, STR_KM_ALT_CMD_D };
+            int p = A.keymap.preset < YR_KM_PRESETS ? A.keymap.preset : 0;
+            kit_dropdown(ui, "keymap", .label = S(kn[p]), .icon = CUI_ICON_KEYBOARD, .tip = S(STR_KM_TIP), .width = 300) {
+                for (int i = 0; i < YR_KM_PRESETS; i++)
+                    if (kit_menu_item(ui, S(kn[i]), .checked = i == p, .shortcut = S(kd[i])) && i != p) {
+                        A.keymap.preset = (uint8_t)i;
+                        app_keymap_save();
+                    }
+                kit_menu_separator(ui);
+                if (kit_menu_item(ui, S(STR_KM_CUSTOM), .icon = CUI_ICON_SETTINGS)) A.page = PAGE_ME;
+            }
+        }
         if (c->state == YR_VS_LIVE && c->v && !narrow) {   /* (P1: what gives way when the network is short) */
             static const str_id qn[3] = { STR_Q_SMOOTH, STR_Q_SHARP, STR_Q_ORIGINAL };
             static const str_id qd[3] = { STR_Q_SMOOTH_D, STR_Q_SHARP_D, STR_Q_ORIGINAL_D };
@@ -972,6 +987,52 @@ static void me_page(cui_ctx *ui) {
                             app_admin(ADMIN_INSTALL);
                         kit_setting_end(ui);
                     }
+                }
+                kit_section(ui, S(STR_SEC_KEYS)) {   /* (the key mapping: a preset, then the person's own keys first) */
+                    static const str_id kn[YR_KM_PRESETS] = { STR_KM_PHYSICAL, STR_KM_AUTO, STR_KM_CTRL_CMD, STR_KM_ALT_CMD };
+                    int p = A.keymap.preset < YR_KM_PRESETS ? A.keymap.preset : 0;
+                    kit_setting_begin_ex(ui, "km-preset", S(STR_KM_PRESET), &(kit_setting_opts){ .description = S(STR_KM_PRESET_DESC) });
+                    cui_box(ui, .width = CUI_PX(200)) kit_select_field(ui, "km-preset-f", S(kn[p])) {
+                        for (int i = 0; i < YR_KM_PRESETS; i++)
+                            if (kit_menu_item(ui, S(kn[i]), .checked = i == p) && i != p) { A.keymap.preset = (uint8_t)i; app_keymap_save(); }
+                    }
+                    kit_setting_end(ui);
+#ifdef __APPLE__
+                    const bool mac = true;
+#else
+                    const bool mac = false;
+#endif
+                    int del = -1;
+                    for (int i = 0; i < A.keymap.n; i++) {
+                        char a[48], b[48], row[120], id[24];
+                        yr_hid_name(A.keymap.from[i], mac, a, sizeof a);
+                        yr_hid_name(A.keymap.to[i], mac, b, sizeof b);
+                        yr_snprintf(row, sizeof row, "%s  →  %s", a, b);
+                        yr_snprintf(id, sizeof id, "km-%d", i);
+                        kit_setting_begin_ex(ui, id, row, &(kit_setting_opts){ 0 });
+                        yr_snprintf(id, sizeof id, "km-x-%d", i);
+                        if (kit_button(ui, id, S(STR_REMOVE), KIT_BUTTON_GHOST, true)) del = i;
+                        kit_setting_end(ui);
+                    }
+                    if (del >= 0) { yr_keymap_remove(&A.keymap, del); app_keymap_save(); }
+                    if (!A.keymap.n && !A.km_capture) kit_setting_empty(ui, S(STR_KM_NONE));
+                    char wait[160] = "";
+                    if (A.km_capture == 2) {
+                        char a[48];
+                        yr_hid_name(A.km_from, mac, a, sizeof a);
+                        yr_snprintf(wait, sizeof wait, S(STR_KM_WAIT_TO), a);
+                    }
+                    kit_setting_begin_ex(ui, "km-add", S(STR_KM_ADD_LABEL), &(kit_setting_opts){
+                        .description = A.km_capture == 1 ? S(STR_KM_WAIT_FROM) : A.km_capture == 2 ? wait : S(STR_KM_ADD_DESC) });
+                    if (A.km_capture) {
+                        if (kit_button(ui, "km-cancel", S(STR_CANCEL), KIT_BUTTON_GHOST, true)) A.km_capture = 0;
+                    } else if (kit_button(ui, "km-rec", S(STR_KM_ADD), KIT_BUTTON_NEUTRAL, A.keymap.n < YR_KEYMAP_MAX)) A.km_capture = 1;
+                    kit_setting_end(ui);
+#ifdef _WIN32
+                    kit_section_note(ui, S(STR_KM_SYS_WIN));
+#elif defined(__APPLE__)
+                    kit_section_note(ui, A.keygrab ? S(STR_KM_SYS_MAC) : S(STR_KM_SYS_NO));
+#endif
                 }
                 kit_section(ui, S(STR_SEC_TRUSTED)) {   /* (plans/08 Y5: those let in without asking) */
                     uv_mutex_lock(&A.prompt_lock);

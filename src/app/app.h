@@ -140,7 +140,11 @@ typedef struct {
     bool remember;                  /* the form's "remember the access password" */
     bool ask_trust;                 /* the prompt's "don't ask this device again" */
     bool sidebar;
-    bool stats_corner;            /* the connection's details drawn in the picture's bottom right (a click on the status chip) */
+    bool stats_corner;
+    yr_keymap keymap;             /* <data>/keymap.txt: what a key here is sent as (the settings' key mapping) */
+    int km_capture;               /* the settings recording a pair: 1 the key to change, 2 what it is sent as; 0 not */
+    uint16_t km_from;
+    bool keygrab;                 /* the system's shortcuts go to the remote too (os/keygrab.h started)*/            /* the connection's details drawn in the picture's bottom right (a click on the status chip) */
     cui_app *app;
 } yr_app;
 
@@ -170,7 +174,8 @@ void app_service_follow(void);                 /* the UI thread, each frame: A.b
 const char *app_saved_pw(const char *target);  /* the access password remembered for it, NULL none */
 void app_saved_note(conn_ui *c);               /* the UI thread: c went live; its password remembered when asked */
 
-void app_copy_text(const char *text);          /* onto the clipboard (not sent to the other side as a change of ours) */
+void app_copy_text(const char *text);
+void app_keymap_save(void);                     /* A.keymap into <data>/keymap.txt */          /* onto the clipboard (not sent to the other side as a change of ours) */
 
 /* tray.c: the tray icon beside the window */
 void app_tray_init(void);

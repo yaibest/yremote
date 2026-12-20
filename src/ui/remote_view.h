@@ -6,6 +6,7 @@
 #define YR_REMOTE_VIEW_H
 
 #include "viewer/viewer.h"
+#include "proto/keymap.h"
 
 #include <cui/cui.h>
 #include <uv.h>
@@ -38,6 +39,8 @@ typedef struct {
     bool view_only;           /* this side only watches (the toolbar's View): no input sent, the picture never takes the keys
                                * (the welcome's grant holds what the host allows) */
     cui_color ring;           /* the ring round the picture while it has the keys (the theme's accent; alpha 0 none) */
+    const yr_keymap *keymap;   /* (the app's) what a key here is sent as; NULL as it is */
+    uint8_t host_os;          /* proto/caps.h's YR_OS_*, from the welcome (the key mapping's "auto") */
     cui_rect last_rect;       /* where the picture was drawn last frame (window coordinates; w 0 none) */
     uint8_t display;
     uint16_t last_x, last_y;
@@ -46,7 +49,9 @@ typedef struct {
 } yr_remote_view;
 
 /* a key from CUI's key hook (cui_app_set_key_hook): true when it went to the other computer */
-bool yr_remote_view_key(yr_remote_view *v, int code, bool down);   /* code: macOS's key code, Windows' scan code */
+bool yr_remote_view_key(yr_remote_view *v, int code, bool down);
+/* the HID usage of this system's key code (as yr_remote_view_key reads it), 0 none */
+uint16_t yr_remote_view_usage(int code);   /* code: macOS's key code, Windows' scan code */
 /* everything held: up (focus lost, a page change) */
 void yr_remote_view_release(yr_remote_view *v);
 

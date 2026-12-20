@@ -22,6 +22,7 @@
 #include "os/proc.h"
 #include "os/svc.h"
 #include "os/admin.h"
+#include "os/keygrab.h"
 #include "app/app.h"
 #include "os/capture.h"
 #include "os/http.h"
@@ -275,6 +276,12 @@ static void data_dir(void) {
         if (ln > 0) yr_saved_parse(lj, (size_t)ln, A.saved, SAVED_MAX, &A.nsaved);
         memset(lj, 0, sizeof lj);
     }
+    {   /* the key mapping (its parser takes any bytes: fuzz_keymap) */
+        static char km[YR_KEYMAP_FILE_MAX + 1];
+        yr_keymap_init(&A.keymap);
+        long kn = file_get("keymap.txt", km, sizeof km);
+        if (kn > 0) yr_keymap_parse(km, (size_t)kn, &A.keymap);
+    }
     static char json[YR_RECENT_FILE_MAX + 1];
     long n = file_get("recent.json", json, sizeof json);
     if (n > 0) yr_recent_parse(json, (size_t)n, &A.recent);
@@ -416,6 +423,7 @@ static void conn_welcome(void *u, const yr_welcome *w) {
     c->view.control = (w->grant & YR_PERM_CONTROL) != 0;
     c->codec = w->codec;
     c->chroma = w->chroma;
+    c->view.host_os = w->os;   /* (the key mapping's "auto": a byte, read by the UI thread) */
     uv_mutex_lock(&A.prompt_lock);   /* (the UI reads the name: libnpf's thread writes it once) */
     if (w->name[0]) yr_snprintf(c->name, sizeof c->name, "%s", w->name);
     uv_mutex_unlock(&A.prompt_lock);
@@ -448,9 +456,18 @@ static void conn_state(void *u, int st, const char *why) {
     yr_wake_ui();
 }
 
-/* CUI's key hook: keys go to the computer in front while its picture has the focus */
-static bool on_key(void *u, int code, bool down, int mods) {
-    (void)u;
+/* a key here (CUI's key hook, or the grab: os/keygrab.h, the system's shortcuts too): the settings recording a pair,
+ * else the computer in front while its picture has the focus */
+static bool app_key(int code, bool down, int mods) {
+    if (A.km_capture) {   /* (the settings' "record": the key to change, then what it is sent as; every key taken) */
+        uint16_t u = yr_remote_view_usage(code);
+        if (down && u) {
+            if (A.km_capture == 1) { A.km_from = u; A.km_capture = 2; }
+            else { if (yr_keymap_add(&A.keymap, A.km_from, u)) app_keymap_save(); A.km_capture = 0; }
+            yr_wake_ui();
+        }
+        return true;
+    }
     /* (Control-Option-Command, all three down: the keys come back here; input.md "快捷键直通") */
     if ((mods & (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER)) == (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER) && down) {
         if (A.front >= 0 && A.conns[A.front].used && A.conns[A.front].view.focused) {
@@ -461,6 +478,29 @@ static bool on_key(void *u, int code, bool down, int mods) {
     }
     if (A.front < 0 || !A.conns[A.front].used) return false;
     return yr_remote_view_key(&A.conns[A.front].view, code, down);
+}
+
+static bool on_key(void *u, int code, bool down, int mods) { (void)u; return app_key(code, down, mods); }
+static bool on_grab(void *u, int code, bool down, int mods) { (void)u; return app_key(code, down, mods); }
+
+void app_keymap_save(void) {
+    char t[YR_KEYMAP_FILE_MAX];
+    size_t n = yr_keymap_write(&A.keymap, t, sizeof t);
+    if (n) file_put("keymap.txt", t, false);
+}
+
+/* each frame: the grab on while the front computer's picture has the keys (or the settings record a pair); macOS:
+ * started once Accessibility is there (asked on the page) */
+static void keygrab_follow(void) {
+    static double tried;
+    double now = (double)yr_now_us() / 1e6;
+    if (!A.keygrab && now - tried > 3) { tried = now; A.keygrab = yr_keygrab_start(cui_app_native_window(A.app), on_grab, NULL); }
+    bool want = A.km_capture != 0;
+    if (A.front >= 0 && A.conns[A.front].used) {
+        const yr_remote_view *v = &A.conns[A.front].view;
+        want = want || (v->focused && v->control && !v->view_only);
+    }
+    yr_keygrab_set(want);
 }
 
 void app_front_set(int i) {
@@ -482,6 +522,7 @@ void app_connect(void) {
     conn_ui *c = &A.conns[slot];
     memset(c, 0, sizeof *c);
     yr_remote_view_init(&c->view);
+    c->view.keymap = &A.keymap;
     c->used = true;
     yr_snprintf(c->name, sizeof c->name, "%s", A.target);
     yr_snprintf(c->target, sizeof c->target, "%s", A.target);
@@ -1517,6 +1558,7 @@ int main(int argc, char **argv) {
             if (test_step == 84) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
         }
         app_service_follow();
+        keygrab_follow();
         {   /* a viewer's prompt just opened: the window in front (also from the tray or the Dock), the system's eye on it */
             static bool asked;
             uv_mutex_lock(&A.prompt_lock);
@@ -1591,6 +1633,7 @@ int main(int argc, char **argv) {
     app_hosting_set(false);
     if (A.svc) yr_node_close(A.svc);
     app_tray_close();
+    yr_keygrab_stop();
     cui_app_destroy(app);
     return 0;
 }

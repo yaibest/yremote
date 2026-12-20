@@ -728,6 +728,7 @@ static void decide_run(void *arg) {
     yr_snprintf(wl.name, sizeof wl.name, "%s", h->cfg.name ? h->cfg.name : "");
     wl.grant = grant;
     wl.codec = c->codec;
+    wl.os = YR_OS_HERE;
     wl.chroma = c->chroma;
     wl.ndisplays = h->src->displays(h->src, wl.displays, YR_DISPLAYS_MAX);
     uv_mutex_lock(&h->lock);   /* (the list this viewer knows; its display: the main one) */

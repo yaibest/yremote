@@ -1,5 +1,6 @@
 #include "unit.h"
 #include "proto/caps.h"
+#include "proto/keymap.h"
 #include "proto/frame.h"
 #include "proto/input.h"
 #include "proto/msg.h"
@@ -162,12 +163,14 @@ void test_proto_caps(void) {
     CHECK(yr_hello_parse(odd, strlen(odd), &h2));
     CHECK(h2.ndecode == 1 && h2.decode[0].w == 1920 && h2.want == YR_PERM_VIEW);   /* (bad ones dropped, sizes defaulted) */
     yr_welcome w = { 0 }, w2;
+    w.os = YR_OS_MAC;
     w.v = 1; w.grant = YR_PERM_VIEW; w.codec = YR_CODEC_HEVC; w.chroma = YR_CHROMA_420;
     w.displays[0] = (yr_display){ 0, 0, 0, 2560, 1600, 2, true };
     w.displays[1] = (yr_display){ 1, 2560, 0, 1920, 1080, 1, false };
     w.ndisplays = 2;
     CHECK(yr_welcome_json(&w, js, sizeof js) > 0 && yr_welcome_parse(js, strlen(js), &w2));
     CHECK(w2.ndisplays == 2 && w2.displays[1].x == 2560 && w2.displays[0].main && w2.codec == YR_CODEC_HEVC);
+    CHECK(w2.os == w.os);
     yr_view v = { 1, 1280, 720, YR_Q_ORIGINAL, true, true }, v2;
     CHECK(yr_view_json(&v, js, sizeof js) > 0 && yr_view_parse(js, strlen(js), &v2));
     CHECK(v2.display == 1 && v2.w == 1280 && v2.pause && v2.quality && v2.mode == YR_Q_ORIGINAL);
@@ -195,7 +198,37 @@ void test_proto_codec_pick(void) {
 
 #include "base/keys.h"
 
+static void keymap_checks(void) {
+    yr_keymap km;
+    yr_keymap_init(&km);
+    CHECK_EQ(yr_keymap_apply(&km, 0xe0, YR_OS_WINDOWS, YR_OS_MAC), 0xe0);        /* (as they are) */
+    km.preset = YR_KM_AUTO;
+    CHECK_EQ(yr_keymap_apply(&km, 0xe0, YR_OS_WINDOWS, YR_OS_MAC), 0xe3);        /* Ctrl here: Command there */
+    CHECK_EQ(yr_keymap_apply(&km, 0xe3, YR_OS_WINDOWS, YR_OS_MAC), 0xe0);
+    CHECK_EQ(yr_keymap_apply(&km, 0xe4, YR_OS_MAC, YR_OS_WINDOWS), 0xe7);        /* (both ways, right side too) */
+    CHECK_EQ(yr_keymap_apply(&km, 0xe0, YR_OS_MAC, YR_OS_MAC), 0xe0);            /* (same system: as they are) */
+    CHECK_EQ(yr_keymap_apply(&km, 0xe0, YR_OS_WINDOWS, YR_OS_UNKNOWN), 0xe0);    /* (an older host: no guess) */
+    km.preset = YR_KM_ALT_CMD;
+    CHECK_EQ(yr_keymap_apply(&km, 0xe2, YR_OS_WINDOWS, YR_OS_MAC), 0xe3);
+    CHECK_EQ(yr_keymap_apply(&km, 0xe0, YR_OS_WINDOWS, YR_OS_MAC), 0xe0);
+    CHECK(yr_keymap_add(&km, 0x39, 0xe0));                                       /* Caps Lock as Ctrl: before the preset */
+    CHECK_EQ(yr_keymap_apply(&km, 0x39, YR_OS_WINDOWS, YR_OS_MAC), 0xe0);
+    CHECK(yr_keymap_add(&km, 0x39, 0x29));                                       /* (the same key again: replaced) */
+    CHECK_EQ(km.n, 1);
+    char t[512];
+    size_t n = yr_keymap_write(&km, t, sizeof t);
+    yr_keymap k2;
+    yr_keymap_init(&k2);
+    CHECK(n > 0 && yr_keymap_parse(t, n, &k2));
+    CHECK(k2.preset == YR_KM_ALT_CMD && k2.n == 1 && k2.from[0] == 0x39 && k2.to[0] == 0x29);
+    yr_keymap_remove(&k2, 0);
+    CHECK_EQ(k2.n, 0);
+    yr_keymap_init(&k2);
+    CHECK(!yr_keymap_parse("preset 7\nmap 0 4\nmap 123456 1\n", 31, &k2) && k2.n == 0 && k2.preset == 0);
+}
+
 void test_proto_keys(void) {
+    keymap_checks();
     CHECK_EQ(yr_hid_from_mac(0), 0x04);        /* a */
     CHECK_EQ(yr_hid_from_mac(36), 0x28);       /* return */
     CHECK_EQ(yr_hid_from_mac(55), 0xe3);       /* left command = left GUI */

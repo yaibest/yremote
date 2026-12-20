@@ -4,6 +4,7 @@
 
 #include "base/util.h"
 #include "base/codec.h"
+#include "proto/caps.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -197,14 +198,19 @@ void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float hei
     }
 }
 
+uint16_t yr_remote_view_usage(int code) {
+#ifdef _WIN32
+    return yr_hid_from_win(code);   /* (CUI's key hook and the grab on Windows: the scan code) */
+#else
+    return yr_hid_from_mac(code);
+#endif
+}
+
 bool yr_remote_view_key(yr_remote_view *v, int code, bool down) {
     if (!v->v || !v->control || v->view_only || !v->focused) return false;
-#ifdef _WIN32
-    uint16_t usage = yr_hid_from_win(code);   /* (CUI's key hook on Windows: the scan code) */
-#else
-    uint16_t usage = yr_hid_from_mac(code);
-#endif
+    uint16_t usage = yr_remote_view_usage(code);
     if (!usage) return false;
+    if (v->keymap) usage = yr_keymap_apply(v->keymap, usage, YR_OS_HERE, v->host_os);   /* (the person's key mapping) */
     yr_input e = { 0 };
     e.type = YR_IN_KEY;
     e.usage = usage;

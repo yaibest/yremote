@@ -52,7 +52,17 @@ typedef struct {
     uint8_t codec, chroma;
     yr_display displays[YR_DISPLAYS_MAX];
     int ndisplays;
+    uint8_t os;               /* the host's system (YR_OS_*): the key mapping's "auto" (Ctrl and Command across systems) */
 } yr_welcome;
+
+enum { YR_OS_UNKNOWN = 0, YR_OS_MAC = 1, YR_OS_WINDOWS = 2, YR_OS_LINUX = 3 };
+#if defined(__APPLE__)
+#define YR_OS_HERE YR_OS_MAC
+#elif defined(_WIN32)
+#define YR_OS_HERE YR_OS_WINDOWS
+#else
+#define YR_OS_HERE YR_OS_LINUX
+#endif
 
 /* the picture's quality, as the viewer's toolbar asks (P1, research/yremote-画质优化分析.html) */
 enum { YR_Q_SMOOTH = 0, YR_Q_SHARP = 1, YR_Q_ORIGINAL = 2 };
