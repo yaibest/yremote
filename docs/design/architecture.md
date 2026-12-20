@@ -58,7 +58,7 @@
 | 依赖 | 来源 | 用途 |
 |---|---|---|
 | CUI | submodule `third_party/cui`（`yaibest/CUI` 的 `yaibest` 分支） | 界面、渲染 |
-| cui-kit | submodule `third_party/cui-kit`（`yaibest/cui-kit`，ycode 抽出来的组件和布局） | 界面组件（界面换上它见 B4） |
+| YKit | submodule `third_party/ykit`（`yaibest/ykit`，ycode 抽出来的组件和布局） | 界面组件（界面换上它见 B4） |
 | libnpf | submodule `third_party/libnpf`（`yaibest/libnpf` 的 `yaibest` 分支，含 ycode 的补丁） | 会话、打洞、中转、加密 |
 | libuv | vendored `third_party/libuv`（v1.53.0，和 ycode 的同一份，带它的两处 Windows 改动） | 服务和会话进程的事件循环、管道、子进程 |
 | yyjson | vendored `third_party/yyjson`（0.13.0，和 ycode 的同一份） | 控制消息里的 JSON 部分（能力、显示器列表） |
@@ -67,7 +67,7 @@
 | libvpx（BSD）、dav1d（BSD） | 以后 vendor | 软件编解码兜底（`video.md`） |
 | NVENC、AMF、oneVPL 的头文件 | vendor 头文件，运行库检测到才用 | Windows 硬件编码；各自的 LICENSE 接入前核实 |
 
-CUI、cui-kit、libnpf 和 ycode 共用同一个 fork：在 submodule 里改、推到 fork，两边各提交一次新指针（规矩见 `CLAUDE.md` 的“语言与依赖”）。
+CUI、YKit、libnpf 和 ycode 共用同一个 fork：在 submodule 里改、推到 fork，两边各提交一次新指针（规矩见 `CLAUDE.md` 的“语言与依赖”）。
 
 ## 线程
 

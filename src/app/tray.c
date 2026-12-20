@@ -1,4 +1,4 @@
-/* YRemote's tray icon (cuikit/tray.h, beside the window): this computer's state at a glance and the few things done
+/* YRemote's tray icon (ykit/tray.h, beside the window): this computer's state at a glance and the few things done
  * without the window. Closing the window leaves YRemote here (it can still be connected to); "Quit" ends it. The menu
  * is built when it opens; the icon gets a dot while someone is connected to this computer. YREMOTE_NO_TRAY: none. */
 #include "app/app.h"
@@ -6,7 +6,7 @@
 #include "os/time.h"
 #include "ui/strings.h"
 
-#include <cuikit/tray.h>
+#include <ykit/tray.h>
 
 #include <stdio.h>
 #include <stdlib.h>

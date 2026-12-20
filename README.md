@@ -11,7 +11,7 @@ on someone: [`docs/blockers.md`](docs/blockers.md).
 
 Build: `make` (debug) or `make release`; tests: `make test`; packages: `make package`, signed with this Mac's certificate
 `make package-signed`, Windows `make package-win` ([`docs/packaging.md`](docs/packaging.md); `make help` lists all).
-After cloning: `git submodule update --init` (CUI, cui-kit and libnpf are submodules; libuv, yyjson and Monocypher are vendored, as in ycode).
+After cloning: `git submodule update --init` (CUI, YKit and libnpf are submodules; libuv, yyjson and Monocypher are vendored, as in ycode).
 
 ## License
 

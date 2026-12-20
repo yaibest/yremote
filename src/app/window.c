@@ -1,4 +1,4 @@
-/* The window (docs/design/app.md, research/yremote-界面设计.html): cui-kit's parts on its theme, ycode's family.
+/* The window (docs/design/app.md, research/yremote-界面设计.html): ykit's parts on its theme, ycode's family.
  *
  *   the frame         two cards on the frame's color: the sidebar (it folds away, ⌘⇧S) and the content page
  *   the sidebar       this computer's card (taking connections, its address and key, who is connected), a new
@@ -8,8 +8,8 @@
  *                     (taking connections, unattended, macOS permissions)
  *   the prompt        a viewer asking: what it may do, as boxes (see, control, sound first: decisions A3), a countdown
  *
- * Views use cui-kit; CUI directly only for layout and canvases (cui-kit's rule). Words: S(STR_*). */
-#include <cuikit/kit.h>   /* (before app.h: see `small` below) */
+ * Views use ykit; CUI directly only for layout and canvases (ykit's rule). Words: S(STR_*). */
+#include <ykit/kit.h>   /* (before app.h: see `small` below) */
 #include "app/app.h"
 #include "base/util.h"
 #include "base/keys.h"
@@ -23,17 +23,17 @@
 #include "service/conf.h"
 #include "ui/strings.h"
 
-#include <cuikit/kit.h>
-#include <cuikit/look.h>
-#include <cuikit/metrics.h>
-#include <cuikit/split.h>
+#include <ykit/kit.h>
+#include <ykit/look.h>
+#include <ykit/metrics.h>
+#include <ykit/split.h>
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-/* (Windows: rpcndr.h, through uv.h and windows.h, makes `small` a macro; cui-kit's kit_text_opts has a field of that
+/* (Windows: rpcndr.h, through uv.h and windows.h, makes `small` a macro; ykit's kit_text_opts has a field of that
  * name. The kit's headers come first here (their own include of kit.h sees no macro when uv.h came later)) */
 #ifdef small
 #undef small
@@ -42,7 +42,7 @@
 #define SIDE_W 264.0f         /* the sidebar's card */
 #define FORM_W 440.0f         /* the connect form */
 #define PAGE_W 660.0f         /* this computer's page */
-#define BAR_H UI_TOP_BAR      /* the toolbar over a picture (the cards' first row) */
+#define BAR_H KIT_TOP_BAR      /* the toolbar over a picture (the cards' first row) */
 #define ROW_H 44.0f           /* a computer's row: its name and a line under it */
 #define TILE_H 66.0f
 #define HINT_S 3.0            /* the keyboard hint shows this long after the picture takes the keys */
@@ -52,8 +52,8 @@
 /* ---- small painted parts ---- */
 
 static cui_color tone(int t) {   /* a state's dot: 0 none, 1 good, 2 a warning, 3 off */
-    const yc_palette *p = ui_pal();
-    return t == 1 ? ui_c(p->git[YC_GIT_ADDED]) : t == 2 ? ui_c(p->warning) : t == 3 ? ui_c(p->text_dim) : CUI_RGBA(0);
+    const kit_palette *p = kit_pal();
+    return t == 1 ? kit_c(p->git[KIT_GIT_ADDED]) : t == 2 ? kit_c(p->warning) : t == 3 ? kit_c(p->text_dim) : CUI_RGBA(0);
 }
 
 typedef struct { int tone; } dot_paint;
@@ -88,7 +88,7 @@ static void dot(cui_ctx *ui, const char *id, int t) {
 /* a CUI icon in the muted color, 16 in a 20 square */
 typedef struct { const char *icon; } icon_paint;
 static void paint_icon(cui_ctx *ui, cui_rect r, void *u) {
-    cui_draw_icon(ui, ((const icon_paint *)u)->icon, r, 16, ui_c(ui_pal()->text_muted));
+    cui_draw_icon(ui, ((const icon_paint *)u)->icon, r, 16, kit_c(kit_pal()->text_muted));
 }
 static void icon(cui_ctx *ui, const char *id, const char *name) {
     icon_paint ip = { name };
@@ -99,8 +99,8 @@ static void icon(cui_ctx *ui, const char *id, const char *name) {
 typedef struct { char text[40]; float size; } key_paint;
 static void paint_key(cui_ctx *ui, cui_rect r, void *u) {
     const key_paint *k = u;
-    cui_draw_text(ui, CUI_FONT_MONO, k->size, (cui_vec2){ r.x, ui_text_top(ui, CUI_FONT_MONO, k->size, r.y, r.h) },
-                  ui_c(ui_pal()->text), k->text, -1);
+    cui_draw_text(ui, CUI_FONT_MONO, k->size, (cui_vec2){ r.x, kit_text_top(ui, CUI_FONT_MONO, k->size, r.y, r.h) },
+                  kit_c(kit_pal()->text), k->text, -1);
 }
 static void key_text(cui_ctx *ui, const char *id, const char *key, float size) {
     key_paint k;
@@ -126,35 +126,35 @@ typedef struct {
 
 static void paint_row(cui_ctx *ui, cui_rect r, void *u) {
     const row_paint *w = u;
-    const yc_palette *p = ui_pal();
+    const kit_palette *p = kit_pal();
     kit_item_band(ui, r, w->selected, true, w->hovered);
     float x = r.x + 10;
-    cui_draw_icon(ui, w->icon, (cui_rect){ x, r.y, 18, r.h }, 16, ui_c(w->selected ? p->accent : p->text_muted));
+    cui_draw_icon(ui, w->icon, (cui_rect){ x, r.y, 18, r.h }, 16, kit_c(w->selected ? p->accent : p->text_muted));
     x += 28;
     float right = r.x + r.w - 10;
     if (w->note[0]) {
-        float nw = cui_measure_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, w->note, -1).width;
-        cui_draw_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, (cui_vec2){ right - nw, ui_text_top(ui, CUI_FONT_BODY, UI_FONT_SMALL, r.y, r.h) },
-                      ui_c(p->text_dim), w->note, -1);
+        float nw = cui_measure_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, w->note, -1).width;
+        cui_draw_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, (cui_vec2){ right - nw, kit_text_top(ui, CUI_FONT_BODY, KIT_FONT_SMALL, r.y, r.h) },
+                      kit_c(p->text_dim), w->note, -1);
         right -= nw + 8;
     }
     char fit[160];
-    ui_fit_text(ui, CUI_FONT_MEDIUM, UI_FONT, w->name, right - x, false, fit, sizeof fit);
-    cui_draw_text(ui, CUI_FONT_MEDIUM, UI_FONT, (cui_vec2){ x, ui_text_top(ui, CUI_FONT_MEDIUM, UI_FONT, r.y + 3, 20) }, ui_c(p->text), fit, -1);
+    kit_fit_text(ui, CUI_FONT_MEDIUM, KIT_FONT, w->name, right - x, false, fit, sizeof fit);
+    cui_draw_text(ui, CUI_FONT_MEDIUM, KIT_FONT, (cui_vec2){ x, kit_text_top(ui, CUI_FONT_MEDIUM, KIT_FONT, r.y + 3, 20) }, kit_c(p->text), fit, -1);
     float sx = x;
     if (w->tone) {
         float cy = r.y + 31;
         cui_draw_rect(ui, (cui_rect){ sx, cy - 3, 6, 6 }, CUI_CORNERS(3), tone(w->tone));
         sx += 11;
     }
-    ui_fit_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, w->sub, right - sx, false, fit, sizeof fit);
-    cui_draw_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, (cui_vec2){ sx, ui_text_top(ui, CUI_FONT_BODY, UI_FONT_SMALL, r.y + 21, 20) },
-                  ui_c(p->text_muted), fit, -1);
+    kit_fit_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, w->sub, right - sx, false, fit, sizeof fit);
+    cui_draw_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, (cui_vec2){ sx, kit_text_top(ui, CUI_FONT_BODY, KIT_FONT_SMALL, r.y + 21, 20) },
+                  kit_c(p->text_muted), fit, -1);
 }
 
 static bool row(cui_ctx *ui, const char *id, row_paint *w) {
-    w->hovered = ui_hovering(ui, id);
-    return ui_painted(ui, id, CUI_FILL, CUI_PX(ROW_H), paint_row, w, sizeof *w).clicked;
+    w->hovered = kit_hovering(ui, id);
+    return kit_painted(ui, id, CUI_FILL, CUI_PX(ROW_H), paint_row, w, sizeof *w).clicked;
 }
 
 /* a small dim heading over the sidebar's lists, with a count */
@@ -230,8 +230,8 @@ static void recent_pick(cui_ctx *ui, int i) {
 /* ---- the sidebar ---- */
 
 static void me_card(cui_ctx *ui) {
-    const yc_palette *p = ui_pal();
-    cui_column(ui, .width = CUI_FILL, .pad = 10, .gap = 2, .radius = 9, .bg = ui_c(p->group_bg), .border = 1, .border_color = ui_c(p->border)) {
+    const kit_palette *p = kit_pal();
+    cui_column(ui, .width = CUI_FILL, .pad = 10, .gap = 2, .radius = 9, .bg = kit_c(p->group_bg), .border = 1, .border_color = kit_c(p->border)) {
         char title[200];
         yr_snprintf(title, sizeof title, S(STR_ME_TITLE), A.name);
         cui_row(ui, .width = CUI_FILL, .gap = 6, .align = CUI_ALIGN_CENTER) {
@@ -369,10 +369,10 @@ static void my_devices(cui_ctx *ui) {
 }
 
 static void sidebar(cui_ctx *ui) {
-    const yc_palette *p = ui_pal();
+    const kit_palette *p = kit_pal();
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad_x = 8, .pad_bottom = 8) {
         /* the first row: the window's buttons (macOS: drawn by the system over this card), the empty part moves the window */
-        cui_row(ui, .width = CUI_FILL, .height = CUI_PX(UI_TOP_BAR), .align = CUI_ALIGN_CENTER) {
+        cui_row(ui, .width = CUI_FILL, .height = CUI_PX(KIT_TOP_BAR), .align = CUI_ALIGN_CENTER) {
             cui_canvas_result r = cui_canvas(ui, "side-drag", CUI_FILL, CUI_FILL, NULL, NULL, 0);
             if (r.pressed) cui_app_drag_window(NULL);
             if (kit_icon_button(ui, CUI_ICON_PANEL_LEFT, S(STR_HIDE_SIDEBAR))) A.sidebar = false;
@@ -439,9 +439,9 @@ static void home_page(cui_ctx *ui) {
                             w.icon = target_icon(A.recent.e[i].target);
                             char id[32];
                             yr_snprintf(id, sizeof id, "tile-%d", i);
-                            const yc_palette *p = ui_pal();
-                            cui_box(ui, .width = CUI_FILL, .pad = 4, .radius = 9, .bg = ui_c(p->popup_bg), .border = 1,
-                                    .border_color = ui_c(p->border)) {
+                            const kit_palette *p = kit_pal();
+                            cui_box(ui, .width = CUI_FILL, .pad = 4, .radius = 9, .bg = kit_c(p->popup_bg), .border = 1,
+                                    .border_color = kit_c(p->border)) {
                                 if (row(ui, id, &w)) recent_pick(ui, i);
                                 yr_snprintf(id, sizeof id, "tile-menu-%d", i);
                                 kit_context_menu(ui, id) if (kit_menu_item(ui, S(STR_FORGET), .icon = CUI_ICON_X)) forget = i;
@@ -462,19 +462,19 @@ static void home_page(cui_ctx *ui) {
 typedef struct { char text[160]; int tone; } chip_paint;
 static void paint_chip(cui_ctx *ui, cui_rect r, void *u) {
     const chip_paint *c = u;
-    const yc_palette *p = ui_pal();
-    cui_draw_rect_border(ui, r, CUI_CORNERS(r.h / 2), ui_c(p->group_bg), ui_c(p->border), 1);
+    const kit_palette *p = kit_pal();
+    cui_draw_rect_border(ui, r, CUI_CORNERS(r.h / 2), kit_c(p->group_bg), kit_c(p->border), 1);
     float x = r.x + 10;
     if (c->tone) { cui_draw_rect(ui, (cui_rect){ x, r.y + r.h / 2 - 3, 6, 6 }, CUI_CORNERS(3), tone(c->tone)); x += 11; }
-    cui_draw_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, (cui_vec2){ x, ui_text_top(ui, CUI_FONT_BODY, UI_FONT_SMALL, r.y, r.h) },
-                  ui_c(p->text_muted), c->text, -1);
+    cui_draw_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, (cui_vec2){ x, kit_text_top(ui, CUI_FONT_BODY, KIT_FONT_SMALL, r.y, r.h) },
+                  kit_c(p->text_muted), c->text, -1);
 }
 static cui_canvas_result chip(cui_ctx *ui, const char *id, const char *text, int t, float most) {
     chip_paint c;
     memset(&c, 0, sizeof c);
     yr_snprintf(c.text, sizeof c.text, "%s", text);
     c.tone = t;
-    float w = cui_measure_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, c.text, -1).width + 20 + (t ? 11 : 0);
+    float w = cui_measure_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, c.text, -1).width + 20 + (t ? 11 : 0);
     if (w > most) w = most;
     return cui_canvas(ui, id, CUI_PX(w), CUI_PX(24), paint_chip, &c, sizeof c);
 }
@@ -513,10 +513,10 @@ typedef struct { cui_rect pic; detail_row rows[DETAIL_ROWS]; int n; } corner_pai
 static void paint_corner(cui_ctx *ui, cui_rect win, void *u) {
     (void)win;
     const corner_paint *cp = u;
-    float kw = 0, vw = 0, lh = UI_FONT_SMALL + 6;
+    float kw = 0, vw = 0, lh = KIT_FONT_SMALL + 6;
     for (int i = 0; i < cp->n; i++) {
-        float a = cui_measure_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, cp->rows[i].k, -1).width;
-        float b = cui_measure_text(ui, CUI_FONT_MONO, UI_FONT_SMALL, cp->rows[i].v, -1).width;
+        float a = cui_measure_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, cp->rows[i].k, -1).width;
+        float b = cui_measure_text(ui, CUI_FONT_MONO, KIT_FONT_SMALL, cp->rows[i].v, -1).width;
         if (a > kw) kw = a;
         if (b > vw) vw = b;
     }
@@ -526,8 +526,8 @@ static void paint_corner(cui_ctx *ui, cui_rect win, void *u) {
     cui_draw_rect(ui, r, CUI_CORNERS(8), CUI_RGBA(0x2023297a));   /* (grey, see-through: the picture shows under it) */
     for (int i = 0; i < cp->n; i++) {
         float y = r.y + pad + lh * (float)i;
-        cui_draw_text(ui, CUI_FONT_BODY, UI_FONT_SMALL, (cui_vec2){ r.x + pad, y }, CUI_RGBA(0xc4c8d0e6), cp->rows[i].k, -1);
-        cui_draw_text(ui, CUI_FONT_MONO, UI_FONT_SMALL, (cui_vec2){ r.x + pad + kw + 14, y }, CUI_RGBA(0xeef0f4f0), cp->rows[i].v, -1);
+        cui_draw_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, (cui_vec2){ r.x + pad, y }, CUI_RGBA(0xc4c8d0e6), cp->rows[i].k, -1);
+        cui_draw_text(ui, CUI_FONT_MONO, KIT_FONT_SMALL, (cui_vec2){ r.x + pad + kw + 14, y }, CUI_RGBA(0xeef0f4f0), cp->rows[i].v, -1);
     }
 }
 
@@ -658,8 +658,8 @@ static void toolbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w)
 
 /* a card over the picture: a title, a line under it, a meter while something goes (pct < 0 none) */
 static void over_card(cui_ctx *ui, const char *title, const char *sub, int pct, float k) {
-    const yc_palette *p = ui_pal();
-    cui_column(ui, .width = CUI_PX(300), .pad = 12, .gap = 6, .radius = 10, .bg = ui_c(p->popup_bg), .border = 1, .border_color = ui_c(p->border),
+    const kit_palette *p = kit_pal();
+    cui_column(ui, .width = CUI_PX(300), .pad = 12, .gap = 6, .radius = 10, .bg = kit_c(p->popup_bg), .border = 1, .border_color = kit_c(p->border),
                .elevation = CUI_ELEVATION_FLOATING, .opacity = k > 0.01f ? k : 0.01f) {
         kit_text(ui, title, .medium = true, .nowrap = true);
         if (pct >= 0) {
@@ -681,7 +681,7 @@ static void conn_page(cui_ctx *ui, float w, float h) {
     kit_separator(ui);
     float sh = h - BAR_H - 1;
     c->view.dim = c->state != YR_VS_LIVE;
-    c->view.ring = ui_c(ui_pal()->accent);
+    c->view.ring = kit_c(kit_pal()->accent);
     /* the keyboard's hint: a while after the picture takes the keys */
     static bool was_focused;
     static double focus_t;
@@ -748,7 +748,7 @@ static void conn_page(cui_ctx *ui, float w, float h) {
                 uv_mutex_unlock(&A.prompt_lock);
                 yr_snprintf(t, sizeof t, S(STR_KEYS_REMOTE), nm, keys);
                 cui_row(ui, .pad_x = 12, .pad_y = 6, .radius = 14, .bg = CUI_RGBA(0x16181dd8), .opacity = hint_k)
-                    cui_text(ui, t, .color = CUI_RGBA(0xe6e8ecff), .size = UI_FONT_SMALL);
+                    cui_text(ui, t, .color = CUI_RGBA(0xe6e8ecff), .size = KIT_FONT_SMALL);
             }
         }
         if (file_k > 0) {
@@ -1155,7 +1155,7 @@ static void recent_note(void) {   /* (a connection first live: into the recent l
 }
 
 void app_window(cui_ctx *ui, float w, float h) {
-    const yc_palette *p = ui_pal();
+    const kit_palette *p = kit_pal();
     recent_note();
     uv_mutex_lock(&A.prompt_lock);
     bool fetched = A.W.fetched != NULL;
@@ -1173,18 +1173,18 @@ void app_window(cui_ctx *ui, float w, float h) {
     if (cui_shortcut(ui, CUI_MOD_PRIMARY | CUI_MOD_SHIFT, CUI_KEY_S)) A.sidebar = !A.sidebar;
     if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_N)) { A.page = PAGE_HOME; cui_request_component_focus(ui, cui_make_id(ui, "target")); }
     float k = kit_fold_progress(ui, "sidebar", A.sidebar);
-    float total = w - 2 * UI_MARGIN;
-    cui_box(ui, .width = CUI_PX(w), .height = CUI_PX(h), .bg = ui_c(p->frame_bg), .pad = UI_MARGIN) {
-        ui_split_begin(ui, &(ui_split_opts){ .box = { .id = "frame", .width = CUI_FILL, .height = CUI_FILL }, .sized_first = true, .total = total,
-                                             .size = SIDE_W, .k = k, .div = UI_DIV_GAP, .gap = UI_GAP,
-                                             .side = { .id = "side-card", .bg = ui_c(p->sidebar_bg), .radius = UI_RADIUS_ISLAND },
-                                             .other = { .id = "page-card", .bg = ui_c(p->editor_bg), .radius = UI_RADIUS_ISLAND, .clip = true },
+    float total = w - 2 * KIT_MARGIN;
+    cui_box(ui, .width = CUI_PX(w), .height = CUI_PX(h), .bg = kit_c(p->frame_bg), .pad = KIT_MARGIN) {
+        kit_split_begin(ui, &(kit_split_opts){ .box = { .id = "frame", .width = CUI_FILL, .height = CUI_FILL }, .sized_first = true, .total = total,
+                                             .size = SIDE_W, .k = k, .div = KIT_DIV_GAP, .gap = KIT_GAP,
+                                             .side = { .id = "side-card", .bg = kit_c(p->sidebar_bg), .radius = KIT_RADIUS_ISLAND },
+                                             .other = { .id = "page-card", .bg = kit_c(p->editor_bg), .radius = KIT_RADIUS_ISLAND, .clip = true },
                                              .other_fill = true }, NULL);
-        if (ui_split_part(ui, 0)) { sidebar(ui); ui_split_part_end(ui); }
-        if (ui_split_part(ui, 1)) {
-            float pw = total - (A.sidebar ? SIDE_W + UI_GAP : 0) * k;
+        if (kit_split_part(ui, 0)) { sidebar(ui); kit_split_part_end(ui); }
+        if (kit_split_part(ui, 1)) {
+            float pw = total - (A.sidebar ? SIDE_W + KIT_GAP : 0) * k;
             cui_column(ui, .width = CUI_FILL, .height = CUI_FILL) {
-                if (A.page == PAGE_CONN) conn_page(ui, pw, h - 2 * UI_MARGIN);
+                if (A.page == PAGE_CONN) conn_page(ui, pw, h - 2 * KIT_MARGIN);
                 else {
                     if (!A.sidebar) {   /* (the way back to the sidebar, where the toolbar would have it) */
                         cui_row(ui, .width = CUI_FILL, .height = CUI_PX(BAR_H), .align = CUI_ALIGN_CENTER, .pad_left = 8) {
@@ -1200,9 +1200,9 @@ void app_window(cui_ctx *ui, float w, float h) {
                     else home_page(ui);
                 }
             }
-            ui_split_part_end(ui);
+            kit_split_part_end(ui);
         }
-        ui_split_end(ui);
+        kit_split_end(ui);
     }
     prompt(ui);
 }

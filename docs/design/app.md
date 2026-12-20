@@ -58,7 +58,7 @@
 
 设计稿在 `research/yremote-界面设计.html`（本地，不进版本管理）。代码：`src/app/window.c`（整个窗口），`src/app/app.h`（窗口和 `main.c` 共用的状态），`main.c` 只管引擎（被控、连接、剪贴板）和窗口要的动作（`app_*`）。
 
-- **用 cui-kit**（submodule `third_party/cui-kit`，ycode 抽出来的组件和主题）：两张卡片浮在框架色上（`ui_split`，侧栏开合 160 ms，`kit_fold_progress`），颜色是 cui-kit 的 Day / Night（`ui_look_install`，跟系统）。macOS 上窗口按钮画在侧栏卡片上（`custom_titlebar`），每个栏的空白处能拖窗口；Windows 先用系统标题栏。
+- **用 YKit**（submodule `third_party/ykit`，ycode 抽出来的组件和主题）：两张卡片浮在框架色上（`ui_split`，侧栏开合 160 ms，`kit_fold_progress`），颜色是 YKit 的 Day / Night（`kit_look_install`，跟系统）。macOS 上窗口按钮画在侧栏卡片上（`custom_titlebar`），每个栏的空白处能拖窗口；Windows 先用系统标题栏。
 - **侧栏**：本机卡片（接受连接的开关和状态点、地址、等宽大字的密钥（四个一组）、复制、换密钥；底下一行进本机页）；新连接（⌘N）；已连接的电脑（路径和延迟，后台的标“已暂停”）。
 - **连接页**：居中的表单（地址、密钥，访问密码折叠，回车就连）和“最近连过”的卡片（右键可去掉）。点一张卡片把地址填进表单、焦点到密钥（密钥从不保存）。
 - **控制页**：工具条（名字、状态胶囊：路径 · RTT · 帧率 · 码率，悬停看截屏到解码；查看 / 控制；剪贴板同步的开关；发文件（文件对话框，也能拖进画面）；适应 / 1:1；断开）和画面。画面拿到键盘时一圈强调色的边，底部提示“键盘发往 … · ⌃⌥⌘ 收回”，3 秒后淡出；传文件是右下角带进度的卡片，结束后 4 秒淡出；连接中、重连中、结束时在最后一帧上盖一张卡片，结束了给“重新连接”。窄窗口（< 720）里胶囊只留延迟，适应 / 1:1 收起。
@@ -74,13 +74,13 @@
 
 ## 托盘
 
-用 cui-kit 的 `cuikit/tray.h`（2026-12-19 从 ycode 的 `os/tray_*` 挪进 cui-kit，两边共用；YRemote 是“窗口旁边”的用法，事件由窗口的循环送来）。`src/app/tray.c`：
+用 YKit 的 `ykit/tray.h`（2026-12-19 从 ycode 的 `os/tray_*` 挪进 YKit，两边共用；YRemote 是“窗口旁边”的用法，事件由窗口的循环送来）。`src/app/tray.c`：
 
 - 图标：macOS 菜单栏用黑色模板图（跟菜单栏的颜色），Windows 用白色带深色描边的；有人连着本机时加一个点。图标的像素由 `tools/gen-icons.py` 生成 `src/app/tray_icon.c`（36 × 36 RGBA，生成文件不手改），图标定稿后跟着重新生成。
 - 菜单（打开时按当时的状态建）：本机 · 名字；编号（离线时标出）、复制编号、复制临时码、换临时码；“N 人正在连着” 和“全部断开”；“允许别人连接”（勾选，装了服务时没有）；“正连着 N 台电脑”；打开 YRemote；退出 YRemote（有连接时先确认）。
 - 关窗口不退出，留在托盘里（还能被连）：`cui_app_keep_running` + `cui_app_hide`（CUI 新加的，macOS 点 Dock 图标也会再显示）；⌘Q、托盘的“退出”才退出。`YREMOTE_NO_TRAY` 不放图标；截图模式（`YREMOTE_SHOT`）也不放。
 - 自测：`YREMOTE_TRAY_TEST=1`：2 s 关窗口（进托盘）、4 s 点“打开”、6 s 点“退出”，每步打到 stderr。
-- 没做：被控时置顶的标志条（`security.md`）；Linux 的托盘（cui-kit 那边还没有 StatusNotifierItem）。
+- 没做：被控时置顶的标志条（`security.md`）；Linux 的托盘（YKit 那边还没有 StatusNotifierItem）。
 
 ## `yr_remote_view`（CUI 部件）
 

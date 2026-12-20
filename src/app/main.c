@@ -36,8 +36,8 @@
 #include <cui/cui.h>
 #include <cui/cui_app.h>
 #include <cui/cui_render.h>
-#include <cuikit/look.h>
-#include <cuikit/metrics.h>
+#include <ykit/look.h>
+#include <ykit/metrics.h>
 #include <uv.h>
 
 #include <signal.h>
@@ -46,7 +46,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <windows.h>   /* (after cui-kit's headers: its structs have a field named small, a windows.h macro) */
+#include <windows.h>   /* (after ykit's headers: its structs have a field named small, a windows.h macro) */
 #undef small
 #else
 #include <unistd.h>
@@ -1483,13 +1483,13 @@ int main(int argc, char **argv) {
                                                    .accent = CUI_ACCENT_NEUTRAL,
 #ifdef __APPLE__
                                                    /* (the window's buttons over the sidebar's card, as ycode's: window.c) */
-                                                   .custom_titlebar = true, .titlebar_height = 2 * UI_MARGIN + UI_TOP_BAR,
-                                                   .titlebar_buttons_left = UI_TRAFFIC_LEFT,
+                                                   .custom_titlebar = true, .titlebar_height = 2 * KIT_MARGIN + KIT_TOP_BAR,
+                                                   .titlebar_buttons_left = KIT_TRAFFIC_LEFT,
 #endif
                                                    .theme = getenv("YREMOTE_DARK") ? CUI_THEME_DARK : CUI_THEME_LIGHT });
     if (!app) return 1;
     A.app = app;
-    ui_look_install(cui_app_ui(app));   /* (cui-kit's palette: its Day and Night themes, following the system) */
+    kit_look_install(cui_app_ui(app));   /* (ykit's palette: its Day and Night themes, following the system) */
     yr_wake_window(cui_app_native_window(app));   /* (Windows: where the wake message goes) */
     {   /* the characters CUI's fonts lack (Chinese): the system's font behind every role */
         cui_ctx *ui = cui_app_ui(app);

@@ -8,7 +8,7 @@
 | 1 / 5 | E8：控制端硬件解码能力（Windows、iOS、Android） | 对应的机器（第 4 批起） | 只报 Mac 上实测的能力 |
 | 2 / 4 | ~~CUI 的改动在 ycode 的分支 `ycode/yremote-cui`~~ 已解决（2026-12-19，B3）：三个提交进了 `yaibest/CUI` 的 `ycode` 分支，ycode 和 YRemote 都用它作 submodule | — | — |
 | 2 / 2 | 屏幕录制权限：`YRemote.app` 当被控端要“屏幕录制”权限，只能由人在系统设置里给；这台 Mac 上 YCode 更新到 0.9.0 后，从 YCode 的终端里起的命令行程序也拿不到了（`SCShareableContent` 等用户的授权框） | 用户：系统设置 › 隐私与安全性 › 屏幕录制，允许 YRemote（和 YCode，测试用） | 实验台和界面用合成画面测；真实截屏的路径在 P0 和第 1 批前半测过（ScreenCaptureKit，变化时才出帧） |
-| 2 / 5 | ~~界面没有用 ycode 的 kit、layout 和 Fluent~~ 已解决（2026-12-19，B4）：窗口用 cui-kit 重做（`src/app/window.c`）；文字还是 `src/ui/strings.c` 的中英表（Fluent 等要时再抽） | — | — |
+| 2 / 5 | ~~界面没有用 ycode 的 kit、layout 和 Fluent~~ 已解决（2026-12-19，B4）：窗口用 YKit 重做（`src/app/window.c`）；文字还是 `src/ui/strings.c` 的中英表（Fluent 等要时再抽） | — | — |
 | 2 / 7 | 第 2 批的验收要在真实网络上跑（同第 1 批步 7） | 同上 | 本机回环：查看端界面上 1080p60，截屏到解码完 14 ms（状态条） |
 | 3 / 1 | ~~平台的型号 `yremote`、按型号的中转速率~~ 已做并部署（12-19，`ycode-platform` `2b4c7b0`）：型号、按型号的速率和额度（Free 3 Mbit/s、10 GB）、`device_list` | — | — |
 | 3 / 2 | 注入要“辅助功能”权限（被控端），快捷键直通的事件监听要“输入监控”或“辅助功能”（控制端） | 用户在系统设置里给 YRemote 授权 | 输入从控制端到被控端的整条路在实验台上验证过（`--log-input`：6 s 收到 55 个按键）；真正注入到系统要权限 |

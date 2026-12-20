@@ -6,7 +6,7 @@
 	path = third_party/libnpf
 	url = https://github.com/yaibest/libnpf.git
 	branch = yaibest
-[submodule "third_party/cui-kit"]
-	path = third_party/cui-kit
-	url = https://github.com/yaibest/cui-kit.git
+[submodule "third_party/ykit"]
+	path = third_party/ykit
+	url = https://github.com/yaibest/ykit.git
 	branch = main

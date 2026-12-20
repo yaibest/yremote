@@ -1,6 +1,6 @@
 # YRemote. Development build:
 #   cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON && cmake --build build -j8
-# CUI, cui-kit and libnpf are submodules in third_party/; libuv, yyjson and Monocypher are vendored there, the same
+# CUI, ykit and libnpf are submodules in third_party/; libuv, yyjson and Monocypher are vendored there, the same
 # bytes as ycode's (CLAUDE.md "语言与依赖"):
 #   git submodule update --init
 cmake_minimum_required(VERSION 3.20)
@@ -10,7 +10,7 @@ else()
     project(yremote C)
 endif()
 
-foreach(f cui/CMakeLists.txt cui-kit/CMakeLists.txt libnpf/CMakeLists.txt libuv/CMakeLists.txt yyjson/src/yyjson.c
+foreach(f cui/CMakeLists.txt ykit/CMakeLists.txt libnpf/CMakeLists.txt libuv/CMakeLists.txt yyjson/src/yyjson.c
           monocypher/monocypher.c)
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/${f}")   # (a checkout without them, or a tarball short of one)
         message(FATAL_ERROR "third_party/${f} is missing: git submodule update --init")
@@ -87,7 +87,7 @@ if(YREMOTE_UI)
         set(CUI_D3D12 ON CACHE BOOL "" FORCE)   # (its texture_wrap shows the decoder's D3D11 pictures without a copy)
     endif()
     add_subdirectory(${TP}/cui cui EXCLUDE_FROM_ALL)
-    add_subdirectory(${TP}/cui-kit cui-kit EXCLUDE_FROM_ALL)   # (the window's parts, ycode's: src/app/window.c)
+    add_subdirectory(${TP}/ykit ykit EXCLUDE_FROM_ALL)   # (the window's parts, ycode's: src/app/window.c)
 endif()
 
 foreach(lib monocypher yr_yyjson)
@@ -178,7 +178,7 @@ if(YREMOTE_UI AND (APPLE OR WIN32))
     endif()
     add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/app/tray.c src/app/tray_icon.c src/ui/remote_view.c src/ui/strings.c ${YR_APP_RES})
     yr_layer(yremote)
-    target_link_libraries(yremote PRIVATE yr_service yr_host yr_viewer cui cuikit)
+    target_link_libraries(yremote PRIVATE yr_service yr_host yr_viewer cui ykit)
     set_target_properties(yremote PROPERTIES OUTPUT_NAME YRemote MACOSX_BUNDLE_GUI_IDENTIFIER best.yai.yremote
         MACOSX_BUNDLE_BUNDLE_NAME YRemote MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in)
     if(WIN32)   # a windowed program (no console window when it opens); main() kept; the commands attach to their console
