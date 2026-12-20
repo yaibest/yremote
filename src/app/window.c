@@ -170,6 +170,11 @@ static const char *path_text(int p) {
          : S(STR_PATH_NONE);
 }
 
+/* the path in full (the details' card and the picture's corner): which relay, UDP or WebSocket over TCP */
+static const char *path_text_long(int p) {
+    return p == YR_PATH_UDP_RELAY ? S(STR_PATH_RELAY_LONG) : p == YR_PATH_WS_RELAY ? S(STR_PATH_WS_LONG) : path_text(p);
+}
+
 static const char *state_text(const conn_ui *c) {
     switch (c->state) {
     case YR_VS_CONNECTING: return c->was_live ? S(STR_RECONNECTING) : S(STR_CONNECTING);
@@ -483,7 +488,7 @@ typedef struct { char k[40], v[72]; } detail_row;
 static int details(const conn_ui *c, const yr_viewer_stats *st, detail_row *d) {
     int n = 0;
 #define ROW(key, ...) do { yr_snprintf(d[n].k, sizeof d[n].k, "%s", S(key)); yr_snprintf(d[n].v, sizeof d[n].v, __VA_ARGS__); n++; } while (0)
-    ROW(STR_D_PATH, "%s", path_text(st->path));
+    ROW(STR_D_PATH, "%s", path_text_long(st->path));
     ROW(STR_D_RTT, "%d ms", st->rtt_ms > 0 ? st->rtt_ms : 0);
     ROW(STR_D_FPS, "%.0f fps", c->fps);
     ROW(STR_D_RATE, "%.2f Mbit/s", c->mbps);

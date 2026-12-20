@@ -535,6 +535,7 @@ void app_connect(void) {
     for (char *q = tname; *q; q++) if (!((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || *q == '.' || *q == '-')) *q = '_';
     yr_snprintf(vdir[slot], sizeof vdir[slot], "%s/view-%s", A.dir, tname);
     vc.node.data_dir = vdir[slot];
+    vc.node.relays_only = getenv("YREMOTE_RELAYS_ONLY") != NULL;   /* (tests: the relay's path, never punched) */
     vc.node.app_name = "yremote";
     static char hostbuf[CONNS_MAX][128];
     static uint8_t psk[CONNS_MAX][32];
