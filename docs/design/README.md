@@ -34,7 +34,7 @@
 | 被控端先 Windows 和 macOS；Windows 有 SYSTEM 服务（无人值守、登录界面、UAC） | 12-18 | [`host.md`](host.md) |
 | 一台电脑一个 libnpf 实例：放在常驻的进程里（装了服务就在服务里，没装就在界面进程里），控制端也用它，不另开 | 12-19 | [`architecture.md`](architecture.md)、[`security.md`](security.md) |
 | macOS 的 bundle id 用 `best.yai.yremote` | 12-19 | [`host.md`](host.md) |
-| 控制画面是主窗口里的全屏内容页（和 ycode 的会话页一样：左边侧栏、右边内容），不单开窗口、不用标签 | 12-19 | [`app.md`](app.md) |
+| 控制画面是主窗口里的全屏内容页（和 ycode 的会话页一样：左边侧栏、右边内容），不单开窗口；内容区顶上是标签页（一台设备的一块屏一个标签，以后的终端、文件也是标签），12-21 由“不用标签”改成用标签 | 12-19、12-21 | [`app.md`](app.md) |
 | 中转速率的参考数字：中转档 12 Mbit/s（1080p60 清楚），保底 3 Mbit/s；套餐的具体数字在平台上配 | 12-19 | [`platform.md`](platform.md) |
 
 ## 文件
