@@ -602,6 +602,10 @@ void app_conn_close(int i) {
     }
 }
 
+void app_conn_close_later(int i) {
+    if (i >= 0 && i < CONNS_MAX && A.conns[i].used) A.conns[i].closing = true;
+}
+
 /* ---- what the window changes: this computer's password and key, the recent list, the prompt's answer ---- */
 
 /* a small file in the data folder written aside, then renamed (never half written); private when secret */
@@ -1569,6 +1573,7 @@ int main(int argc, char **argv) {
             asked = open;
         }
         app_window(ui, sz.x, sz.y);
+        for (int i = 0; i < CONNS_MAX; i++) if (A.conns[i].used && A.conns[i].closing) app_conn_close(i);   /* (after the frame that drew it) */
         /* the clipboard: what came in set here (the UI thread), what changed here sent out (twice a second) */
         uv_mutex_lock(&CLIP.lock);
         char *in = CLIP.pending;

@@ -653,7 +653,9 @@ static void toolbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w)
                 if (kit_segmented(ui, "fit", fa, 2, &i)) c->view.fit = i == 0;
             }
         }
-        if (kit_button(ui, "disconnect", S(STR_DISCONNECT), KIT_BUTTON_DANGER, true)) app_conn_close(A.front);
+        static int test_live;   /* (tests: YREMOTE_TEST_DISCONNECT: the button pressed a while after it went live) */
+        bool test_press = getenv("YREMOTE_TEST_DISCONNECT") && c->state == YR_VS_LIVE && ++test_live == 60;
+        if (kit_button(ui, "disconnect", S(STR_DISCONNECT), KIT_BUTTON_DANGER, true) || test_press) app_conn_close_later(A.front);
     }
 }
 
@@ -727,7 +729,7 @@ static void conn_page(cui_ctx *ui, float w, float h) {
                     cui_row(ui, .gap = 8) {
                         if (kit_button(ui, "again", S(STR_TRY_AGAIN), KIT_BUTTON_PRIMARY, true)) {
                             yb_snprintf(A.target, sizeof A.target, "%s", c->target);
-                            app_conn_close(A.front);
+                            app_conn_close_later(A.front);
                             A.page = PAGE_HOME;
                             cui_request_component_focus(ui, cui_make_id(ui, "secret"));
                         }

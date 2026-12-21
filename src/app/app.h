@@ -23,6 +23,7 @@
 
 typedef struct {
     bool used;
+    bool closing;                 /* closed by the window's buttons: done after the frame (it still draws this one) */
     yr_viewer *v;
     char name[128];               /* the other computer's name (its welcome's), else what was typed */
     char target[128];             /* what was typed: "address:port" or a number (the recent list's key) */
@@ -154,6 +155,7 @@ extern yr_app A;
 void app_hosting_set(bool on);
 void app_connect(void);                       /* to A.target with A.secret, A.access */
 void app_conn_close(int i);
+void app_conn_close_later(int i);             /* from the window's build: closed after the frame (the frame uses it) */
 void app_front_set(int i);                    /* -1: none in front */
 void app_password_set(const char *pw);        /* this computer's access password (A.pw_short when too short) */
 void app_password_clear(void);
