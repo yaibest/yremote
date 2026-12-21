@@ -21,6 +21,7 @@ typedef struct {
     const char *src;                 /* host: synth | screen */
     int w, h, fps, motion, seconds, fec;
     bool relays_only, same_clock, input, log_input;
+    bool moves;                      /* view: moves every 20 ms and a click every 0.5 s (plans/09 S2) */
     const char *pipe;                /* agent: the service's pipe */
     const char *via;                 /* view: through this service's pipe for windows (its libnpf instance) */
     const char *send, *files_dir;    /* view: a file to send; where received files go (NULL: downloads) */
@@ -36,7 +37,30 @@ typedef struct {
     /* netem */
     int listen, to_port;
     double loss, delay_ms, jitter_ms, rate_mbit;
+    /* --rate-steps T:R,T:R...: from T s after netem starts (or the viewer is live) the bottleneck is R Mbit/s (0: none);
+     * the viewer takes the same steps to measure each phase (plans/09 M1) */
+#define LAB_STEPS_MAX 8
+    int nsteps;
+    double step_at[LAB_STEPS_MAX], step_rate[LAB_STEPS_MAX];
+    int src_fps;                     /* view: the source's frame rate (default 60), for the frames that never came */
 } lab_opts;
+
+/* the steps' rate at t seconds (rate_mbit before the first) */
+double lab_rate_at(const lab_opts *o, double t);
+bool lab_steps_parse(lab_opts *o, const char *v);
+
+/* a run's pictures and bytes in, for lab_measures (measure.c) */
+typedef struct {
+    int n, from;                     /* pictures, and the first one after the warm-up */
+    const uint32_t *frame;           /* the host's frame numbers */
+    const uint64_t *t_dec;           /* decoded, this side's clock (us) */
+    const float *total;              /* capture -> decoded, ms (0: not the same clock) */
+    int nb;                          /* bytes-in samples */
+    const uint64_t *b_t, *b_bytes;
+    uint64_t t0;                     /* the viewer's start (the steps' zero, less steps_offset_s) */
+    double steps_offset_s;           /* how long netem ran before the viewer started */
+} lab_meas;
+void lab_measures(const lab_opts *o, const lab_meas *m);
 
 int lab_host(const lab_opts *o);
 int lab_view(const lab_opts *o);

@@ -94,6 +94,8 @@ typedef struct {
     uint32_t libnpf_dropped, fec_recovered;
     /* one-way (sent -> acknowledged - srtt/2), ms, over the last second: p50 and max */
     double oneway_p50, oneway_max, encode_p50;
+    /* every viewer's: the sound's and the pointer's bytes sent, silent sound frames not sent (plans/09 B1, B3) */
+    uint64_t audio_bytes, cursor_bytes, audio_skipped, video_bytes;
 } yr_host_stats;
 void yr_host_stats_get(yr_host *h, yr_host_stats *s);
 /* a file to the first viewer with files granted: its id, or 0 (none, the queue full) */

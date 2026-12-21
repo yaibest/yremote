@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <signal.h>
 #include <unistd.h>
 
 #define NQ 8192                   /* datagrams held per direction; full: dropped (counted) */
@@ -23,11 +24,16 @@ typedef struct dirq {
     int bytes;
     uint64_t link_free;           /* when the bottleneck finishes the last packet put on it */
     uint64_t in, out, lost, tail;
+    uint64_t bytes_out;           /* the datagrams' bytes passed on (UDP payload: the wire, less IP and UDP headers) */
 } dirq;
 
 static double frand(void) { return (double)rand() / RAND_MAX; }
 
-static uint64_t t_start_us;   /* (the outage's clock) */
+static volatile sig_atomic_t stop_now;   /* SIGTERM: the last line printed, then out (run.sh's kill) */
+static void on_term(int sig) { (void)sig; stop_now = 1; }
+
+static uint64_t t_start_us;   /* (the outage's and the steps' clock) */
+
 
 static void enq(dirq *d, const lab_opts *o, const uint8_t *b, int len) {
     d->in++;
@@ -40,7 +46,8 @@ static void enq(dirq *d, const lab_opts *o, const uint8_t *b, int len) {
     uint64_t now = (yr_now_us() * 1000);
     /* the bottleneck: one packet at a time at rate; then the propagation delay and jitter */
     uint64_t start = d->link_free > now ? d->link_free : now;
-    uint64_t tx = o->rate_mbit > 0 ? (uint64_t)(len * 8 / (o->rate_mbit * 1e6) * 1e9) : 0;
+    double rate = lab_rate_at(o, (double)(yr_now_us() - t_start_us) / 1e6);
+    uint64_t tx = rate > 0 ? (uint64_t)(len * 8 / (rate * 1e6) * 1e9) : 0;
     d->link_free = start + tx;
     double j = o->jitter_ms > 0 ? (frand() * 2 - 1) * o->jitter_ms : 0;
     double delay = o->delay_ms + j;
@@ -61,6 +68,7 @@ static void flush(dirq *d, int fd, const struct sockaddr_in *to) {
         pkt *p = &d->q[d->h];
         sendto(fd, p->d, (size_t)p->len, 0, (const struct sockaddr *)to, sizeof *to);
         d->bytes -= p->len;
+        d->bytes_out += (uint64_t)p->len;
         d->h = (d->h + 1) % NQ;
         d->n--;
         d->out++;
@@ -87,9 +95,11 @@ int lab_netem(const lab_opts *o) {
     if (!up.q || !down.q) abort();
     fprintf(stderr, "netem: udp %d -> %d, loss %.1f%%, delay %.0f±%.0f ms, rate %.1f Mbit/s\n", o->listen, o->to_port, o->loss,
             o->delay_ms, o->jitter_ms, o->rate_mbit);
+    for (int i = 0; i < o->nsteps; i++) fprintf(stderr, "netem: at %.1f s: rate %.1f Mbit/s\n", o->step_at[i], o->step_rate[i]);
     uint64_t last = (yr_now_us() * 1000);
     uint8_t b[2048];
     t_start_us = yr_now_us();
+    signal(SIGTERM, on_term);
     for (;;) {
         struct pollfd pf[2] = { { lfd, POLLIN, 0 }, { ufd, POLLIN, 0 } };
         poll(pf, 2, 1);
@@ -112,12 +122,14 @@ int lab_netem(const lab_opts *o) {
         flush(&up, ufd, &host);
         if (have_client) flush(&down, lfd, &client);
         uint64_t now = (yr_now_us() * 1000);
-        if (now - last > 5000000000ull) {
-            fprintf(stderr, "netem: down in %llu out %llu lost %llu tail %llu queued %d B | up in %llu lost %llu tail %llu\n",
+        if (now - last > 1000000000ull || stop_now) {
+            fprintf(stderr, "netem: down in %llu out %llu lost %llu tail %llu queued %d B, %llu bytes out | up in %llu lost %llu "
+                    "tail %llu, %llu bytes out\n",
                     (unsigned long long)down.in, (unsigned long long)down.out, (unsigned long long)down.lost,
-                    (unsigned long long)down.tail, down.bytes, (unsigned long long)up.in, (unsigned long long)up.lost,
-                    (unsigned long long)up.tail);
+                    (unsigned long long)down.tail, down.bytes, (unsigned long long)down.bytes_out, (unsigned long long)up.in,
+                    (unsigned long long)up.lost, (unsigned long long)up.tail, (unsigned long long)up.bytes_out);
             last = now;
+            if (stop_now) return 0;
         }
     }
 }

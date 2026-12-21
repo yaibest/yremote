@@ -14,6 +14,7 @@ size_t yr_input_put(uint8_t *out, size_t cap, const yr_input *e) {
         if (e->button < YR_BTN_LEFT || e->button > YR_BTN_FORWARD) return 0;
         yr_wr_u8(&w, e->button);
         yr_wr_u8(&w, e->down ? 1 : 0);
+        if (e->at) { yr_wr_u16(&w, e->display); yr_wr_u16(&w, e->x); yr_wr_u16(&w, e->y); }
         break;
     case YR_IN_WHEEL: yr_wr_u32(&w, (uint32_t)e->dx); yr_wr_u32(&w, (uint32_t)e->dy); yr_wr_u8(&w, e->precise ? 1 : 0); break;
     case YR_IN_KEY:
@@ -43,6 +44,7 @@ bool yr_input_get(const yr_msg *m, yr_input *e) {
         e->button = yr_rd_u8(&r);
         e->down = yr_rd_u8(&r);
         if (e->button < YR_BTN_LEFT || e->button > YR_BTN_FORWARD || e->down > 1) return false;
+        if (r.ok && yr_rd_left(&r) == 6) { e->at = true; e->display = yr_rd_u16(&r); e->x = yr_rd_u16(&r); e->y = yr_rd_u16(&r); }
         break;
     case YR_IN_WHEEL:
         e->dx = yr_rd_i32(&r);

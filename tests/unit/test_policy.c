@@ -17,6 +17,13 @@ void test_policy_tier(void) {
     CHECK(t.tier == YR_TIER_MIN && t.max_fps == 5);
     t = yr_tier_pick(YR_PATH_NONE, 0, 0);                        /* nothing known yet: standard, libnpf ramps */
     CHECK(t.tier == YR_TIER_STANDARD);
+    /* the frames' age limit grows with the round trip (a key frame takes several on a far path) */
+    yr_tier_params s20 = yr_tier_pick(YR_PATH_P2P, 20, 0), r240 = yr_tier_pick(YR_PATH_P2P, 240, 0);
+    CHECK_EQ(yr_max_age_for(&s20, 20), 300);                    /* near: the tier's */
+    CHECK_EQ(yr_max_age_for(&s20, 0), 300);                     /* not known: the tier's */
+    CHECK_EQ(yr_max_age_for(&r240, 80), 520);
+    CHECK_EQ(yr_max_age_for(&r240, 240), 1160);
+    CHECK_EQ(yr_max_age_for(&r240, 900), 2000);                 /* at most 2 s */
 }
 
 void test_policy_rate(void) {

@@ -33,3 +33,4 @@
 | 6 / 记录 | 会话记录报给平台（同账号）没做 | 平台的 `yremote` 型号（3 / 1） | 本地记录已有（`sessions.log`） |
 | 6 / 安装包 | 签名、公证（macOS Developer ID）、Windows 安装程序、应用内更新（minisign 签的清单）、更新服务器 | 用户：签名身份和公证（会把包发给 Apple）、更新放在哪（照 ycode 的 code.yai.best？）、发版时间 | `tools/package.sh`：未签名的 `YRemote-0.1.0-macos.zip`（ad hoc 签名）和 `-windows.zip`（要 VC 运行库）可以拿去试 |
 | 6 / 发版 | 第一个公开版本 | 用户定时间和渠道 | — |
+| 9 / B1 | 干净的路上线上字节比载荷多约 21 %，而且和 FEC 开关无关（`docs/lab.md` 的“第 9 批”）：在 libnpf / AnLiu 里（包头、重传、带宽探测？），libnpf 没有按字节的统计 | 改 libnpf：`npf_media_stats` 交出发出的数据、重传、探测、校验各多少字节（照它的规矩一个提交，ycode 同步） | 量的是 netem 的 UDP 载荷 ÷ 被控端交给 libnpf 的字节 |

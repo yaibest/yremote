@@ -20,6 +20,15 @@ yr_tier_params yr_tier_pick(int path, int rtt_ms, uint32_t target_bytes_s) {
     return t;
 }
 
+uint16_t yr_max_age_for(const yr_tier_params *t, int rtt_ms) {
+    uint32_t a = t->max_age_ms;
+    if (rtt_ms > 0) {
+        uint32_t r = (uint32_t)rtt_ms * 4 + 200;
+        if (r > a) a = r;
+    }
+    return (uint16_t)(a > 2000 ? (t->max_age_ms > 2000 ? t->max_age_ms : 2000) : a);
+}
+
 uint32_t yr_rate_kbps(uint32_t target_bytes_s, const yr_tier_params *t) {
     uint32_t k = (uint32_t)((uint64_t)target_bytes_s * 8 / 1000 * 85 / 100);
     if (!target_bytes_s) k = t->max_kbps / 4;   /* (no estimate yet: a quarter of the tier, libnpf ramps from there) */

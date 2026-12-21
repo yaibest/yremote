@@ -18,7 +18,8 @@
 #define YR_PROTO_NAME "yremote/1"
 
 /* the application's tags (transport.md "流") */
-enum { YR_TAG_VIDEO = 1, YR_TAG_VIDEO_LAST = 8, YR_TAG_CURSOR = 9, YR_TAG_INPUT = 10, YR_TAG_FILES = 11, YR_TAG_AUDIO = 12 };
+enum { YR_TAG_VIDEO = 1, YR_TAG_VIDEO_LAST = 8, YR_TAG_CURSOR = 9, YR_TAG_INPUT = 10, YR_TAG_FILES = 11, YR_TAG_AUDIO = 12,
+       YR_TAG_MOVES = 13 /* the viewer's, in the slot the answer gives: the pointer's moves (proto/input.h) */ };
 
 typedef struct yr_node yr_node;
 
@@ -76,6 +77,7 @@ typedef struct {
     int max_age_ms;                /* media: a frame older than this is not sent */
     int fec;                       /* media: -1 automatic, 0 off, 1 on */
     int fec_ratio;                 /* media: percent; 0 adaptive */
+    bool skip_holes;               /* media: the peer, receiving, skips a hole at once (the newest wins: the moves) */
 } yr_stream_opt;
 
 int yr_node_open_media(yr_node *n, uint32_t session, uint32_t service, int tag, const yr_stream_opt *o, uint32_t *media);

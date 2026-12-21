@@ -3,6 +3,7 @@
 #include "base/yrutil.h"
 #include "proto/platform.h"
 #include "proto/policy.h"
+#include "proto/npipe.h"
 
 #include <monocypher.h>
 #include <npf.h>
@@ -300,8 +301,8 @@ void yr_node_end(yr_node *n, uint32_t service) {
 
 int yr_node_open_media(yr_node *n, uint32_t session, uint32_t service, int tag, const yr_stream_opt *o, uint32_t *media) {
     if (n->pipe)
-        return yr_npipe_open_media(n->pipe, session, service, tag, o ? o->prio : 0, o && o->max_age_ms ? o->max_age_ms : 500,
-                                   o ? o->fec : -1, o ? o->fec_ratio : 0, media);
+        return yr_npipe_open_media(n->pipe, session, service, tag, (o ? o->prio : 0) | (o && o->skip_holes ? YR_NP_SKIP_HOLES : 0),
+                                   o && o->max_age_ms ? o->max_age_ms : 500, o ? o->fec : -1, o ? o->fec_ratio : 0, media);
     npf_media_opt mo;
     npf_media_opt_init(&mo);
     mo.service = service;
@@ -312,6 +313,7 @@ int yr_node_open_media(yr_node *n, uint32_t session, uint32_t service, int tag, 
     mo.fec_ratio = o ? o->fec_ratio : 0;
     mo.drop_until_key = 0;          /* (video.md: the viewer skips to a standalone frame by the header, not libnpf) */
     mo.rcv_drop_until_key = 0;
+    mo.rcv_skip_holes = o && o->skip_holes;
     return npf_media_open(n->n, session, &mo, media);
 }
 

@@ -134,7 +134,18 @@ void test_proto_input(void) {
     CHECK(yr_input_put(buf, sizeof buf, &e) == 0);
     e.type = YR_IN_WHEEL; e.dx = 0; e.dy = -240; e.precise = 0;
     CHECK(one(buf, yr_input_put(buf, sizeof buf, &e), &m) && yr_input_get(&m, &g) && g.dy == -240);
-    e.type = YR_IN_BUTTON; e.button = 9;
+    e.type = YR_IN_BUTTON; e.button = YR_BTN_LEFT; e.down = 1;   /* no where: an older viewer's */
+    CHECK(one(buf, yr_input_put(buf, sizeof buf, &e), &m) && yr_input_get(&m, &g) && !g.at);
+    e.at = true; e.display = 1; e.x = 30000; e.y = 40000;           /* with where (plans/09 S2) */
+    size_t k = yr_input_put(buf, sizeof buf, &e);
+    CHECK(one(buf, k, &m) && yr_input_get(&m, &g) && g.at && g.display == 1 && g.x == 30000 && g.y == 40000);
+    yr_msg m1;                                                      /* one whole message in a media frame */
+    CHECK(yr_msg_one(buf, k, &m1) && m1.type == YR_IN_BUTTON && m1.len == k - YR_MSG_HEAD);
+    CHECK(!yr_msg_one(buf, k - 1, &m1) && !yr_msg_one(buf, 3, &m1));
+    uint8_t two[64];
+    memcpy(two, buf, k); memcpy(two + k, buf, k);
+    CHECK(!yr_msg_one(two, 2 * k, &m1));                            /* two: not one */
+    e.button = 9;
     CHECK(yr_input_put(buf, sizeof buf, &e) == 0);
     m.type = YR_MSG_INPUT_LAST;                     /* unknown */
     CHECK(!yr_input_get(&m, &g));
@@ -252,4 +263,19 @@ void test_proto_keys(void) {
         int sc = yr_win_from_hid(u);
         if (sc > 0) CHECK_EQ(yr_hid_from_win(sc), u);
     }
+}
+
+#include "proto/audio.h"
+
+void test_proto_audio(void) {
+    uint8_t p[YR_AUDIO_HEAD + 3];
+    CHECK_EQ(yr_audio_head_put(p, 7, 123456, YR_AUDIO_FRAME, 2, YR_AUDIO_F_FRESH), (size_t)YR_AUDIO_HEAD);
+    p[YR_AUDIO_HEAD] = 1; p[YR_AUDIO_HEAD + 1] = 2; p[YR_AUDIO_HEAD + 2] = 3;
+    yr_audio_pkt a;
+    CHECK(yr_audio_parse(p, sizeof p, &a) && a.seq == 7 && a.t_capture == 123456 && (a.flags & YR_AUDIO_F_FRESH) && a.len == 3);
+    CHECK(!yr_audio_parse(p, YR_AUDIO_HEAD, &a));                 /* no Opus packet */
+    float pcm[8] = { 0 };
+    CHECK(yr_audio_silent(pcm, 8));                               /* digital silence */
+    pcm[5] = -2e-6f;
+    CHECK(!yr_audio_silent(pcm, 8));                              /* anything heard: sent */
 }

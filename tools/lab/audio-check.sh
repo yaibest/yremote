@@ -17,4 +17,15 @@ sleep 0.7
 line=$(grep "sound:" "$S/v.log" | tail -1)
 echo "$line"
 echo "$line" | awk '{ for (i = 1; i <= NF; i++) { if ($i == "level") lv = $(i + 1); if ($i == "latency") lat = $(i + 1); if ($i == "packets,") pk = $(i - 1) } }
-    END { ok = lv > 0.18 && lv < 0.24 && lat > 0 && lat < 150 && pk > 300; print (ok ? "audio-check ok" : "audio-check FAILED"); exit !ok }'
+    END { ok = lv > 0.18 && lv < 0.24 && lat > 0 && lat < 150 && pk > 300; print (ok ? "audio-check ok" : "audio-check FAILED"); exit !ok }' || exit 1
+# silence is not sent (plans/09 B3): a tone 1 s in 3, digital silence between; the packets about a third of 50 a second
+# (and 100 ms after each tone), the gaps not concealed as losses (only netem's 1 %)
+pkill -f "$L host --port 7240"; sleep 0.3
+YREMOTE_LAB_TONE_GAPS=1 "$L" host --port 7240 --key yremote-lab-au1 --seconds 30 --dir "$S/h2" --audio > "$S/h2.log" 2>&1 &
+disown -a
+sleep 0.7
+"$L" view --connect 127.0.0.1:7241 --key yremote-lab-au1 --seconds 9 --dir "$S/v2" --same-clock --audio > "$S/v2.log" 2>&1
+line=$(grep "sound:" "$S/v2.log" | tail -1)
+echo "$line"
+echo "$line" | awk '{ for (i = 1; i <= NF; i++) { if ($i == "packets,") pk = $(i - 1); if ($i == "concealed,") lost = $(i - 1) } }
+    END { ok = pk > 100 && pk < 260 && lost < pk / 20 + 3; print (ok ? "audio-check silence ok" : "audio-check silence FAILED"); exit !ok }'

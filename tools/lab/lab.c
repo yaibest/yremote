@@ -71,6 +71,12 @@ static void node_common(const lab_opts *o, yr_node_cfg *nc, uint8_t psk[32], cha
 
 /* ---- host ---- */
 
+#ifndef _WIN32
+#include <signal.h>
+static volatile sig_atomic_t host_stop;   /* SIGTERM (run.sh's kill): the last lines printed, then out */
+static void host_on_term(int sig) { (void)sig; host_stop = 1; }
+#endif
+
 static void file_ev(void *u, const yr_xfer_ev *e) {
     const char *who = u;
     if (e->kind == YR_XFER_SENDING || e->kind == YR_XFER_RECEIVING) return;
@@ -87,9 +93,29 @@ static unsigned decide_all(void *u, const yr_hello *h, const char *peer) {
 }
 
 static uint64_t inputs_got;
+/* sent (the viewer's ms, the same clock on one machine) -> injected here, moves and buttons apart (plans/09 S2) */
+#define INJ_N 20000
+static float inj_move[INJ_N], inj_button[INJ_N];
+static int ninj_move, ninj_button;
+static uv_mutex_t inj_lock;
 static void log_inject(void *u, const yr_input *e) {
     (void)u;
     if (inputs_got++ < 5) fprintf(stderr, "lab host: input %u type %u usage %#x down %u\n", e->seq, e->type, e->usage, e->down);
+    float d = (float)(uint32_t)((uint32_t)(yr_now_us() / 1000) - e->ms);
+    uv_mutex_lock(&inj_lock);
+    if (e->type == YR_IN_MOVE && ninj_move < INJ_N) inj_move[ninj_move++] = d;
+    if (e->type == YR_IN_BUTTON && ninj_button < INJ_N) inj_button[ninj_button++] = d;
+    uv_mutex_unlock(&inj_lock);
+}
+static int cmpf_h(const void *a, const void *b) {
+    float x = *(const float *)a, y = *(const float *)b;
+    return x < y ? -1 : x > y;
+}
+static void inj_print(const char *name, float *v, int n) {
+    if (!n) { printf("lab host: %s: none injected\n", name); return; }
+    qsort(v, (size_t)n, sizeof v[0], cmpf_h);
+    printf("lab host: %-8s sent -> injected n=%d p50 %.1f p95 %.1f p99 %.1f max %.1f ms\n", name, n, v[n / 2],
+           v[(int)(n * 0.95)], v[(int)(n * 0.99)], v[n - 1]);
 }
 
 int lab_host(const lab_opts *o) {
@@ -116,7 +142,7 @@ int lab_host(const lab_opts *o) {
         yr_random(c.pw_salt, sizeof c.pw_salt);
         yr_pw_key(o->password, strlen(o->password), c.pw_salt, c.pw_key);
     }
-    if (o->log_input) c.hooks.inject = log_inject;
+    if (o->log_input) { c.hooks.inject = log_inject; uv_mutex_init(&inj_lock); }
     c.max_fps = (uint16_t)o->fps;
     c.fec = o->fec;
     char err[256] = "";
@@ -138,18 +164,26 @@ int lab_host(const lab_opts *o) {
     } else fprintf(stderr, "lab host: %s %dx%d @%d, listening on udp %d\n", c.source->start ? o->src : "", o->w, o->h, o->fps, o->port);
     uint64_t t0 = yr_now_us(), last = t0, lb = 0, lf = 0;
     uint32_t sent_id = 0;
+#ifndef _WIN32
+    signal(SIGTERM, host_on_term);
+#endif
     for (;;) {
         yr_sleep_us(250000);
+#ifndef _WIN32
+        bool stopping = host_stop;
+#else
+        bool stopping = false;
+#endif
         if (o->send && !sent_id) {   /* (a file to the first viewer with files granted, once there is one) */
             sent_id = yr_host_send_file(h, o->send);
             if (sent_id) fprintf(stderr, "lab host: sending %s\n", o->send);
         }
         uint64_t now = yr_now_us();
-        if (now - last >= 2000000u) {
+        if (now - last >= 2000000u || stopping) {
             yr_host_stats s;
             yr_host_stats_get(h, &s);
             double dt = (double)(now - last) / 1e6;
-            if (s.viewers)
+            if (s.viewers && !stopping)
                 printf("host %5.1fs %-9s rtt %3d %-8s %5.1f fps %6.2f Mbit/s  enc %5u kbps (target %5u) fps<=%u cap %uK  "
                        "one-way p50 %5.1f max %5.1f  encode %4.1f  keys %llu refresh %llu  losses %llu busy %llu "
                        "dropped %u fec %u\n",
@@ -157,12 +191,22 @@ int lab_host(const lab_opts *o) {
                        (double)(s.bytes - lb) * 8 / dt / 1e6, s.kbps, s.target_kbps, s.fps_cap, s.frame_cap / 1024,
                        s.oneway_p50, s.oneway_max, s.encode_p50, (unsigned long long)s.keys, (unsigned long long)s.refreshes,
                        (unsigned long long)s.losses_told, (unsigned long long)s.busy, s.libnpf_dropped, s.fec_recovered);
+            /* the bytes each stream sent so far (plans/09 B1: the wire's is netem's "bytes out") */
+            printf("host bytes: video %llu, sound %llu (%llu silent frames not sent), pointer %llu\n", (unsigned long long)s.video_bytes,
+                   (unsigned long long)s.audio_bytes, (unsigned long long)s.audio_skipped, (unsigned long long)s.cursor_bytes);
             fflush(stdout);
             last = now;
             lb = s.bytes;
             lf = s.frames;
         }
-        if (o->seconds && now - t0 > (uint64_t)o->seconds * 1000000u) break;
+        if (stopping || (o->seconds && now - t0 > (uint64_t)o->seconds * 1000000u)) break;
+    }
+    if (o->log_input) {
+        uv_mutex_lock(&inj_lock);
+        inj_print("moves", inj_move, ninj_move);
+        inj_print("buttons", inj_button, ninj_button);
+        uv_mutex_unlock(&inj_lock);
+        fflush(stdout);
     }
     yr_host_close(h);
     if (o->log_input) fprintf(stderr, "lab host: %llu inputs\n", (unsigned long long)inputs_got);
@@ -173,9 +217,14 @@ int lab_host(const lab_opts *o) {
 /* ---- view ---- */
 
 #define SAMPLES 200000
+#define BSAMPLES 20000
 typedef struct {
     float *total, *decode;
+    uint32_t *frame;
+    uint64_t *t_dec;
     int n;
+    uint64_t b_t[BSAMPLES], b_bytes[BSAMPLES];   /* (the caller's thread only) */
+    int nb;
     uv_mutex_t lock;
     bool same_clock;
 } vstats;
@@ -189,6 +238,8 @@ static void on_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
     if (VS.n < SAMPLES) {
         VS.decode[VS.n] = (float)((double)(m->t_decoded - m->t_recv) / 1000.0);
         VS.total[VS.n] = VS.same_clock ? (float)((double)(m->t_decoded - m->t_capture_host) / 1000.0) : 0;
+        VS.frame[VS.n] = m->frame;
+        VS.t_dec[VS.n] = m->t_decoded;
         VS.n++;
     }
     uv_mutex_unlock(&VS.lock);
@@ -274,6 +325,8 @@ int lab_view(const lab_opts *o) {
     c.hooks.state = on_state;
     VS.total = yb_calloc(SAMPLES, sizeof(float));
     VS.decode = yb_calloc(SAMPLES, sizeof(float));
+    VS.frame = yb_calloc(SAMPLES, sizeof(uint32_t));
+    VS.t_dec = yb_calloc(SAMPLES, sizeof(uint64_t));
     VS.same_clock = o->same_clock;
     uv_mutex_init(&VS.lock);
     char err[256] = "";
@@ -284,9 +337,31 @@ int lab_view(const lab_opts *o) {
     int warm = 0;
     uint64_t lb = 0, ld = 0, last_in = 0;
     for (;;) {
-        yr_sleep_us(o->input ? 20000 : 250000);
+        yr_sleep_us(o->input || o->moves ? 20000 : 100000);
         uint64_t now = yr_now_us();
-        if (o->input && t_live && now - last_in >= 100000u) {   /* (a key every 100 ms: input to photon) */
+        if (VS.nb < BSAMPLES && (!VS.nb || now - VS.b_t[VS.nb - 1] >= 100000u)) {   /* (bytes in, every 100 ms) */
+            yr_viewer_stats bs;
+            yr_viewer_stats_get(v, &bs);
+            VS.b_t[VS.nb] = now;
+            VS.b_bytes[VS.nb++] = bs.bytes_in;
+        }
+        static uint32_t mv_n;
+        if (o->moves && t_live) {   /* (a move each loop, 20 ms; a click every 25: plans/09 S2) */
+            yr_input e;
+            memset(&e, 0, sizeof e);
+            e.type = YR_IN_MOVE;
+            e.x = (uint16_t)(1000 + (mv_n * 97) % 60000);
+            e.y = (uint16_t)(1000 + (mv_n * 53) % 60000);
+            yr_viewer_input(v, &e);
+            if (mv_n % 25 == 0) {
+                memset(&e, 0, sizeof e);
+                e.type = YR_IN_BUTTON;
+                e.button = YR_BTN_LEFT;
+                e.down = (mv_n / 25) & 1;
+                yr_viewer_input(v, &e);
+            }
+            mv_n++;
+        } else if (o->input && t_live && now - last_in >= 100000u) {   /* (a key every 100 ms: input to photon) */
             yr_input e;
             memset(&e, 0, sizeof e);
             e.type = YR_IN_KEY;
@@ -356,9 +431,39 @@ int lab_view(const lab_opts *o) {
                s.input_p50, s.input_max);
     print_pct("received->decoded", VS.decode, warm, VS.n);
     if (VS.same_clock) print_pct("captured->decoded", VS.total, warm, VS.n);
+    const char *off = getenv("YREMOTE_LAB_STEPS_OFFSET");   /* (run.sh starts netem 0.5 s before the viewer) */
+    lab_meas me = { VS.n, warm < VS.n ? warm : 0, VS.frame, VS.t_dec, VS.total, VS.nb, VS.b_t, VS.b_bytes, t0,
+                    off ? atof(off) : 0.5 };
+    lab_measures(o, &me);
     uv_mutex_unlock(&VS.lock);
     free(platform);
     return 0;
+}
+
+/* ---- the rate steps (netem's, and the viewer's phases) ---- */
+
+double lab_rate_at(const lab_opts *o, double t) {
+    double r = o->rate_mbit;
+    for (int i = 0; i < o->nsteps; i++)
+        if (t >= o->step_at[i]) r = o->step_rate[i];
+    return r;
+}
+
+bool lab_steps_parse(lab_opts *o, const char *v) {
+    o->nsteps = 0;
+    while (*v) {
+        char *e;
+        double at = strtod(v, &e);
+        if (e == v || *e != ':' || o->nsteps == LAB_STEPS_MAX) return false;
+        v = e + 1;
+        double r = strtod(v, &e);
+        if (e == v || r < 0 || (o->nsteps && at <= o->step_at[o->nsteps - 1])) return false;
+        o->step_at[o->nsteps] = at;
+        o->step_rate[o->nsteps++] = r;
+        v = *e == ',' ? e + 1 : e;
+        if (*e && *e != ',') return false;
+    }
+    return o->nsteps > 0;
 }
 
 /* ---- main ---- */
@@ -509,11 +614,14 @@ int main(int argc, char **argv) {
         else if (ARG("--delay")) o.delay_ms = atof(v);
         else if (ARG("--jitter")) o.jitter_ms = atof(v);
         else if (ARG("--rate")) o.rate_mbit = atof(v);
+        else if (ARG("--rate-steps")) { if (!lab_steps_parse(&o, v)) usage(); }
+        else if (ARG("--src-fps")) o.src_fps = atoi(v);
         else if (ARG("--outage-at")) o.outage_at = atof(v);
         else if (ARG("--outage-for")) o.outage_for = atof(v);
         else if (!strcmp(a, "--relays-only")) o.relays_only = true;
         else if (!strcmp(a, "--same-clock")) o.same_clock = true;
         else if (!strcmp(a, "--input")) o.input = true;
+        else if (!strcmp(a, "--moves")) o.moves = true;
         else if (!strcmp(a, "--spawn")) o.spawn = true;
         else if (!strcmp(a, "--audio")) o.audio = true;
         else if (!strcmp(a, "--play")) o.play = true;

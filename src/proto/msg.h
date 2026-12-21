@@ -66,6 +66,10 @@ void yr_msg_reader_free(yr_msg_reader *r);
  * (a length out of range, or fn returned -1): stop reading and close the channel; 0 otherwise */
 int yr_msg_feed(yr_msg_reader *r, const void *data, size_t len, int (*fn)(void *u, const yr_msg *m), void *u);
 
+/* one whole message filling buf (a media frame carries one: the pointer's moves, plans/09 S2): false when it is not
+ * exactly one (m's body lent from buf) */
+bool yr_msg_one(const uint8_t *buf, size_t len, yr_msg *m);
+
 /* writes one message (header + body) into out (cap bytes): its length, or 0 when it does not fit or is too long */
 size_t yr_msg_put(uint8_t *out, size_t cap, uint16_t type, uint16_t flags, const void *body, size_t len);
 

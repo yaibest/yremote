@@ -364,11 +364,13 @@ static void serve(yr_relay *r, int ci, const yr_np_msg *m) {
         if (check(r, ci, K_SERVICE, m->a)) yr_node_end(n, m->a);
         break;
     case YR_NP_OPEN_MEDIA: {
-        if (!agent ? refuse(r) : !check(r, ci, K_SERVICE, m->b)) { reply(r, ci, m->id, NPF_EFORBIDDEN, 0, 0, 0, NULL, 0); break; }
-        yr_stream_opt o = { m->f1, (int)m->d, (int)m->f2 - 1, m->f3 };
+        /* the session process's streams; a window only the pointer's moves of its own service (plans/09 S2) */
+        bool may_open = agent || m->c == YR_TAG_MOVES;
+        if (!may_open ? refuse(r) : !check(r, ci, K_SERVICE, m->b)) { reply(r, ci, m->id, NPF_EFORBIDDEN, 0, 0, 0, NULL, 0); break; }
+        yr_stream_opt o = { m->f1 & 3, (int)m->d, (int)m->f2 - 1, m->f3, (m->f1 & YR_NP_SKIP_HOLES) != 0 };
         uint32_t media = 0;
         int rc = yr_node_open_media(n, m->a, m->b, (int)m->c, &o, &media);
-        if (rc == NPF_OK) { uv_mutex_lock(&r->lock); own_set(r, K_MEDIA, media, AGENT); uv_mutex_unlock(&r->lock); }
+        if (rc == NPF_OK) { uv_mutex_lock(&r->lock); own_set(r, K_MEDIA, media, ci); uv_mutex_unlock(&r->lock); }
         reply(r, ci, m->id, rc, media, 0, 0, NULL, 0);
         break;
     }

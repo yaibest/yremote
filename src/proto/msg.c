@@ -47,6 +47,18 @@ int yr_msg_feed(yr_msg_reader *r, const void *data, size_t len, int (*fn)(void *
     return 0;
 }
 
+bool yr_msg_one(const uint8_t *buf, size_t len, yr_msg *m) {
+    memset(m, 0, sizeof *m);
+    yr_rd r = yr_rd_make(buf, len);
+    uint32_t n = yr_rd_u32(&r);
+    m->type = yr_rd_u16(&r);
+    m->flags = yr_rd_u16(&r);
+    if (!r.ok || n < 4 || n > YR_MSG_MAX || (size_t)n + 4 != len) return false;
+    m->len = n - 4;
+    m->body = m->len ? buf + YR_MSG_HEAD : NULL;
+    return true;
+}
+
 size_t yr_msg_put(uint8_t *out, size_t cap, uint16_t type, uint16_t flags, const void *body, size_t len) {
     if (len > YR_MSG_MAX - 4 || cap < YR_MSG_HEAD + len) return 0;
     yr_wr w = yr_wr_make(out, cap);

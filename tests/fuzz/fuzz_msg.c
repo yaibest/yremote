@@ -12,6 +12,9 @@ static int each(void *u, const yr_msg *m) {
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
+    yr_msg one;   /* (a media frame of one message: the pointer's moves) */
+    if (yr_msg_one(d, n, &one) && (one.len + YR_MSG_HEAD != n || (one.len && one.body != d + YR_MSG_HEAD))) __builtin_trap();
+    if (yr_msg_one(d, n, &one)) each(NULL, &one);
     yr_msg_reader r;
     yr_msg_reader_init(&r);
     size_t step = n ? (size_t)d[0] % 7 + 1 : 1;   /* (pieces of 1..7 bytes, then the rest at once) */

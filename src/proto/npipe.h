@@ -18,7 +18,7 @@ enum {
     /* agent -> service: calls. Those marked = get a YR_NP_REPLY with the same id */
     YR_NP_ANSWER = 1,       /* = a service, f1 accept, f2 slot tag, f3 slots, data body JSON -> rc, a channel */
     YR_NP_END,              /*   a service */
-    YR_NP_OPEN_MEDIA,       /* = a session, b service, c tag, d max_age_ms, f1 prio, f2 fec + 1, f3 fec ratio -> rc, a media */
+    YR_NP_OPEN_MEDIA,       /* = a session, b service, c tag, d max_age_ms, f1 prio (| YR_NP_SKIP_HOLES), f2 fec + 1, f3 fec ratio -> rc, a media */
     YR_NP_OPEN_CHANNEL,     /* = a session, b service, c tag, f1 prio -> rc, a channel */
     YR_NP_SEND_FRAME,       /*   a media, f1 key, data */
     YR_NP_SEND,             /*   a channel, data */
@@ -53,6 +53,8 @@ enum {
     YR_NP_EV_CHANNEL_OPEN,  /* a session, b service, c channel, d tag */
     YR_NP_EV_MEDIA_OPEN,    /* a session, b service, c media, d tag */
 };
+
+#define YR_NP_SKIP_HOLES 0x80   /* OPEN_MEDIA's f1: the peer skips holes (session/node.h yr_stream_opt.skip_holes) */
 
 typedef struct {
     uint8_t op, f1, f2, f3;

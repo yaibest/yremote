@@ -283,11 +283,13 @@ static void tone_run(void *arg) {
     tone *t = arg;
     static float pcm[480 * 2];
     uint64_t start = yr_now_us(), n = 0;
+    bool gaps = getenv("YREMOTE_LAB_TONE_GAPS") != NULL;   /* (1 s of tone, 2 s of digital silence: plans/09 B3) */
     while (!t->stop) {
+        bool quiet = gaps && (n / 48000u) % 3 != 0;
         for (int i = 0; i < 480; i++, n++) {
             double s = (double)n / 48000.0;
-            pcm[i * 2] = (float)(0.3 * sin(2 * 3.14159265358979 * 440 * s));
-            pcm[i * 2 + 1] = (float)(0.3 * sin(2 * 3.14159265358979 * 660 * s));
+            pcm[i * 2] = quiet ? 0.0f : (float)(0.3 * sin(2 * 3.14159265358979 * 440 * s));
+            pcm[i * 2 + 1] = quiet ? 0.0f : (float)(0.3 * sin(2 * 3.14159265358979 * 660 * s));
         }
         uint64_t due = start + n * 1000000u / 48000u;
         t->fn(t->u, pcm, 480, due - 10000u);

@@ -19,7 +19,10 @@ if [ -n "$3" ]; then
 fi
 sleep 0.5
 "$B" view --connect 127.0.0.1:$PORT --seconds "$T" --dir "$S/v" --same-clock ${LAB_VIEW_ARGS:-} > "$S/view.log" 2>&1
-kill $HP ${NP:+$NP} 2>/dev/null; wait 2>/dev/null
+kill $HP ${NP:+$NP} 2>/dev/null; wait 2>/dev/null   # (both print their last lines on SIGTERM: the same window)
 echo "=== $1: netem [$3] host [$4] ${YREMOTE_NO_LTR:+(no LTR)}"
-grep -E "summary|->decoded" "$S/view.log"
-grep "^host" "$S/host.log" | tail -1 | cut -c1-300
+grep -E "summary|->decoded" "$S/view.log" | grep -v "^  phase"
+sed -n '/^=== measures/,$p' "$S/view.log" | tail -n +2
+grep -E "^host +[0-9]" "$S/host.log" | tail -1 | cut -c1-300
+grep "^host bytes" "$S/host.log" | tail -1
+[ -n "$NP" ] && grep "bytes out" "$S/netem.log" | tail -1

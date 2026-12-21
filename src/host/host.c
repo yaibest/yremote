@@ -40,6 +40,9 @@ typedef struct conn {
     uint32_t session, service, chan, input, media, cursor;
     uint32_t files;                 /* the files channel (granted files): its messages to xfer */
     uint32_t audio;                 /* the sound stream (granted sound) */
+    uint32_t moves;                 /* the viewer's stream of pointer moves, in the slot the answer gave (plans/09 S2) */
+    uint32_t move_seq;              /* the newest input that placed the pointer (a move, a button with where): an older
+                                     * move from the stream is stale and dropped */
     struct files_ctx *fctx;
     yr_xfer *xfer;
     yr_msg_reader files_rd;
@@ -64,6 +67,9 @@ typedef struct conn {
     uint32_t cap_seen;              /* the last one libnpf gave (kept when it gives none for a while) */
     uint64_t cap_seen_us;
     uint64_t cong_until;            /* congestion seen: libnpf's target only, until then (CONG_HOLD_US) */
+    uint32_t cong_bw;               /* libnpf's bottleneck (bytes/s) when that congestion began: a lower one measured
+                                     * since is the path's new size (plans/09 M3) */
+    bool cong_measured;             /* such a one came: every fresh one after it counts too (the path widening again) */
     uint16_t fps;
     uint64_t last_enc_us, next_enc_us, last_rx_us, last_ping_us;
     int path, rtt_ms;
@@ -120,6 +126,11 @@ struct yr_host {
     uint32_t aseq;
     uint64_t at0;
     uint64_t aud_packets;
+    int asilent;                    /* silent frames in a row sent (proto/audio.h: stops at YR_AUDIO_SILENT_SENT) */
+    bool afresh;                    /* the next packet after silence: a fresh encoder (the capture thread's) */
+    uint64_t aud_skipped;           /* silent frames not sent */
+    uint64_t aud_bytes, cur_bytes;  /* the sound's and the pointer's bytes sent, every viewer (lock) */
+    uint64_t vid_bytes;             /* the picture's, every viewer, gone ones too (lock) */
 };
 
 /* the session log: one JSON line, the file rotated once past LOG_MAX (bounded: two files) */
@@ -255,6 +266,7 @@ static void enc_out(void *u, const yr_venc_out *o) {
         c->sent[frame % SENT_RING].frame = frame;
         c->frames++;
         c->bytes += hl + o->len;
+        h->vid_bytes += hl + o->len;
         if (o->key) c->keys++;
         else if (o->refresh) c->refreshes++;
         sample(c->encode, &c->nencode, (double)(f.t_encoded - o->t_capture) / 1000.0);
@@ -518,14 +530,28 @@ static int on_main(void *u, const yr_msg *m) {
     return 0;
 }
 
+/* one input to inject (the engine's lock held: the hook's): a move older than the newest that placed the pointer is
+ * dropped (it came on the unreliable stream after a later one); a button with where moves there first */
+static void input_one(yr_host *h, conn *c, const yr_input *e) {
+    bool places = e->type == YR_IN_MOVE || (e->type == YR_IN_BUTTON && e->at);
+    if (e->type == YR_IN_MOVE && c->move_seq && (int32_t)(e->seq - c->move_seq) <= 0) return;
+    if (places) c->move_seq = e->seq;
+    if (h->cfg.hooks.inject) {
+        if (e->type == YR_IN_BUTTON && e->at) {
+            yr_input mv = *e;
+            mv.type = YR_IN_MOVE;
+            h->cfg.hooks.inject(h->cfg.hooks.u, &mv);
+        }
+        h->cfg.hooks.inject(h->cfg.hooks.u, e);
+    }
+    h->input_seq = e->seq;   /* (under the engine's lock: the hook holds it) */
+}
+
 static int on_input(void *u, const yr_msg *m) {
     msg_ctx *x = u;
     yr_input e;
     if (!(x->c->grant & YR_PERM_CONTROL)) return 0;   /* (no control granted: dropped here, security.md) */
-    if (yr_input_get(m, &e)) {
-        if (x->h->cfg.hooks.inject) x->h->cfg.hooks.inject(x->h->cfg.hooks.u, &e);
-        x->h->input_seq = e.seq;   /* (under the engine's lock: the hook holds it) */
-    }
+    if (yr_input_get(m, &e)) input_one(x->h, x->c, &e);
     return 0;
 }
 
@@ -586,16 +612,25 @@ static void on_audio(void *u, const float *pcm, int frames, uint64_t t_capture) 
         t_capture += (uint64_t)k * 1000000u / YR_AUDIO_RATE;
         if (h->an < YR_AUDIO_FRAME) break;
         h->an = 0;
+        /* silence: a few frames sent (the sound fades out), then nothing until there is sound again (audio.h) */
+        if (yr_audio_silent(h->apcm, YR_AUDIO_FRAME * YR_AUDIO_CHANNELS)) {
+            if (h->asilent >= YR_AUDIO_SILENT_SENT) { h->aud_skipped++; continue; }
+            h->asilent++;
+        } else h->asilent = 0;
+        uint8_t flags = 0;
+        if (h->afresh) { opus_encoder_ctl(h->opus, OPUS_RESET_STATE); flags = YR_AUDIO_F_FRESH; }
+        h->afresh = h->asilent >= YR_AUDIO_SILENT_SENT;   /* (the last frame sent before stopping: fresh after it) */
         uint8_t pkt[YR_AUDIO_HEAD + YR_AUDIO_PACKET_MAX];
         int n = opus_encode_float(h->opus, h->apcm, YR_AUDIO_FRAME, pkt + YR_AUDIO_HEAD, YR_AUDIO_PACKET_MAX);
         if (n <= 0) continue;
-        yr_audio_head_put(pkt, h->aseq++, h->at0, YR_AUDIO_FRAME, YR_AUDIO_CHANNELS);
+        yr_audio_head_put(pkt, h->aseq++, h->at0, YR_AUDIO_FRAME, YR_AUDIO_CHANNELS, flags);
         uint32_t media[YR_HOST_CONNS];
         int nm = 0;
         uv_mutex_lock(&h->lock);
         for (int i = 0; i < YR_HOST_CONNS; i++)
             if (h->conns[i].live && !h->conns[i].dead && !h->conns[i].paused && h->conns[i].audio) media[nm++] = h->conns[i].audio;
         h->aud_packets++;
+        h->aud_bytes += (uint64_t)nm * (YR_AUDIO_HEAD + (size_t)n);
         uv_mutex_unlock(&h->lock);
         for (int i = 0; i < nm; i++) yr_node_send_frame(h->node, media[i], false, pkt, YR_AUDIO_HEAD + (size_t)n);
     }
@@ -738,10 +773,14 @@ static void decide_run(void *arg) {
     uv_mutex_unlock(&h->lock);
     yr_welcome_json(&wl, body, sizeof body);
     bool fine = conn_encoder(h, c, err, sizeof err);
-    int rc = fine ? yr_node_answer(h->node, c->service, true, body, 0, 0, &chan) : -1;
+    /* (one media slot for the pointer's moves when control is granted: an older viewer just does not use it) */
+    int rc = fine ? yr_node_answer(h->node, c->service, true, body, grant & YR_PERM_CONTROL ? YR_TAG_MOVES : 0,
+                                   grant & YR_PERM_CONTROL ? 1 : 0, &chan)
+                  : -1;
     uint32_t media = 0, cursor = 0, input = 0;
     if (rc == NPF_OK) {
-        yr_stream_opt vo = { 0, c->tier.max_age_ms, h->cfg.fec ? h->cfg.fec : 1, c->tier.fec_min };
+        yr_stream_opt vo = { 0, yr_max_age_for(&c->tier, c->rtt_ms), h->cfg.fec ? h->cfg.fec : 1, c->tier.fec_min };
+        fprintf(stderr, "yremote host: the picture's stream: rtt %d ms, frames dropped after %d ms\n", c->rtt_ms, vo.max_age_ms);
         if (h->cfg.fec < 0) { vo.fec = -1; vo.fec_ratio = 0; }
         yr_stream_opt co = { 0, 200, 0, 0 };
         yr_node_open_media(h->node, c->session, c->service, YR_TAG_VIDEO, &vo, &media);
@@ -885,6 +924,45 @@ static void hook_channel_data(void *u, uint32_t channel, const void *buf, size_t
     uv_mutex_unlock(&h->lock);
 }
 
+/* the viewer's moves stream (the one slot the answer gave) */
+static void hook_media_open(void *u, uint32_t session, uint32_t service, uint32_t media, int tag) {
+    yr_host *h = u;
+    uv_mutex_lock(&h->lock);
+    for (int i = 0; i < YR_HOST_CONNS; i++) {
+        conn *c = &h->conns[i];
+        if (c->used && !c->dead && c->session == session && c->service == service && tag == YR_TAG_MOVES &&
+            (c->grant & YR_PERM_CONTROL) && !c->moves)
+            c->moves = media;
+    }
+    uv_mutex_unlock(&h->lock);
+}
+
+static void hook_media_frame(void *u, uint32_t media, const void *buf, size_t len, uint32_t frame_no, bool key,
+                             uint32_t lost_before) {
+    (void)frame_no; (void)key; (void)lost_before;
+    yr_host *h = u;
+    yr_msg m;
+    yr_input e;
+    if (!yr_msg_one(buf, len, &m) || m.type != YR_IN_MOVE || !yr_input_get(&m, &e)) return;   /* (moves only) */
+    uv_mutex_lock(&h->lock);
+    for (int i = 0; i < YR_HOST_CONNS; i++) {
+        conn *c = &h->conns[i];
+        if (!c->used || c->dead || !media || c->moves != media || !(c->grant & YR_PERM_CONTROL)) continue;
+        c->last_rx_us = yr_now_us();
+        input_one(h, c, &e);
+        break;
+    }
+    uv_mutex_unlock(&h->lock);
+}
+
+static void hook_media_closed(void *u, uint32_t media) {
+    yr_host *h = u;
+    uv_mutex_lock(&h->lock);
+    for (int i = 0; i < YR_HOST_CONNS; i++)
+        if (h->conns[i].used && media && h->conns[i].moves == media) h->conns[i].moves = 0;
+    uv_mutex_unlock(&h->lock);
+}
+
 static void hook_channel_closed(void *u, uint32_t channel) {
     yr_host *h = u;
     uv_mutex_lock(&h->lock);
@@ -933,6 +1011,7 @@ static void conn_free(yr_host *h, conn *c) {
     if (c->media) yr_node_close_media(h->node, c->media);
     if (c->cursor) yr_node_close_media(h->node, c->cursor);
     if (c->audio) yr_node_close_media(h->node, c->audio);
+    if (c->moves) yr_node_close_media(h->node, c->moves);
     if (c->service) yr_node_end(h->node, c->service);
     if (c->chan) yr_node_close_channel(h->node, c->chan);
     uv_mutex_lock(&h->lock);
@@ -992,6 +1071,7 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
      * frames dropped as too old): the target alone for CONG_HOLD_US */
     bool dropped_now = ms.frames_dropped != c->libnpf_dropped_seen;
     c->libnpf_dropped_seen = ms.frames_dropped;
+    if ((ms.capacity_short || dropped_now) && now >= c->cong_until) { c->cong_bw = ms.bw_bytes_s; c->cong_measured = false; }
     if ((ms.capacity_short || dropped_now) && now >= c->cong_until)
         fprintf(stderr, "yremote host: congestion (%s): the encoder follows libnpf's target (%u kbit/s) for %u s\n",
                 ms.capacity_short ? "the path slower than the media" : "frames dropped as too old", ms.target_bytes_s / 125,
@@ -1000,6 +1080,7 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
     /* (libnpf's estimate comes and goes: none now and then, a round of BBR starting again; the last one kept and aged
      * by this side's clock, not dropped to the target for a tick: the encoder's rate swung 35 -> 3 -> 35 Mbit/s) */
     uint32_t capk = capacity_kbps(&ms);
+    bool fresh = capk && ms.bw_age_ms < 1000;
     if (capk) { c->cap_seen = capk; c->cap_seen_us = now; }
     else if (c->cap_seen) {
         uint64_t age = now - c->cap_seen_us;
@@ -1007,6 +1088,16 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
     }
     c->cap_kbps = capk;
     if (now >= c->cong_until && c->cap_kbps > k) k = c->cap_kbps > t.max_kbps ? t.max_kbps : c->cap_kbps;
+    /* in congestion, a bottleneck measured since it began and lower than before (the path got narrower: 20 -> 4 Mbit/s)
+     * is what the path carries now: the encoder takes it, and every fresh one after it (the path widening again: 4 ->
+     * 15 Mbit/s while libnpf still says short). The target alone fell to 0.3 Mbit/s draining the queue and, sending
+     * little, crept back (it grows from what was sent): 10 s at 0.5 fps on a 4 Mbit/s path while libnpf had measured
+     * 3.2-4 Mbit/s 5 s after the step (2026-12-22, plans/09 M3). A sample close to the old one is the old maximum
+     * still in BBR's window: not taken */
+    else if (now < c->cong_until && fresh) {
+        if (!c->cong_measured && c->cong_bw && (uint64_t)ms.bw_bytes_s * 10 < (uint64_t)c->cong_bw * 9) c->cong_measured = true;
+        if (c->cong_measured && capk > k) k = capk > t.max_kbps ? t.max_kbps : capk;
+    }
     if (getenv("YREMOTE_LAB_RATE_LOG"))   /* (the lab: the rate's inputs each tick) */
         fprintf(stderr, "rate: target %u bw %u age %u%s short %d dropped %u cap %u -> %u kbit/s\n", ms.target_bytes_s / 125,
                 ms.bw_bytes_s / 125, ms.bw_age_ms, ms.app_limited ? " app-limited" : "", ms.capacity_short, ms.frames_dropped,
@@ -1176,7 +1267,7 @@ yr_host *yr_host_open(const yr_host_cfg *c, char *err, size_t errcap) {
     for (int i = 0; i < YR_HOST_CONNS; i++) uv_mutex_init(&h->conns[i].enc_lock);
     h->nenc = yr_venc_caps(h->enc_caps, (int)YR_COUNT(h->enc_caps));
     static const yr_node_hooks hooks = { hook_session, hook_request, NULL, NULL, hook_channel_data, hook_channel_writable,
-                                         hook_channel_closed, NULL, NULL, NULL, NULL };
+                                         hook_channel_closed, hook_media_open, hook_media_frame, hook_media_closed, NULL };
     yr_node_cfg nc = c->node;
     nc.host = true;
     nc.hooks = &hooks;
@@ -1227,7 +1318,11 @@ static void cursor_send(yr_host *h, uint32_t media, int kind) {
     cu.kind = YR_CUR_USE;
     cu.id = (uint32_t)kind;
     size_t n = yr_cursor_put(buf, sizeof buf, &cu);
-    if (n && media) yr_node_send_frame(h->node, media, true, buf, n);
+    if (n && media && yr_node_send_frame(h->node, media, true, buf, n) == NPF_OK) {
+        uv_mutex_lock(&h->lock);
+        h->cur_bytes += n;
+        uv_mutex_unlock(&h->lock);
+    }
 }
 
 void yr_host_cursor(yr_host *h, int kind) {
@@ -1273,6 +1368,10 @@ void yr_host_stats_get(yr_host *h, yr_host_stats *s) {
     memset(s, 0, sizeof *s);
     uv_mutex_lock(&h->lock);
     s->viewers = live_count(h);
+    s->audio_bytes = h->aud_bytes;
+    s->audio_skipped = h->aud_skipped;
+    s->cursor_bytes = h->cur_bytes;
+    s->video_bytes = h->vid_bytes;
     for (int i = 0; i < YR_HOST_CONNS; i++) {
         conn *c = &h->conns[i];
         if (!c->live || c->dead) continue;

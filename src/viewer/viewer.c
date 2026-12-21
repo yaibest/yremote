@@ -70,6 +70,12 @@ struct yr_viewer {
     bool stalled;
     bool told;                       /* hooks.state has the state as it is */
     uint32_t files;                  /* the host's files channel (files granted) */
+    /* the pointer's moves on a media stream of their own in the answer's slot (plans/09 S2): opened by the decoder's
+     * thread once live (not from a hook: over a service's pipe the call waits for the thread that runs the hooks) */
+    uint32_t moves;
+    bool moves_want;
+    bool moved;                      /* a move went: buttons carry where it was (the host moves there first) */
+    uint16_t mv_display, mv_x, mv_y;
     /* sound (media tag 12): decoded on libnpf's thread as it comes (Opus is cheap), played when cfg.play_audio */
     uint32_t audio;
     OpusDecoder *opus;               /* libnpf's thread's */
@@ -141,7 +147,8 @@ static void service_reset(yr_viewer *v) {
     v->files = 0;
     yr_msg_reader_free(&v->files_rd);
     yr_msg_reader_init(&v->files_rd);
-    v->service = v->chan = v->input = v->video = v->cursor = v->audio = 0;
+    v->service = v->chan = v->input = v->video = v->cursor = v->audio = v->moves = 0;
+    v->moves_want = false;
     yr_vstate_init(&v->vs);
     yr_ring_clear(&v->queue);
     yr_msg_reader_free(&v->main_rd);
@@ -244,6 +251,7 @@ static void hook_answered(void *u, uint32_t service, int rc, uint32_t channel, c
             for (int i = 0; i < w.ndisplays; i++) if (w.displays[i].main) v->disp_cur = i;
             v->disp_id = v->ndisp ? v->disp[v->disp_cur].id : 0;
             v->reask_n = 0;
+            v->moves_want = (v->cfg.want & YR_PERM_CONTROL) != 0 && !getenv("YREMOTE_NO_MOVES_STREAM");   /* (the lab's A/B) */
             v->last_rx_us = yr_now_us();
             v->stalled = false;
             set_state(v, YR_VS_LIVE, NULL);
@@ -397,6 +405,7 @@ static void audio_frame(yr_viewer *v, const void *buf, size_t len, uint64_t now)
     if (!v->opus) v->opus = opus_decoder_create(YR_AUDIO_RATE, YR_AUDIO_CHANNELS, &err);
     if (!v->opus) return;
     static float pcm[5760 * 2];   /* (libnpf's one thread) */
+    if (a.flags & YR_AUDIO_F_FRESH) opus_decoder_ctl(v->opus, OPUS_RESET_STATE);   /* (after silence: nothing to conceal) */
     uint32_t lost = v->aseq_known && a.seq > v->aseq ? a.seq - v->aseq : 0;
     if (lost > 5) lost = 5;
     for (uint32_t i = 0; i < lost; i++) {
@@ -480,6 +489,21 @@ static void dec_run(void *arg) {
     uint64_t rtt_at = 0;
     for (;;) {
         uint64_t t = yr_now_us();
+        uv_mutex_lock(&v->lock);
+        bool mw = v->moves_want && v->service && v->session;
+        uint32_t msess = v->session, msvc = v->service;
+        v->moves_want = false;
+        uv_mutex_unlock(&v->lock);
+        if (mw) {   /* (an older host gave no slot: NPF_EFORBIDDEN, the moves stay on the input channel) */
+            /* (no FEC, no waiting: a hole skipped at once, the newest wins; YREMOTE_LAB_MOVES_WAIT: the lab's A/B) */
+            yr_stream_opt mo = { 0, 100, 0, 0, !getenv("YREMOTE_LAB_MOVES_WAIT") };
+            uint32_t mv = 0;
+            int rc = yr_node_open_media(v->node, msess, msvc, YR_TAG_MOVES, &mo, &mv);
+            uv_mutex_lock(&v->lock);
+            if (rc == NPF_OK && v->service == msvc) v->moves = mv;
+            uv_mutex_unlock(&v->lock);
+            if (rc != NPF_OK) fprintf(stderr, "yremote viewer: the moves go on the input channel (no slot: %d)\n", rc);
+        }
         if (t - rtt_at >= 250000u) {   /* (files give way to the picture: the round trip to the files engine) */
             rtt_at = t;
             uv_mutex_lock(&v->lock);
@@ -687,10 +711,23 @@ void yr_viewer_input(yr_viewer *v, yr_input *e) {
     e->ms = (uint32_t)(now / 1000);
     v->inputs[e->seq % INPUT_RING].seq = e->seq;
     v->inputs[e->seq % INPUT_RING].sent_us = now;
-    uint32_t ch = v->input;
+    uint32_t ch = v->input, mv = 0;
+    if (e->type == YR_IN_MOVE) {
+        mv = v->moves;
+        v->moved = true;
+        v->mv_display = e->display;
+        v->mv_x = e->x;
+        v->mv_y = e->y;
+    } else if (e->type == YR_IN_BUTTON && v->moved && !e->at) {   /* (where: a lost move must not move the click) */
+        e->at = true;
+        e->display = v->mv_display;
+        e->x = v->mv_x;
+        e->y = v->mv_y;
+    }
     uv_mutex_unlock(&v->lock);
     size_t n = yr_input_put(buf, sizeof buf, e);
-    if (n && ch) yr_node_send(v->node, ch, buf, n);   /* (NPF_EBUSY: this one dropped; the channel is a 2 MB window) */
+    if (n && mv) yr_node_send_frame(v->node, mv, false, buf, n);   /* (the newest wins: a lost one is not sent again) */
+    else if (n && ch) yr_node_send(v->node, ch, buf, n);   /* (NPF_EBUSY: this one dropped; the channel is a 2 MB window) */
 }
 
 void yr_viewer_view(yr_viewer *v, const yr_view *view) {

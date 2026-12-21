@@ -35,6 +35,11 @@ uint16_t yr_fps_for(uint32_t kbps, uint32_t pixels, const yr_tier_params *t, boo
 /* the largest frame (bytes): three average frames at the rate, or what goes in a quarter of a round trip when that is
  * more; at least 16 KB, at most half of YR_FRAME_MAX (video.md "单帧上限") */
 uint32_t yr_frame_cap(uint32_t kbps, uint16_t fps, int rtt_ms);
+/* the video stream's max_age_ms for the tier and the round trip (0: not known): the tier's, or 4 round trips and
+ * 200 ms when that is more, at most 2000. At 240 ms round trip and 1 % loss the tier's 500 ms dropped the first key
+ * frame (50 KB, the window still small: several round trips) as too old, again and again: nothing decoded in 20 s;
+ * 2000 ms: 60 fps, no freeze (2026-12-22, plans/09 M3 "far") */
+uint16_t yr_max_age_for(const yr_tier_params *t, int rtt_ms);
 /* FEC percent for the measured loss (per mille): 0-10 -> 10, 10-30 -> 20, past 30 -> 30; at least min */
 uint8_t yr_fec_for_loss(uint32_t loss_permille, uint8_t min);
 
