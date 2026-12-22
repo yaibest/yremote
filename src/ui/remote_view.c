@@ -238,10 +238,12 @@ void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float hei
         e.dx = (int32_t)(wheel.x * 120);
         e.dy = (int32_t)(wheel.y * 120);
         if (e.dx || e.dy) yr_viewer_input(v->v, &e);
-        /* the part under the pointer moved at once by what the host learned a wheel does there (plans/10 X1) */
+        /* the part under the pointer moved at once by what the host learned a wheel does there (plans/10 X1). Off unless
+         * YREMOTE_PREDICT: on a web app's panes it was wrong each time it was said (a pane at its end, smooth scrolling),
+         * the picture torn for a round trip (2026-12-22, docs/decisions.md F10) */
         yr_scroll_hint sh;
         memset(&sh, 0, sizeof sh);
-        double off = e.dy && !getenv("YREMOTE_NO_PREDICT") && yr_viewer_scroll_hint(v->v, &sh)
+        double off = e.dy && getenv("YREMOTE_PREDICT") && yr_viewer_scroll_hint(v->v, &sh)
                          ? yr_scroll_predict(&sh, v->last_x, v->last_y, e.dy, v->h)
                          : 0;
         if (getenv("YREMOTE_PREDICT_LOG") && e.dy)
