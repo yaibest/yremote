@@ -43,7 +43,7 @@ static void tray_opened(void) {
     uv_mutex_unlock(&A.prompt_lock);
     bool on_platform = A.plat_has_cred && (A.by_service || A.hosting);
     int conns = 0;
-    for (int i = 0; i < CONNS_MAX; i++) conns += A.conns[i].used;
+    for (int i = 0; i < CONNS_MAX; i++) conns += A.desk.conns[i].used;
     static char l_head[200], l_num[80], l_code[220], l_view[96], l_conns[96];
     kit_tray_item rows[16];
     int n = 0;
@@ -98,7 +98,7 @@ static void tray_clicked(int id) {
     case TR_OPEN: cui_app_activate(A.app); break;
     case TR_QUIT: {
         int conns = 0;
-        for (int i = 0; i < CONNS_MAX; i++) conns += A.conns[i].used;
+        for (int i = 0; i < CONNS_MAX; i++) conns += A.desk.conns[i].used;
         if ((conns || viewers) && !kit_tray_confirm(S(STR_tray_quit_ask), S(STR_tray_quit_body), S(STR_tray_quit_ok), S(STR_cancel))) break;
         T.quit = true;
         cui_app_quit(A.app);

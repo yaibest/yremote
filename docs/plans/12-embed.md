@@ -5,6 +5,9 @@
 - E0 做完：CUI、libnpf、ybase 两边本来一致，YKit 从 0.11.1（1c812b8）升到 0.16.0（9a92b08，和 ycode 一致），`tests/run.sh` 全过。
 - E1 做完：`yaibest/libyremote`（公开，用户定）建好，YRemote 用 submodule `third_party/libyremote`。程序的身份（服务名、管道、系统目录、launchd 标签、对话框和 HTTP 的名字）改由程序传 `yr_ident`；`YB_APP` 搬到 `src/app/ident.c`；Opus、zstd 跟着库；`cmake/deps.cmake` 让单独构建和 YRemote 共用一份依赖的写法；`YREMOTE_ZSTD_TARGET` 给自己带 zstd 的程序（ycode）用。界面文字换成 YKit 的多语言（`src/app/locales/*/yremote.ftl`，287 条，两种语言逐条和原表对过）。实测：`tests/run.sh` 全过；库单独 `tests/run.sh` 过；102windev 构建、单元测试 29 项 781 次检查全过；Mac 回环截屏到解码 p50 拆之前 9.43 / 9.64 / 9.71 ms，拆之后 9.40 / 9.45 / 10.16 ms（各 12 s，Release）。
 
+- E2 做完（2026-12-22，ycode 第 19 批 D1）：`proto/grant.h`（一次性凭据、绑定公钥、权限上限，表 8 张）、`host` 的 `grant_only`、`viewer` 的 `grant`；`service/granted.h`（只认凭据的被控端，ycode 的 `--desk-agent`）；平台上用节点的配对密码（每次换、没人看后作废并删掉配对：没有主人的节点开不了分享码）。`tools/lab/grant-check.sh`。
+- E4 的控制页进库（2026-12-22，ycode 第 19 批 D4a）：`ui/desk.h`（`yr_desk`：会话、键、剪贴板两个方向、`yr_desk_page`、`yr_desk_rows`、`yr_desk_banner`；程序自己的事经 `yr_desk_host`），词在库自己的目录（`kit_tr_yremote_desk`，116 条）。YRemote 改用它：`tools/shots.sh` 的 11 张控制页截图和搬之前逐字节一致，`tests/run.sh` 全过。
+
 [计划总览](README.md) · 设计：[接进 ycode](../design/embed.md) · 决定：[`decisions.md`](../decisions.md) 的 G 节
 
 **目标**：在 ycode 里连上一个环境（直连或平台），就能在标签页里远控那台 macOS 或 Windows 电脑，看、操作、剪贴板、文件、声音全都有。YRemote 拆成独立的库 `yaibest/libyremote`，以后别的程序也照这样接。

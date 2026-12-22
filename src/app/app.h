@@ -11,13 +11,14 @@
 #include "yremote/proto/recent.h"
 #include "yremote/session/auth.h"
 #include "yremote/ui/remote_view.h"
+#include "yremote/ui/desk.h"
 #include "yremote/viewer/viewer.h"
 
 #include <cui/cui.h>
 #include <cui/cui_app.h>
 #include <uv.h>
 
-#define CONNS_MAX 8                 /* computers connected to at once (architecture.md "上限") */
+#define CONNS_MAX YR_DESK_CONNS      /* computers connected to at once (architecture.md "上限"; the desk's) */
 #define TRUST_MAX 64                /* devices this computer lets in without asking: past it, the oldest goes */
 #define SAVED_MAX 32                /* access passwords remembered for other computers: past it, the oldest goes */
 #define DEVICE_PAGE 50               /* device_list's rows a page (the platform: at most 50) */
@@ -26,40 +27,14 @@
 #define CODE_LEN 8                  /* the temporary code's characters (libnpf: at least 8) */
 #define PROMPT_S 30                 /* a viewer's prompt not answered in this time: refused */
 
+/* a session: libyremote's yr_desk_conn (ui/desk.h); YRemote's own of each, by its slot: A.cx */
+typedef yr_desk_conn conn_ui;
 typedef struct {
-    bool used;
-    bool closing;                 /* closed by the window's buttons: done after the frame (it still draws this one) */
-    yr_viewer *v;
-    char name[128];               /* the other computer's name (its welcome's), else what was typed */
-    char target[128];             /* what was typed: "address:port" or a number (the recent list's key) */
-    yr_remote_view view;
-    int state;
-    char why[200];
-    bool was_live;                /* live once: a later "connecting" is a reconnect (the last picture kept) */
     bool in_recent;               /* put in the recent list (once, when it first went live) */
-    char file_line[200];          /* the file going to it now, or the last one (under A.prompt_lock: the files thread) */
-    int file_pct;                 /* (under A.prompt_lock) the file going now: 0..100; -1 none going */
-    double file_t;                /* (the UI thread's) when file_line last changed: the card fades a while after */
-    char file_seen[200];
     char save_pw[128];            /* the access password to remember for target once it is live ("" none) */
     char save_key[SECRET_MAX + 1];   /* the direct key to remember in the system's store once live ("" none: the form's box off) */
     bool save_card;               /* saved as a card once live (the form's box) */
-    /* the picture's rate, from the stats once a second */
-    uint64_t rate_frames, rate_bytes;
-    double rate_t;
-    float fps, mbps;
-    uint8_t codec, chroma;        /* what the welcome said (the details: the status chip's card and the picture's corner) */
-    /* (plans/11) how it was opened: opened again with it (本次走中转), or another display of it in a tab of its own */
-    yr_viewer_cfg vc;
-    bool relayed;                 /* opened again through the relay only, this time */
-    int want_display;             /* that display once live (a tab added for it); -1 none */
-    double live_since;            /* (the UI thread's) the status's time connected */
-    float volume;                 /* its sound here, 0..1 (0: off) */
-    /* (YREMOTE_DEMO: a made-up session, no viewer: its picture painted, its numbers these) */
-    bool demo;
-    int demo_rtt, demo_path, demo_look;
-    double demo_live_at;          /* (connecting until then) */
-} conn_ui;
+} conn_x;
 
 enum { PAGE_HOME = 0, PAGE_CONN, PAGE_ME, PAGE_NEW };
    /* the content page: the devices' cards, the computer in front, this computer, a new connection's form */
@@ -91,8 +66,9 @@ typedef struct {
     bool ask_shown;
     double ask_since;
     /* connections */
-    conn_ui conns[CONNS_MAX];
-    int front;                      /* index into conns, -1 none */
+    yr_desk desk;                   /* the sessions, the front one, the clipboard both ways (libyremote's ui/desk.h) */
+    conn_x cx[CONNS_MAX];           /* YRemote's own of each session, by its slot */
+    bool focus_target, focus_secret;   /* (the desk's hooks: the connect form's field to take the keys next frame) */
     int page;                       /* PAGE_* */
     char target[128], secret[64], access[128];
     bool want_access;               /* the access password's field shown (the other side has one) */
@@ -101,7 +77,6 @@ typedef struct {
     int home_filter;                /* HOME_* */
     char search[128];               /* the devices page's search */
     bool demo;                      /* YREMOTE_DEMO: made-up devices and sessions, nothing saved (a look at the design) */
-    bool clip_on;                   /* the clipboard goes both ways (the toolbar's toggle) */
     /* the access password of this computer: its salt and key (never the password), from <data>/access */
     bool has_pw;
     uint8_t pw_salt[YR_SALT], pw_key[YR_PWKEY];
@@ -174,11 +149,9 @@ typedef struct {
     bool save_card_now;             /* the form's "save as a card" */
     bool ask_trust;                 /* the prompt's "don't ask this device again" */
     bool sidebar;
-    bool stats_corner;
     yr_keymap keymap;             /* <data>/keymap.txt: what a key here is sent as (the settings' key mapping) */
     int km_capture;               /* the settings recording a pair: 1 the key to change, 2 what it is sent as; 0 not */
     uint16_t km_from;
-    bool keygrab;                 /* the system's shortcuts go to the remote too (os/keygrab.h started)*/            /* the connection's details drawn in the picture's bottom right (a click on the status chip) */
     cui_app *app;
 } yr_app;
 
@@ -217,9 +190,12 @@ enum { ADMIN_INSTALL = 1, ADMIN_UNINSTALL = 2, ADMIN_PASSWORD = 4, ADMIN_PLATFOR
 void app_admin(unsigned what);                 /* the worker runs this program as an administrator for these (ADMIN_*) */
 void app_service_follow(void);                 /* the UI thread, each frame: A.by_service after the worker's look */
 const char *app_saved_pw(const char *target);  /* the access password remembered for it, NULL none */
-void app_saved_note(conn_ui *c);               /* the UI thread: c went live; its password remembered when asked */
+void app_saved_note(int slot);               /* the UI thread: c went live; its password remembered when asked */
 
 void app_copy_text(const char *text);
+void app_desk_init(void);                         /* A.desk (main.c: its hooks) */
+void app_rename_session(int slot);                /* (window.c) the rename dialog for a session's computer */
+void app_demo_paint(void *u, cui_ctx *ui, cui_rect r, const yr_desk_conn *c);   /* (window.c) a demo session's picture */
 void app_keymap_save(void);                     /* A.keymap into <data>/keymap.txt */          /* onto the clipboard (not sent to the other side as a change of ours) */
 
 /* tray.c: the tray icon beside the window */

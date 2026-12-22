@@ -18,20 +18,20 @@ const yr_device *app_demo_devices(int *n) {
 }
 
 static int demo_slot(void) {
-    for (int i = 0; i < CONNS_MAX; i++) if (!A.conns[i].used) return i;
+    for (int i = 0; i < CONNS_MAX; i++) if (!A.desk.conns[i].used) return i;
     return -1;
 }
 
 void app_demo_open(const char *target, const char *name) {
     int slot = demo_slot();
     if (slot < 0) return;
-    conn_ui *c = &A.conns[slot];
+    conn_ui *c = &A.desk.conns[slot];
     memset(c, 0, sizeof *c);
     yr_remote_view_init(&c->view);
     c->view.keymap = &A.keymap;
     c->view.control = true;
     c->used = c->demo = true;
-    c->in_recent = true;   /* (never into recent.json) */
+    A.cx[slot].in_recent = true;   /* (never into recent.json) */
     yb_snprintf(c->name, sizeof c->name, "%s", name && name[0] ? name : target);
     yb_snprintf(c->target, sizeof c->target, "%s", target);
     c->file_pct = -1;
@@ -52,7 +52,7 @@ void app_demo_open(const char *target, const char *name) {
 void app_demo_frame(void) {
     double now = (double)yr_now_us() / 1e6;
     for (int i = 0; i < CONNS_MAX; i++) {
-        conn_ui *c = &A.conns[i];
+        conn_ui *c = &A.desk.conns[i];
         if (c->used && c->demo && c->state == YR_VS_CONNECTING && now >= c->demo_live_at) {
             c->state = YR_VS_LIVE;
             c->was_live = true;
@@ -91,8 +91,8 @@ void app_demo_init(void) {
     app_demo_open("381642905", "办公室工作站");
     app_demo_open("618204736", "家里的 Mac mini");
     app_demo_open("736412862", "渲染节点 02");
-    for (int i = 0; i < CONNS_MAX; i++) if (A.conns[i].used) { A.conns[i].state = YR_VS_LIVE; A.conns[i].was_live = true; }
-    A.conns[0].live_since = 0;
+    for (int i = 0; i < CONNS_MAX; i++) if (A.desk.conns[i].used) { A.desk.conns[i].state = YR_VS_LIVE; A.desk.conns[i].was_live = true; }
+    A.desk.conns[0].live_since = 0;
     app_front_set(0);
     A.page = PAGE_HOME;
 }

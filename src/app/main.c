@@ -32,6 +32,7 @@
 #include "yremote/proto/recent.h"
 #include "yremote/ui/remote_view.h"
 #include "app/strings.h"
+#include "yremote/ui/desk_words.h"
 #include "yremote/viewer/viewer.h"
 
 #include <cui/cui.h>
@@ -76,128 +77,14 @@ static void file_text(char *out, size_t cap, const yr_xfer_ev *e) {
     }
 }
 
-/* the clipboard (input.md "剪贴板"): text that came from the other side waits here for the UI thread to set it */
-static struct {
-    uv_mutex_t lock;
-    char *pending;
-    size_t pending_len;
-    int64_t ours;                   /* the count after our own set: not sent back */
-    int64_t seen;
-    uint64_t last_poll;
-    /* images and copied files (over the files channel, flags YR_FILE_CLIP_*): what came, for the UI thread to set */
-    char *image_path;               /* a PNG received: put on the clipboard, then removed */
-    char *files[YR_CLIP_FILES_MAX]; /* copied files received, the batch so far */
-    int nfiles;
-    bool files_done;                /* the batch's last came: put on the clipboard */
-    int out_n;                      /* (the UI thread's) the images sent: their file names */
-} CLIP;
-
-#define CLIP_FILES_AUTO (20u << 20)    /* copied files sent by themselves up to this much in all (decisions A4: bigger ones not) */
-
-/* a file event that is the clipboard's (any thread): kept for the UI thread; true when it was one */
-void app_copy_text(const char *text) {
-    CLIP.ours = CLIP.seen = yr_clip_set_text(text, strlen(text));
-}
-
-static bool clip_file_came(const yr_xfer_ev *e) {
-    if (!(e->flags & (YR_FILE_CLIP_IMAGE | YR_FILE_CLIP_FILES))) return false;
-    if (e->kind != YR_XFER_RECEIVED || e->out || !e->path) return true;
-    uv_mutex_lock(&CLIP.lock);
-    if (e->flags & YR_FILE_CLIP_IMAGE) { free(CLIP.image_path); CLIP.image_path = yb_strndup(e->path, strlen(e->path)); }
-    else {
-        if (CLIP.files_done) {   /* (a new batch) */
-            for (int i = 0; i < CLIP.nfiles; i++) free(CLIP.files[i]);
-            CLIP.nfiles = 0;
-            CLIP.files_done = false;
-        }
-        if (CLIP.nfiles < YR_CLIP_FILES_MAX) CLIP.files[CLIP.nfiles++] = yb_strndup(e->path, strlen(e->path));
-        if (e->flags & YR_FILE_CLIP_LAST) CLIP.files_done = true;
-    }
-    uv_mutex_unlock(&CLIP.lock);
-    yb_wake_ui();
-    return true;
-}
-
-
-static void clip_came(void *u, const char *text, size_t len) {
-    (void)u;
-    uv_mutex_lock(&CLIP.lock);
-    free(CLIP.pending);
-    CLIP.pending = yb_strndup(text, len);
-    CLIP.pending_len = len;
-    uv_mutex_unlock(&CLIP.lock);
-    yb_wake_ui();
-}
-
 yr_app A;
 
-/* this computer's clipboard has copied files or an image: sent as such to the computer in front and the viewers */
-static bool clip_send_files_or_image(void) {
-    char *paths[YR_CLIP_FILES_MAX];
-    int n = yr_clip_files(paths, YR_CLIP_FILES_MAX);
-    bool front = A.front >= 0 && A.conns[A.front].used && A.conns[A.front].v && A.conns[A.front].view.control;
-    if (n > 0) {
-        unsigned long long total = 0;
-        for (int i = 0; i < n; i++) { long long s = yr_file_size(paths[i]); total += s > 0 ? (unsigned long long)s : 0; }
-        bool all_files = true;
-        for (int i = 0; i < n; i++) all_files &= yr_file_size(paths[i]) >= 0;   /* (folders: not yet) */
-        if (total <= CLIP_FILES_AUTO && all_files)
-            for (int i = 0; i < n; i++) {
-                uint16_t fl = YR_FILE_CLIP_FILES | (i == n - 1 ? YR_FILE_CLIP_LAST : 0);
-                if (A.host) yr_host_send_clip(A.host, paths[i], fl);
-                if (front) yr_viewer_send_clip(A.conns[A.front].v, paths[i], fl);
-            }
-        for (int i = 0; i < n; i++) free(paths[i]);
-        return true;
-    }
-    uint8_t *png = NULL;
-    size_t len = yr_clip_image(&png);
-    if (!len) return false;
-    char dir[1100], p[1200];   /* (the image as a file for the files engine: a few kept, the oldest written over) */
-    yb_snprintf(dir, sizeof dir, "%s/clipboard-out", A.dir);
-    yr_mkdir(dir);
-    yb_snprintf(p, sizeof p, "%s/clipboard-%d.png", dir, CLIP.out_n++ % 4);
-    FILE *f = yr_fopen(p, "wb");
-    bool ok = f && fwrite(png, 1, len, f) == len;
-    if (f) ok = fclose(f) == 0 && ok;
-    free(png);
-    if (ok) {
-        if (A.host) yr_host_send_clip(A.host, p, YR_FILE_CLIP_IMAGE);
-        if (front) yr_viewer_send_clip(A.conns[A.front].v, p, YR_FILE_CLIP_IMAGE);
-    }
-    return true;
-}
+void app_copy_text(const char *text) { yr_desk_copy_text(&A.desk, text); }
 
-/* the UI thread: what came in put on the clipboard */
-static void clip_apply_files_and_image(void) {
-    uv_mutex_lock(&CLIP.lock);
-    char *img = CLIP.image_path;
-    CLIP.image_path = NULL;
-    const char *files[YR_CLIP_FILES_MAX];
-    int nf = 0;
-    if (CLIP.files_done && CLIP.nfiles) {
-        for (int i = 0; i < CLIP.nfiles; i++) files[nf++] = CLIP.files[i];
-        CLIP.nfiles = 0;   /* (the strings freed below) */
-        CLIP.files_done = false;
-    }
-    uv_mutex_unlock(&CLIP.lock);
-    if (img) {
-        FILE *f = yr_fopen(img, "rb");
-        long long sz = yr_file_size(img);
-        if (f && A.clip_on && sz > 0 && sz <= (long long)YR_CLIP_IMAGE_MAX) {
-            uint8_t *b = yb_malloc((size_t)sz);
-            if (fread(b, 1, (size_t)sz, f) == (size_t)sz) CLIP.ours = CLIP.seen = yr_clip_set_image(b, (size_t)sz);
-            free(b);
-        }
-        if (f) fclose(f);
-        yr_remove(img);   /* (an image is not kept as a file) */
-        free(img);
-    }
-    if (nf) {
-        if (A.clip_on) CLIP.ours = CLIP.seen = yr_clip_set_files(files, nf);
-        for (int i = 0; i < nf; i++) free((char *)files[i]);
-    }
-}
+/* the desk's clipboard, also this computer's viewers' (YRemote's host side) */
+static void desk_clip_out(void *u, const char *text, size_t len) { (void)u; if (A.host) yr_host_clip(A.host, text, len); }
+static void desk_clip_out_file(void *u, const char *path, uint16_t flags) { (void)u; if (A.host) yr_host_send_clip(A.host, path, flags); }
+static void clip_came(void *u, const char *text, size_t len) { (void)u; yr_desk_clip_text(&A.desk, text, len); }
 
 /* ---- the data folder, the key ---- */
 
@@ -332,7 +219,7 @@ static unsigned host_trusted(void *u, const char *peer) {
 
 static void host_file(void *u, const yr_xfer_ev *e) {
     (void)u;
-    if (clip_file_came(e) && (e->flags & YR_FILE_CLIP_IMAGE)) return;   /* (an image: no file line) */
+    if (yr_desk_clip_file(&A.desk, e) && (e->flags & YR_FILE_CLIP_IMAGE)) return;   /* (an image: no file line) */
     uv_mutex_lock(&A.prompt_lock);
     file_text(A.host_file, sizeof A.host_file, e);
     uv_mutex_unlock(&A.prompt_lock);
@@ -418,204 +305,60 @@ void app_hosting_set(bool on) {
     A.hosting = A.host != NULL;
 }
 
-/* ---- connecting ---- */
+/* ---- connecting: the sessions are the desk's (libyremote's yr_desk, ui/desk.h) ---- */
 
-static void conn_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
-    conn_ui *c = u;
-    yr_remote_view_put(&c->view, pic, m);
-}
-
-static void conn_welcome(void *u, const yr_welcome *w) {
-    conn_ui *c = u;
-    c->view.control = (w->grant & YR_PERM_CONTROL) != 0;
-    c->codec = w->codec;
-    c->chroma = w->chroma;
-    c->view.host_os = w->os;   /* (the key mapping's "auto": a byte, read by the UI thread) */
-    uv_mutex_lock(&A.prompt_lock);   /* (the UI reads the name: libnpf's thread writes it once) */
-    if (w->name[0]) yb_snprintf(c->name, sizeof c->name, "%s", w->name);
-    uv_mutex_unlock(&A.prompt_lock);
-    yb_wake_ui();
-}
-
-static void conn_file(void *u, const yr_xfer_ev *e) {
-    conn_ui *c = u;
-    if (clip_file_came(e) && (e->flags & YR_FILE_CLIP_IMAGE)) return;
-    uv_mutex_lock(&A.prompt_lock);
-    file_text(c->file_line, sizeof c->file_line, e);
-    c->file_pct = file_pct(e);
-    uv_mutex_unlock(&A.prompt_lock);
-    yb_wake_ui();
-}
-
-static void conn_displays(void *u) { (void)u; yb_wake_ui(); }   /* (the toolbar's display menu follows) */
-
-static void conn_cursor(void *u, int kind) {
-    conn_ui *c = u;
-    c->view.cursor_kind = kind;
-    yb_wake_ui();
-}
-
-static void conn_state(void *u, int st, const char *why) {
-    conn_ui *c = u;
-    c->state = st;   /* (an int: read by the UI, written here: a torn read shows an old state for a frame) */
-    if (st == YR_VS_LIVE) c->was_live = true;
-    yb_snprintf(c->why, sizeof c->why, "%s", why ? why : "");
-    yb_wake_ui();
-}
-
-/* a key here (CUI's key hook, or the grab: os/keygrab.h, the system's shortcuts too): the settings recording a pair,
- * else the computer in front while its picture has the focus */
-static bool app_key(int code, bool down, int mods) {
-    if (A.km_capture) {   /* (the settings' "record": the key to change, then what it is sent as; every key taken) */
-        uint16_t u = yr_remote_view_usage(code);
-        if (down && u) {
-            if (A.km_capture == 1) { A.km_from = u; A.km_capture = 2; }
-            else { if (yr_keymap_add(&A.keymap, A.km_from, u)) app_keymap_save(); A.km_capture = 0; }
-            yb_wake_ui();
-        }
-        return true;
+/* a key here (CUI's key hook, or the desk's grab): the settings recording a pair, else the desk's */
+static bool km_key(void *u, int code, bool down, int mods) {
+    (void)u; (void)mods;
+    if (!A.km_capture) return false;
+    uint16_t us = yr_remote_view_usage(code);   /* (the settings' "record": the key to change, then what it is sent as; every key taken) */
+    if (down && us) {
+        if (A.km_capture == 1) { A.km_from = us; A.km_capture = 2; }
+        else { if (yr_keymap_add(&A.keymap, A.km_from, us)) app_keymap_save(); A.km_capture = 0; }
+        yb_wake_ui();
     }
-    /* (Control-Option-Command, all three down: the keys come back here; input.md "快捷键直通") */
-    if ((mods & (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER)) == (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER) && down) {
-        if (A.front >= 0 && A.conns[A.front].used && A.conns[A.front].view.focused) {
-            A.conns[A.front].view.focused = false;
-            yr_remote_view_release(&A.conns[A.front].view);
-            return true;
-        }
-    }
-    if (A.front < 0 || !A.conns[A.front].used) return false;
-    return yr_remote_view_key(&A.conns[A.front].view, code, down);
+    return true;
 }
-
-static bool on_key(void *u, int code, bool down, int mods) { (void)u; return app_key(code, down, mods); }
-static bool on_grab(void *u, int code, bool down, int mods) { (void)u; return app_key(code, down, mods); }
+static bool km_grab(void *u) { (void)u; return A.km_capture != 0; }
+static bool on_key(void *u, int code, bool down, int mods) { (void)u; return yr_desk_key(&A.desk, code, down, mods); }
 
 void app_keymap_save(void) {
     char t[YR_KEYMAP_FILE_MAX];
     size_t n = yr_keymap_write(&A.keymap, t, sizeof t);
     if (n) file_put("keymap.txt", t, false);
 }
+static void desk_keymap_changed(void *u) { (void)u; app_keymap_save(); }
 
-/* each frame: the grab on while the front computer's picture has the keys (or the settings record a pair); macOS:
- * started once Accessibility is there (asked on the page) */
-static void keygrab_follow(void) {
-    static double tried;
-    double now = (double)yr_now_us() / 1e6;
-    if (!A.keygrab && now - tried > 3) { tried = now; A.keygrab = yr_keygrab_start(cui_app_native_window(A.app), on_grab, NULL); }
-    bool want = A.km_capture != 0;
-    if (A.front >= 0 && A.conns[A.front].used) {
-        const yr_remote_view *v = &A.conns[A.front].view;
-        want = want || (v->focused && v->control && !v->view_only);
-    }
-    yr_keygrab_set(want);
+void app_front_set(int i) { yr_desk_front_set(&A.desk, i); }
+
+/* the desk's hooks: what is YRemote's own */
+static void desk_title(void *u, const yr_desk_conn *c, char *out, size_t cap) {
+    (void)u;
+    const char *note = yr_cards_note(&A.cards, c->target);
+    uv_mutex_lock(&A.desk.lock);
+    yb_snprintf(out, cap, "%s", note[0] ? note : c->name);
+    uv_mutex_unlock(&A.desk.lock);
 }
-
-void app_front_set(int i) {
-    if (A.front >= 0 && A.front != i && A.conns[A.front].used && A.conns[A.front].view.focused) {
-        A.conns[A.front].view.focused = false;
-        yr_remote_view_release(&A.conns[A.front].view);
-    }
-    for (int k = 0; k < CONNS_MAX; k++) {
-        if (!A.conns[k].used || !A.conns[k].v) continue;
-        yr_viewer_pause(A.conns[k].v, k != i);   /* (not in front: paused, its display kept; app.md "同时连多台") */
-    }
-    A.front = i;
+static void desk_new_device(void *u) { (void)u; A.page = PAGE_NEW; A.focus_target = true; }
+static void desk_try_again(void *u, int slot) {
+    (void)u;
+    yb_snprintf(A.target, sizeof A.target, "%s", A.desk.conns[slot].target);
+    yr_desk_close_later(&A.desk, slot);
+    A.page = PAGE_NEW;
+    A.focus_secret = true;
 }
-
-static char conn_dir[CONNS_MAX][1100], conn_host[CONNS_MAX][128], conn_access[CONNS_MAX][128];   /* (a slot's: its cfg points at them) */
-static uint8_t conn_psk[CONNS_MAX][32];
-
-void app_connect(void) {
-    int slot = -1;
-    for (int i = 0; i < CONNS_MAX && slot < 0; i++) if (!A.conns[i].used) slot = i;
-    if (slot < 0 || !A.target[0]) return;
-    conn_ui *c = &A.conns[slot];
-    memset(c, 0, sizeof *c);
-    yr_remote_view_init(&c->view);
-    c->view.keymap = &A.keymap;
-    c->used = true;
-    yb_snprintf(c->name, sizeof c->name, "%s", A.target);
-    yb_snprintf(c->target, sizeof c->target, "%s", A.target);
-    c->file_pct = -1;
-    yr_viewer_cfg vc;
-    memset(&vc, 0, sizeof vc);
-    char tname[128];   /* (the target as a folder's name: what is not a letter, a digit, '.' or '-' becomes '_') */
-    yb_snprintf(tname, sizeof tname, "%s", A.target);
-    for (char *q = tname; *q; q++) if (!((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || *q == '.' || *q == '-')) *q = '_';
-    yb_snprintf(conn_dir[slot], sizeof conn_dir[slot], "%s/view-%s", A.dir, tname);
-    vc.node.data_dir = conn_dir[slot];
-    vc.node.relays_only = getenv("YREMOTE_RELAYS_ONLY") != NULL;   /* (tests: the relay's path, never punched) */
-    vc.node.app_name = "yremote";
-    char *colon = strrchr(A.target, ':');
-    if (colon) {   /* direct: address:port + key */
-        yb_snprintf(conn_host[slot], sizeof conn_host[slot], "%.*s", (int)(colon - A.target), A.target);
-        vc.direct_host = conn_host[slot];
-        vc.direct_port = (uint16_t)atoi(colon + 1);
-        yr_node_psk_from(A.secret, conn_psk[slot]);
-        vc.psk = conn_psk[slot];
-    } else {       /* the platform: a number + a code */
-        vc.node.platform_json = A.platform;
-        vc.node.platform_len = A.platform_len;
-        vc.number = strtoull(A.target, NULL, 10);
-        vc.password = A.secret;
-    }
-    static char me[128];
-    yr_host_name(me, sizeof me);
-    vc.name = me;
-    const char *saved = A.access[0] ? NULL : app_saved_pw(A.target);
-    yb_snprintf(conn_access[slot], sizeof conn_access[slot], "%s", A.access[0] ? A.access : saved ? saved : "");
-    if (A.remember && A.access[0]) yb_snprintf(c->save_pw, sizeof c->save_pw, "%s", A.access);
-    if (colon && A.remember_key && A.secret[0]) yb_snprintf(c->save_key, sizeof c->save_key, "%s", A.secret);
-    c->save_card = A.save_card_now;
-    A.remember_key = A.save_card_now = false;   /* (this time's choice: the next target starts without it) */
-    vc.access_password = conn_access[slot][0] ? conn_access[slot] : NULL;
-    vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
-    vc.play_audio = true;
-    vc.hooks.file = conn_file;
-    vc.hooks.picture = conn_picture;
-    vc.hooks.state = conn_state;
-    vc.hooks.welcome = conn_welcome;
-    vc.hooks.clip = clip_came;
-    vc.hooks.cursor = conn_cursor;
-    vc.hooks.displays = conn_displays;
-    vc.hooks.u = c;
-    c->vc = vc;   /* (its strings are this slot's statics: opened again with it) */
-    c->want_display = -1;
-    c->volume = 1;
-    char err[256] = "";
-    /* (the service installed: its one instance of this computer does the connecting, architecture.md; not reachable:
-     * this window's own) */
-    static char upipe[1100];
-    if (A.by_service) {
-        yr_conf_ui_pipe(upipe, sizeof upipe);
-        vc.node.pipe = upipe;
-        c->v = yr_viewer_open(&vc, err, sizeof err);
-        vc.node.pipe = NULL;
-    }
-    if (!c->v) c->v = yr_viewer_open(&vc, err, sizeof err);
-    c->view.v = c->v;
-    if (!c->v) { c->state = YR_VS_CLOSED; yb_snprintf(c->why, sizeof c->why, "%s", err); }
-    app_front_set(slot);
-    A.page = PAGE_CONN;
-    A.secret[0] = 0;   /* (a code is used once) */
-    memset(A.access, 0, sizeof A.access);
+static void desk_front(void *u, int slot) { (void)u; (void)slot; A.page = PAGE_CONN; }
+static void desk_closed(void *u, int slot) {
+    (void)u;
+    memset(&A.cx[slot], 0, sizeof A.cx[slot]);
+    if (A.desk.front < 0 && A.page == PAGE_CONN) A.page = PAGE_HOME;
 }
-
-void app_conn_close(int i) {
-    conn_ui *c = &A.conns[i];
-    if (!c->used) return;
-    if (c->v) yr_viewer_close(c->v);
-    yr_remote_view_free(&c->view, cui_app_ui(NULL));
-    c->used = false;
-    if (A.front == i) {
-        A.front = -1;
-        for (int k = 0; k < CONNS_MAX; k++) if (A.conns[k].used) { app_front_set(k); break; }
-        if (A.front < 0 && A.page == PAGE_CONN) A.page = PAGE_HOME;
-    }
-}
-
-/* (the service installed: its one instance does the connecting; else this window's) */
-static yr_viewer *conn_open(yr_viewer_cfg *vc, char *err, size_t cap) {
+static void desk_rename(void *u, int slot) { (void)u; app_rename_session(slot); }
+static void desk_home(void *u) { (void)u; A.page = PAGE_HOME; }
+/* (the service installed: its one instance of this computer does the connecting, architecture.md; not reachable: this
+ * window's own) */
+static yr_viewer *desk_open_viewer(void *u, yr_viewer_cfg *vc, char *err, size_t cap) {
+    (void)u;
     static char upipe[1100];
     yr_viewer *v = NULL;
     if (A.by_service) {
@@ -627,64 +370,89 @@ static yr_viewer *conn_open(yr_viewer_cfg *vc, char *err, size_t cap) {
     return v ? v : yr_viewer_open(vc, err, cap);
 }
 
-void app_conn_reopen(int i, bool relay) {
-    conn_ui *c = &A.conns[i];
-    if (!c->used) return;
-    if (c->v) yr_viewer_close(c->v);
-    c->v = NULL;
-    c->view.v = NULL;
-    yr_viewer_cfg vc = c->vc;
-    vc.node.relays_only = relay || getenv("YREMOTE_RELAYS_ONLY");
-    vc.password = NULL;   /* (a code is used once: the keys are pinned now) */
-    c->relayed = relay;
-    c->state = YR_VS_CONNECTING;
-    c->why[0] = 0;
-    char err[256] = "";
-    c->v = conn_open(&vc, err, sizeof err);
-    c->view.v = c->v;
-    if (!c->v) { c->state = YR_VS_CLOSED; yb_snprintf(c->why, sizeof c->why, "%s", err); }
+void app_desk_init(void) {
+    yr_desk_host h;
+    memset(&h, 0, sizeof h);
+    h.version = YR_DESK_HOST_VERSION;
+    h.features = YR_DESK_F_ALL;
+    h.keymap = &A.keymap;
+    h.keymap_changed = desk_keymap_changed;
+    h.sidebar = &A.sidebar;
+    h.title = desk_title;
+    h.paint = app_demo_paint;
+    h.new_device = desk_new_device;
+    h.try_again = desk_try_again;
+    h.open_viewer = desk_open_viewer;
+    h.front_changed = desk_front;
+    h.closed = desk_closed;
+    h.rename = desk_rename;
+    h.home = desk_home;
+    h.clip_out = desk_clip_out;
+    h.clip_out_file = desk_clip_out_file;
+    h.clip_dir = A.dir;
+    h.key_first = km_key;
+    h.grab_wanted = km_grab;
+    yr_desk_init(&A.desk, &h);
 }
 
-int app_conn_add_display(int i, int display) {
-    conn_ui *o = &A.conns[i];
-    int slot = -1;
-    for (int k = 0; k < CONNS_MAX && slot < 0; k++) if (!A.conns[k].used) slot = k;
-    if (!o->used || slot < 0) return -1;
-    conn_ui *c = &A.conns[slot];
-    memset(c, 0, sizeof *c);
-    yr_remote_view_init(&c->view);
-    c->view.keymap = &A.keymap;
-    c->used = true;
-    c->file_pct = -1;
-    c->volume = 0;   /* (the first tab plays the sound: one is enough) */
-    yb_snprintf(c->name, sizeof c->name, "%s", o->name);
-    yb_snprintf(c->target, sizeof c->target, "%s", o->target);
-    c->vc = o->vc;
-    /* (its own libnpf folder, a copy of the first's: the same keys pinned; direct keys need nothing more) */
-    yb_snprintf(conn_dir[slot], sizeof conn_dir[slot], "%s~%d", o->vc.node.data_dir ? o->vc.node.data_dir : A.dir, slot);
-    if (o->vc.node.data_dir && !yr_exists(conn_dir[slot])) yr_copy_tree(o->vc.node.data_dir, conn_dir[slot], 0);
-    c->vc.node.data_dir = conn_dir[slot];
-    memcpy(conn_psk[slot], conn_psk[i], sizeof conn_psk[slot]);
-    yb_snprintf(conn_host[slot], sizeof conn_host[slot], "%s", conn_host[i]);
-    yb_snprintf(conn_access[slot], sizeof conn_access[slot], "%s", conn_access[i]);
-    if (c->vc.psk) c->vc.psk = conn_psk[slot];
-    if (c->vc.direct_host) c->vc.direct_host = conn_host[slot];
-    if (c->vc.access_password) c->vc.access_password = conn_access[slot];
-    c->vc.password = NULL;
-    c->vc.hooks.u = c;
-    c->want_display = display;
-    char err[256] = "";
-    c->v = conn_open(&c->vc, err, sizeof err);
-    c->view.v = c->v;
-    if (!c->v) { c->state = YR_VS_CLOSED; yb_snprintf(c->why, sizeof c->why, "%s", err); }
-    app_front_set(slot);
-    A.page = PAGE_CONN;
-    return slot;
+void app_connect(void) {
+    if (!A.target[0]) return;
+    yr_viewer_cfg vc;
+    memset(&vc, 0, sizeof vc);
+    char tname[128], dir[1100];   /* (the target as a folder's name: what is not a letter, a digit, '.' or '-' becomes '_') */
+    yb_snprintf(tname, sizeof tname, "%s", A.target);
+    for (char *q = tname; *q; q++) if (!((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || *q == '.' || *q == '-')) *q = '_';
+    yb_snprintf(dir, sizeof dir, "%s/view-%s", A.dir, tname);
+    vc.node.data_dir = dir;
+    vc.node.relays_only = getenv("YREMOTE_RELAYS_ONLY") != NULL;   /* (tests: the relay's path, never punched) */
+    vc.node.app_name = "yremote";
+    char host[128];
+    uint8_t psk[32];
+    char *colon = strrchr(A.target, ':');
+    if (colon) {   /* direct: address:port + key */
+        yb_snprintf(host, sizeof host, "%.*s", (int)(colon - A.target), A.target);
+        vc.direct_host = host;
+        vc.direct_port = (uint16_t)atoi(colon + 1);
+        yr_node_psk_from(A.secret, psk);
+        vc.psk = psk;
+    } else {       /* the platform: a number + a code */
+        vc.node.platform_json = A.platform;
+        vc.node.platform_len = A.platform_len;
+        vc.number = strtoull(A.target, NULL, 10);
+        vc.password = A.secret;
+    }
+    static char me[128];
+    yr_host_name(me, sizeof me);
+    vc.name = me;
+    const char *saved = A.access[0] ? NULL : app_saved_pw(A.target);
+    char access[128];
+    yb_snprintf(access, sizeof access, "%s", A.access[0] ? A.access : saved ? saved : "");
+    vc.access_password = access[0] ? access : NULL;
+    vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
+    vc.play_audio = true;
+    bool remember = A.remember && A.access[0], save_card = A.save_card_now;
+    bool remember_key = colon && A.remember_key && A.secret[0];
+    char secret[sizeof A.secret];
+    yb_snprintf(secret, sizeof secret, "%s", A.secret);
+    A.remember_key = A.save_card_now = false;   /* (this time's choice: the next target starts without it) */
+    int slot = yr_desk_open(&A.desk, &vc, A.target, A.target);
+    if (slot >= 0) {
+        memset(&A.cx[slot], 0, sizeof A.cx[slot]);
+        if (remember) yb_snprintf(A.cx[slot].save_pw, sizeof A.cx[slot].save_pw, "%s", A.access);
+        if (remember_key) yb_snprintf(A.cx[slot].save_key, sizeof A.cx[slot].save_key, "%s", secret);
+        A.cx[slot].save_card = save_card;
+    }
+    memset(secret, 0, sizeof secret);
+    memset(psk, 0, sizeof psk);
+    memset(access, 0, sizeof access);
+    A.secret[0] = 0;   /* (a code is used once) */
+    memset(A.access, 0, sizeof A.access);
 }
 
-void app_conn_close_later(int i) {
-    if (i >= 0 && i < CONNS_MAX && A.conns[i].used) A.conns[i].closing = true;
-}
+void app_conn_close(int i) { yr_desk_close(&A.desk, i); }
+void app_conn_reopen(int i, bool relay) { yr_desk_reopen(&A.desk, i, relay); }
+int app_conn_add_display(int i, int display) { return yr_desk_add_display(&A.desk, i, display); }
+void app_conn_close_later(int i) { yr_desk_close_later(&A.desk, i); }
 
 /* ---- what the window changes: this computer's password and key, the recent list, the prompt's answer ---- */
 
@@ -1375,16 +1143,18 @@ const char *app_saved_pw(const char *target) {
 }
 
 /* (the UI thread) a connection went live with "remember": its password kept for its target */
-void app_saved_note(conn_ui *c) {
-    if (!c->save_pw[0]) return;
+void app_saved_note(int slot) {
+    const conn_ui *c = &A.desk.conns[slot];
+    conn_x *x = &A.cx[slot];
+    if (!x->save_pw[0]) return;
     int at = -1;
     for (int i = 0; i < A.nsaved && at < 0; i++) if (!strcmp(A.saved[i].target, c->target)) at = i;
     if (at < 0) at = A.nsaved < SAVED_MAX ? A.nsaved++ : SAVED_MAX - 1;
     memmove(&A.saved[1], &A.saved[0], (size_t)at * sizeof A.saved[0]);
     yb_snprintf(A.saved[0].target, sizeof A.saved[0].target, "%s", c->target);
-    yb_snprintf(A.saved[0].pw, sizeof A.saved[0].pw, "%s", c->save_pw);
+    yb_snprintf(A.saved[0].pw, sizeof A.saved[0].pw, "%s", x->save_pw);
     A.saved[0].at = (int64_t)time(NULL);
-    memset(c->save_pw, 0, sizeof c->save_pw);
+    memset(x->save_pw, 0, sizeof x->save_pw);
     uv_mutex_lock(&A.prompt_lock);
     lists_save();
     uv_mutex_unlock(&A.prompt_lock);
@@ -1637,8 +1407,8 @@ static int cmp_present(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 static void present_measure(cui_app *app) {
-    if (A.front < 0 || !A.conns[A.front].used) return;
-    yr_remote_view *rv = &A.conns[A.front].view;
+    if (A.desk.front < 0 || !A.desk.conns[A.desk.front].used) return;
+    yr_remote_view *rv = &A.desk.conns[A.desk.front].view;
     if (!rv->drawn_dec_us) return;
     double at = cui_app_last_present(app) * 1e6;
     if (at > (double)rv->drawn_dec_us) {
@@ -1682,12 +1452,9 @@ int main(int argc, char **argv) {
     if (!stderr_is_terminal()) stderr_to(A.dir, "yremote");
     uv_mutex_init(&A.host_lock);
     uv_cond_init(&WK.cv);
-    uv_mutex_init(&CLIP.lock);
-    CLIP.seen = CLIP.ours = yr_clip_count();   /* (what was copied before the start is not sent) */
     uv_cond_init(&A.prompt_cv);
-    A.front = -1;
     A.sidebar = true;
-    A.clip_on = true;
+    app_desk_init();   /* (the sessions: libyremote's yr_desk; before the demo opens its made-up ones) */
     if (getenv("YREMOTE_DEMO")) app_demo_init();   /* (a look at the design: made-up devices and sessions) */
     app_secrets_init(A.dir, A.demo);               /* (a demo's in memory: nothing reaches the Keychain) */
     yr_host_name(A.name, sizeof A.name);
@@ -1723,6 +1490,7 @@ int main(int argc, char **argv) {
             }
         }
     }
+    A.desk.host.app = app;
     cui_app_set_key_hook(app, on_key, NULL);
     A.by_service = A.W.svc_installed = yr_svc_installed(SVC_NAME);   /* (the worker opens its pipe: admin_work) */
     WK.started = uv_thread_create(&WK.t, work_run, NULL) == 0;
@@ -1738,10 +1506,10 @@ int main(int argc, char **argv) {
     }
     if (getenv("YREMOTE_HOST") && !A.by_service) app_hosting_set(true);
     if (getenv("YREMOTE_PAGE") && !strcmp(getenv("YREMOTE_PAGE"), "me")) A.page = PAGE_ME;
-    if (getenv("YREMOTE_PAGE") && !strcmp(getenv("YREMOTE_PAGE"), "conn") && A.front >= 0) A.page = PAGE_CONN;
+    if (getenv("YREMOTE_PAGE") && !strcmp(getenv("YREMOTE_PAGE"), "conn") && A.desk.front >= 0) A.page = PAGE_CONN;
     if (getenv("YREMOTE_PAGE") && !strcmp(getenv("YREMOTE_PAGE"), "new")) A.page = PAGE_NEW;   /* (tests: the page shown first) */
     if (getenv("YREMOTE_NO_SIDEBAR")) A.sidebar = false;
-    if (getenv("YREMOTE_TEST_CORNER")) A.stats_corner = true;   /* (tests: the details in the picture's corner) */   /* (tests: the sidebar folded away) */   /* (tests and demos: take connections from the start) */
+    if (getenv("YREMOTE_TEST_CORNER")) A.desk.stats_corner = true;   /* (tests: the details in the picture's corner) */   /* (tests: the sidebar folded away) */   /* (tests and demos: take connections from the start) */
     if (getenv("YREMOTE_CONNECT")) {                 /* (tests: "address:port key [access password]") */
         yb_snprintf(A.target, sizeof A.target, "%s", getenv("YREMOTE_CONNECT"));
         char *sp = strchr(A.target, ' ');
@@ -1769,7 +1537,7 @@ int main(int argc, char **argv) {
         app_tray_frame();
         present_measure(app);
         for (int i = 0; i < CONNS_MAX; i++) {   /* (plans/11 T1: a tab's display once live; T2: since when) */
-            conn_ui *c = &A.conns[i];
+            conn_ui *c = &A.desk.conns[i];
             if (!c->used) continue;
             bool live = c->state == YR_VS_LIVE;
             if (live && c->live_since <= 0) c->live_since = cui_time(cui_app_ui(app));
@@ -1783,16 +1551,16 @@ int main(int argc, char **argv) {
             } else if (nd > 0) c->want_display = -1;   /* (that display is not there now: the one shown, named as it is) */
             if (c->v) yr_viewer_volume(c->v, c->volume);
         }
-        bool video = A.front >= 0 && A.conns[A.front].used && A.conns[A.front].state == YR_VS_LIVE;
+        bool video = A.desk.front >= 0 && A.desk.conns[A.desk.front].used && A.desk.conns[A.desk.front].state == YR_VS_LIVE;
         cui_app_set_low_latency(app, video && !getenv("YREMOTE_VSYNC"));   /* (a video in front: frames out as soon as drawn; YREMOTE_VSYNC: the A/B) */
         bool busy = A.host != NULL;
-        for (int i = 0; i < CONNS_MAX; i++) busy |= A.conns[i].used;
+        for (int i = 0; i < CONNS_MAX; i++) busy |= A.desk.conns[i].used;
         yr_keep_awake(busy);   /* (no App Nap while connected or hosting: the other side would drop us) */
         cui_vec2 sz = cui_app_size(app);
         static int test_step;   /* (tests: YREMOTE_TEST_CLICK: a move and a click in the middle of the picture once live) */
-        if (getenv("YREMOTE_TEST_CLICK") && video && test_step < 200 && A.conns[A.front].view.last_rect.w > 0) {
+        if (getenv("YREMOTE_TEST_CLICK") && video && test_step < 200 && A.desk.conns[A.desk.front].view.last_rect.w > 0) {
             test_step++;
-            cui_rect pr = A.conns[A.front].view.last_rect;
+            cui_rect pr = A.desk.conns[A.desk.front].view.last_rect;
             float cx = pr.x + pr.w / 2, cy = pr.y + pr.h / 2;
             if (test_step == 60) cui_input_mouse_move(ui, cx, cy);
             if (test_step == 70) cui_input_mouse_move(ui, cx + 40, cy + 20);
@@ -1800,15 +1568,14 @@ int main(int argc, char **argv) {
             if (test_step == 84) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
         }
         static int wheel_step;   /* (tests: YREMOTE_TEST_WHEEL: the pointer in the middle, a notch every 30 frames, 2 down 2 up) */
-        if (getenv("YREMOTE_TEST_WHEEL") && video && A.conns[A.front].view.last_rect.w > 0) {
-            cui_rect pr = A.conns[A.front].view.last_rect;
+        if (getenv("YREMOTE_TEST_WHEEL") && video && A.desk.conns[A.desk.front].view.last_rect.w > 0) {
+            cui_rect pr = A.desk.conns[A.desk.front].view.last_rect;
             if (wheel_step == 0) cui_input_mouse_move(ui, pr.x + pr.w / 2, pr.y + pr.h / 2);
             if (++wheel_step % 30 == 0 && wheel_step > 60) cui_input_scroll(ui, 0, (wheel_step / 60) % 2 ? 1.0f : -1.0f);
             cui_request_wakeup(ui, 0.016f);
         }
         app_service_follow();
         if (A.demo) app_demo_frame();
-        keygrab_follow();
         {   /* a viewer's prompt just opened: the window in front (also from the tray or the Dock), the system's eye on it */
             static bool asked;
             uv_mutex_lock(&A.prompt_lock);
@@ -1818,40 +1585,15 @@ int main(int argc, char **argv) {
             asked = open;
         }
         app_window(ui, sz.x, sz.y);
-        for (int i = 0; i < CONNS_MAX; i++) if (A.conns[i].used && A.conns[i].closing) app_conn_close(i);   /* (after the frame that drew it) */
-        /* the clipboard: what came in set here (the UI thread), what changed here sent out (twice a second) */
-        uv_mutex_lock(&CLIP.lock);
-        char *in = CLIP.pending;
-        size_t in_len = CLIP.pending_len;
-        CLIP.pending = NULL;
-        uv_mutex_unlock(&CLIP.lock);
-        if (in && A.clip_on) CLIP.ours = CLIP.seen = yr_clip_set_text(in, in_len);
-        free(in);
-        clip_apply_files_and_image();
+        yr_desk_frame(ui, &A.desk);   /* (sessions closed after the frame that drew them; the clipboard both ways; the keys' grab) */
         uint64_t now = yr_now_us();
-        if (now - CLIP.last_poll > 500000u) {
-            CLIP.last_poll = now;
-            int64_t n = yr_clip_count();
-            if (n != CLIP.seen && !A.clip_on) CLIP.seen = CLIP.ours = n;   /* (off: what was copied meanwhile not sent later) */
-            if (n != CLIP.seen) {
-                CLIP.seen = n;
-                static char text[YR_CLIP_INLINE + 1];
-                bool other = n != CLIP.ours && clip_send_files_or_image();   /* (files or an image: not as text too) */
-                int len = n != CLIP.ours && !other ? yr_clip_text(text, sizeof text) : -1;
-                if (len > 0) {
-                    if (A.host) yr_host_clip(A.host, text, (size_t)len);
-                    if (A.front >= 0 && A.conns[A.front].used && A.conns[A.front].v && A.conns[A.front].view.control)
-                        yr_viewer_clip(A.conns[A.front].v, text, (size_t)len);
-                }
-            }
-        }
         static uint64_t last_cursor;
         static bool host_sent;   /* (tests: a file to the viewer watching here once it is there) */
         if (!host_sent && getenv("YREMOTE_HOST_SEND_FILE") && A.host && A.viewers > 0)
             host_sent = yr_host_send_file(A.host, getenv("YREMOTE_HOST_SEND_FILE")) != 0;
         static bool test_sent;   /* (tests: a file to the computer in front once it is live) */
-        if (!test_sent && getenv("YREMOTE_SEND_FILE") && A.front >= 0 && A.conns[A.front].used && A.conns[A.front].state == YR_VS_LIVE)
-            test_sent = yr_viewer_send_file(A.conns[A.front].v, getenv("YREMOTE_SEND_FILE")) != 0;
+        if (!test_sent && getenv("YREMOTE_SEND_FILE") && A.desk.front >= 0 && A.desk.conns[A.desk.front].used && A.desk.conns[A.desk.front].state == YR_VS_LIVE)
+            test_sent = yr_viewer_send_file(A.desk.conns[A.desk.front].v, getenv("YREMOTE_SEND_FILE")) != 0;
         if (A.host && now - last_cursor > 100000u) {   /* (the pointer's kind, ten times a second, while hosting) */
             last_cursor = now;
             yr_host_cursor(A.host, yr_cursor_kind());
@@ -1874,7 +1616,7 @@ int main(int argc, char **argv) {
         }
         frame_built_us = yr_now_us();   /* (the frame built: its present follows in cui_app_frame) */
     }
-    for (int i = 0; i < CONNS_MAX; i++) app_conn_close(i);
+    yr_desk_free(&A.desk);
     if (WK.started) {   /* (the worker ends within a second; an HTTP fetch at most its timeout) */
         uv_mutex_lock(&A.prompt_lock);
         WK.stop = true;
@@ -1885,7 +1627,6 @@ int main(int argc, char **argv) {
     app_hosting_set(false);
     if (A.svc) yr_node_close(A.svc);
     app_tray_close();
-    yr_keygrab_stop();
     cui_app_destroy(app);
     return 0;
 }
