@@ -115,7 +115,7 @@ mac() {
         codesign --force --deep --sign - "$app"
     fi
     cp LICENSE dist/mac/LICENSE
-    cp third_party/opus/COPYING dist/mac/OPUS-COPYING
+    cp third_party/libyremote/third_party/opus/COPYING dist/mac/OPUS-COPYING
     local zip="dist/YRemote-$VER-macos.zip" dmg="dist/YRemote-$VER-macos.dmg"
     rm -f "$zip" "$dmg"
     (cd dist/mac && ditto -c -k --keepParent YRemote.app "../$(basename "$zip")" && zip -q "../$(basename "$zip")" LICENSE OPUS-COPYING)
@@ -144,7 +144,7 @@ win() {
         signtool verify /pa dist/win/YRemote/YRemote.exe
     fi
     cp LICENSE dist/win/YRemote/LICENSE.txt
-    cp third_party/opus/COPYING dist/win/YRemote/OPUS-COPYING.txt
+    cp third_party/libyremote/third_party/opus/COPYING dist/win/YRemote/OPUS-COPYING.txt
     printf 'YRemote %s%s\r\n\r\nRun YRemote.exe. To take connections with nobody logged in, from an administrator prompt:\r\n  YRemote.exe --install-service\r\n  YRemote.exe --set-platform ycc.yai.best\r\n  YRemote.exe --set-password <access password>\r\nand to remove it:\r\n  YRemote.exe --uninstall-service\r\n' \
         "$VER" "$([ -n "$sign" ] || echo ' (unsigned)')" > dist/win/YRemote/README.txt
     rm -f "dist/YRemote-$VER-windows.zip"
