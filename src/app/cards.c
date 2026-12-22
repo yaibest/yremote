@@ -40,6 +40,9 @@ bool yr_cards_parse(const char *json, size_t len, yr_card_list *l) {
         yyjson_val *t = yyjson_obj_get(o, "saved");
         e->saved = yyjson_is_int(t) && !(yyjson_is_uint(t) && yyjson_get_uint(t) > (uint64_t)INT64_MAX) ? yyjson_get_sint(t) : 0;
         if (e->saved < 0) e->saved = 0;
+        yyjson_val *pv = yyjson_obj_get(o, "pinned");
+        e->pinned = !yyjson_is_bool(pv) || yyjson_get_bool(pv);   /* (absent: saved, as every one was before the field) */
+        if (!e->pinned && !e->note[0]) { memset(e, 0, sizeof *e); continue; }   /* (neither saved nor named: nothing) */
         l->n++;
     }
     if (!ok) memset(l, 0, sizeof *l);
@@ -59,6 +62,7 @@ size_t yr_cards_json(const yr_card_list *l, char *out, size_t cap) {
         if (l->e[i].note[0]) yyjson_mut_obj_add_str(d, o, "note", l->e[i].note);
         if (l->e[i].name[0]) yyjson_mut_obj_add_str(d, o, "name", l->e[i].name);
         yyjson_mut_obj_add_int(d, o, "saved", l->e[i].saved);
+        if (!l->e[i].pinned) yyjson_mut_obj_add_bool(d, o, "pinned", false);
         yyjson_mut_arr_append(a, o);
     }
     yyjson_mut_obj_add_val(d, root, "cards", a);
@@ -88,8 +92,47 @@ bool yr_cards_add(yr_card_list *l, const char *target, const char *name, int64_t
         yb_snprintf(l->e[at].target, sizeof l->e[at].target, "%s", target);
         l->e[at].saved = when;
     }
+    if (!l->e[at].pinned) { l->e[at].pinned = true; l->e[at].saved = when; }
     if (name && name[0] && strcmp(name, target)) yb_snprintf(l->e[at].name, sizeof l->e[at].name, "%s", name);
     return true;
+}
+
+void yr_cards_unpin(yr_card_list *l, int i) {
+    if (i < 0 || i >= l->n) return;
+    if (l->e[i].note[0]) l->e[i].pinned = false;
+    else yr_cards_remove(l, i);
+}
+
+bool yr_cards_rename(yr_card_list *l, const char *target, const char *note, int64_t when) {
+    if (!target || !target[0]) return false;
+    int at = yr_cards_find(l, target);
+    if (!note || !note[0]) {
+        if (at >= 0) {
+            l->e[at].note[0] = 0;
+            if (!l->e[at].pinned) yr_cards_remove(l, at);
+        }
+        return true;
+    }
+    if (at < 0) {
+        if (l->n >= CARDS_MAX) return false;
+        at = l->n++;
+        memset(&l->e[at], 0, sizeof l->e[at]);
+        yb_snprintf(l->e[at].target, sizeof l->e[at].target, "%s", target);
+        l->e[at].saved = when;
+    }
+    yb_snprintf(l->e[at].note, sizeof l->e[at].note, "%s", note);
+    return true;
+}
+
+const char *yr_cards_note(const yr_card_list *l, const char *target) {
+    int i = yr_cards_find(l, target);
+    return i >= 0 ? l->e[i].note : "";
+}
+
+int yr_cards_pinned(const yr_card_list *l) {
+    int n = 0;
+    for (int i = 0; i < l->n; i++) n += l->e[i].pinned;
+    return n;
 }
 
 void yr_cards_remove(yr_card_list *l, int i) {

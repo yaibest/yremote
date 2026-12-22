@@ -332,6 +332,7 @@ static void me_card(cui_ctx *ui) {
 
 static void tab_name(const conn_ui *c, char *out, size_t cap);
 static void conn_stats(const conn_ui *c, yr_viewer_stats *st);
+static void rename_open(const char *target, const char *shown);
 
 /* a session's row: its name (and display), the path and delay; true when it was chosen (put in front or closed) */
 static bool conn_row(cui_ctx *ui, int i, const char *id) {
@@ -360,7 +361,12 @@ static bool conn_row(cui_ctx *ui, int i, const char *id) {
     bool chose = false;
     if (r.clicked && in_rect(cui_mouse_pos(ui), row_close_rect(r.rect))) { app_conn_close_later(i); chose = true; }
     else if (r.clicked) { app_front_set(i); A.page = PAGE_CONN; chose = true; }
-    kit_context_menu(ui, id) if (kit_menu_item(ui, S(STR_disconnect), .icon = CUI_ICON_X, .danger = true)) app_conn_close_later(i);
+    kit_context_menu(ui, id) {
+        if (kit_menu_item(ui, S(STR_card_rename), .icon = CUI_ICON_PENCIL)) {
+            rename_open(c->target, yr_cards_note(&A.cards, c->target)[0] ? yr_cards_note(&A.cards, c->target) : c->name);
+        }
+        if (kit_menu_item(ui, S(STR_disconnect), .icon = CUI_ICON_X, .danger = true)) app_conn_close_later(i);
+    }
     return chose;
 }
 
@@ -387,6 +393,7 @@ enum { ACT_RETURN = 0, ACT_CONNECT, ACT_CHECK, ACT_TRY, ACT_KEY, ACT_PAIR };
 typedef struct {
     char target[128], name[160], sub[64];
     int group, card, recent, online, session, act;
+    bool pinned;   /* saved as a card (the star); card >= 0 and not pinned: only named */
     int64_t last;
 } dev_entry;
 #define ENTRIES_MAX (CARDS_MAX + YR_RECENT_MAX + DEVICES_MAX)   /* every card, every recent one, the account's listed */
@@ -475,19 +482,24 @@ static int entries(dev_entry *out, int *online_n, int *acct_n, uint64_t *when_us
             memset(e, 0, sizeof *e);
             const char *nm = "";
             if (pass == GRP_SAVED) {
+                if (!A.cards.e[i].pinned) continue;   /* (only named: shown where it is, recent or the account's) */
                 yb_snprintf(e->target, sizeof e->target, "%s", A.cards.e[i].target);
-                nm = A.cards.e[i].note[0] ? A.cards.e[i].note : A.cards.e[i].name;
+                nm = A.cards.e[i].name;
             } else if (pass == GRP_RECENT) {
                 yb_snprintf(e->target, sizeof e->target, "%s", A.recent.e[i].target);
-                if (yr_cards_find(&A.cards, e->target) >= 0) continue;
+                int ci = yr_cards_find(&A.cards, e->target);
+                if (ci >= 0 && A.cards.e[ci].pinned) continue;
             } else {
                 if (d[i].number == me && me) continue;   /* (this computer itself) */
                 yb_snprintf(e->target, sizeof e->target, "%llu", (unsigned long long)d[i].number);
-                if (yr_cards_find(&A.cards, e->target) >= 0 || recent_of(e->target) >= 0) continue;
+                int ci = yr_cards_find(&A.cards, e->target);
+                if ((ci >= 0 && A.cards.e[ci].pinned) || recent_of(e->target) >= 0) continue;
                 nm = d[i].name;
             }
             e->group = pass;
             e->card = yr_cards_find(&A.cards, e->target);
+            e->pinned = e->card >= 0 && A.cards.e[e->card].pinned;
+            if (e->card >= 0 && A.cards.e[e->card].note[0]) nm = A.cards.e[e->card].note;   /* (the person's name first) */
             e->recent = recent_of(e->target);
             e->session = session_of(e->target);
             if (e->recent >= 0) {
@@ -650,7 +662,7 @@ static void paint_star(cui_ctx *ui, cui_rect r, void *u) {
 }
 
 static void star_toggle(cui_ctx *ui, const dev_entry *e) {
-    if (e->card >= 0) yr_cards_remove(&A.cards, e->card);
+    if (e->pinned) yr_cards_unpin(&A.cards, e->card);   /* (its name stays, if it has one) */
     else if (!yr_cards_add(&A.cards, e->target, e->name, (int64_t)time(NULL))) { kit_toast(ui, S(STR_cards_full), 2); return; }
     app_cards_save();
 }
@@ -662,8 +674,52 @@ static void when_ago(int64_t t, char *out, size_t cap) {   /* "12 分钟前" wit
     else when_text(t, out, cap);
 }
 
-static char rename_buf[64];
-static int rename_card = -1;
+/* a computer renamed (any card, a session): the person's name, kept in devices.json, never sent. "" back to its own */
+static char rename_buf[64], rename_target[128], rename_own[160];
+static bool rename_on;
+
+static void rename_open(const char *target, const char *shown) {
+    yb_snprintf(rename_target, sizeof rename_target, "%s", target);
+    const char *note = yr_cards_note(&A.cards, target);
+    yb_snprintf(rename_buf, sizeof rename_buf, "%s", note[0] ? note : shown);
+    /* (its own name, for the placeholder: what it said when last reached, else the target) */
+    int ci = yr_cards_find(&A.cards, target), ri = recent_of(target);
+    const char *own = ci >= 0 && A.cards.e[ci].name[0] ? A.cards.e[ci].name : ri >= 0 ? A.recent.e[ri].name : target;
+    yb_snprintf(rename_own, sizeof rename_own, "%s", own);
+    rename_on = true;
+}
+
+static void rename_dialog(cui_ctx *ui) {
+    static bool test_done;   /* (tests: YREMOTE_TEST_RENAME=<target>[=<name>]: its dialog open; with a name, saved so) */
+    const char *tr = getenv("YREMOTE_TEST_RENAME");
+    if (tr && !test_done && cui_time(ui) > 0.3) {
+        test_done = true;
+        char t[128];
+        yb_snprintf(t, sizeof t, "%s", tr);
+        char *eq = strchr(t, '=');
+        if (eq) { *eq = 0; yr_cards_rename(&A.cards, t, eq + 1, (int64_t)time(NULL)); app_cards_save(); }
+        else rename_open(t, t);
+    }
+    if (!rename_on) return;
+    bool open = true;
+    char d[240];
+    SF(d, sizeof d, STR_rename_d, KIT_TS("name", rename_own));
+    kit_dialog(ui, S(STR_rename_title), &open, .width = 380, .description = d) {
+        int r = kit_input(ui, "rename", rename_buf, sizeof rename_buf, .placeholder = rename_own, .framed = true, .height = 32, .autofocus = true);
+        kit_dialog_footer(ui) {
+            cui_box(ui, .width = CUI_FILL) {}
+            if (kit_button(ui, "rename-cancel", S(STR_cancel), KIT_BUTTON_GHOST, true)) open = false;
+            if (kit_button(ui, "rename-save", S(STR_save), KIT_BUTTON_PRIMARY, true)) r |= CUI_SUBMITTED;
+        }
+        if (r & CUI_SUBMITTED) {
+            /* (its own name typed back, or nothing: no name of the person's) */
+            const char *nm = !strcmp(rename_buf, rename_own) ? "" : rename_buf;
+            if (yr_cards_rename(&A.cards, rename_target, nm, (int64_t)time(NULL))) { app_cards_save(); open = false; }
+            else kit_toast(ui, S(STR_cards_full), 2);
+        }
+    }
+    if (!open) rename_on = false;
+}
 
 static void device_card(cui_ctx *ui, const dev_entry *e, int idx) {
     card_paint cp;
@@ -695,25 +751,22 @@ static void device_card(cui_ctx *ui, const dev_entry *e, int idx) {
         if (r.clicked) dev_open(ui, e, false);
         /* the star and the menu at its top right, each its own click and focus */
         cui_row(ui, .width = CUI_FILL, .height = CUI_PX(40), .pad_top = 10, .pad_right = 10, .gap = 2, .justify = CUI_JUSTIFY_END, .align = CUI_ALIGN_START) {
-            star_paint sp = { e->card >= 0, false };
+            star_paint sp = { e->pinned, false };
             char sid[56];
             yb_snprintf(sid, sizeof sid, "star-%s", e->target);
             sp.hovered = kit_hovering(ui, sid);
             cui_canvas_result sr = kit_painted(ui, sid, CUI_PX(26), CUI_PX(26), paint_star, &sp, sizeof sp);
             if (sr.hovered) cui_set_cursor(ui, CUI_CURSOR_HAND);
             if (sr.clicked) star_toggle(ui, e);
-            if (sp.hovered) kit_tooltip(ui, S(e->card >= 0 ? STR_star_remove : STR_star_add), 0);
+            if (sp.hovered) kit_tooltip(ui, S(e->pinned ? STR_star_remove : STR_star_add), 0);
             yb_snprintf(sid, sizeof sid, "more-%s", e->target);
             kit_dropdown(ui, sid, .icon = CUI_ICON_ELLIPSIS, .width = 200) {
                 static const str_id acts2[] = { STR_act_return, STR_act_connect, STR_act_check, STR_act_try, STR_act_key, STR_act_pair };
                 if (kit_menu_item(ui, S(acts2[e->act]), .icon = CUI_ICON_ARROW_RIGHT)) dev_open(ui, e, false);
                 if (e->online == ON_NO && e->session < 0 && kit_menu_item(ui, S(STR_card_try_anyway))) dev_open(ui, e, true);
                 kit_menu_separator(ui);
-                if (kit_menu_item(ui, S(e->card >= 0 ? STR_star_remove : STR_star_add), .icon = CUI_ICON_STAR)) star_toggle(ui, e);
-                if (e->card >= 0 && kit_menu_item(ui, S(STR_card_rename), .icon = CUI_ICON_PENCIL)) {
-                    rename_card = e->card;
-                    yb_snprintf(rename_buf, sizeof rename_buf, "%s", A.cards.e[e->card].note[0] ? A.cards.e[e->card].note : e->name);
-                }
+                if (kit_menu_item(ui, S(STR_card_rename), .icon = CUI_ICON_PENCIL)) rename_open(e->target, e->name);
+                if (kit_menu_item(ui, S(e->pinned ? STR_star_remove : STR_star_add), .icon = CUI_ICON_STAR)) star_toggle(ui, e);
                 if (kit_menu_item(ui, S(STR_card_copy), .icon = CUI_ICON_CLIPBOARD)) app_copy_text(e->target);
                 if (!is_number(e->target) && app_secret_has(e->target) && kit_menu_item(ui, S(STR_key_forget), .icon = CUI_ICON_KEY_ROUND))
                     app_secret_del(e->target);
@@ -806,23 +859,6 @@ static void devices_page(cui_ctx *ui, float pw) {
             }
         }
     }
-    if (rename_card >= 0) {   /* a card's own name (its note: kept in devices.json, never sent) */
-        bool open = true;
-        kit_dialog(ui, S(STR_card_rename), &open, .width = 360) {
-            int r = kit_input(ui, "rename", rename_buf, sizeof rename_buf, .placeholder = S(STR_card_note), .framed = true, .height = 32, .autofocus = true);
-            kit_dialog_footer(ui) {
-                cui_box(ui, .width = CUI_FILL) {}
-                if (kit_button(ui, "rename-cancel", S(STR_cancel), KIT_BUTTON_GHOST, true)) open = false;
-                if (kit_button(ui, "rename-save", S(STR_save), KIT_BUTTON_PRIMARY, true)) r |= CUI_SUBMITTED;
-            }
-            if ((r & CUI_SUBMITTED) && rename_card < A.cards.n) {
-                yb_snprintf(A.cards.e[rename_card].note, sizeof A.cards.e[rename_card].note, "%s", rename_buf);
-                app_cards_save();
-                open = false;
-            }
-        }
-        if (!open) rename_card = -1;
-    }
     for (int i = 0; A.host && i < cui_dropped_file_count(ui); i++) yr_host_send_file(A.host, cui_dropped_file(ui, i));
 }
 
@@ -896,7 +932,7 @@ static void sidebar(cui_ctx *ui) {
             for (int i = 0; i < n; i++) nrec += all[i].recent >= 0;
             static const char *const icons[3] = { CUI_ICON_LAYOUT_DASHBOARD, CUI_ICON_STAR, CUI_ICON_HISTORY };
             static const str_id names[3] = { STR_nav_all, STR_nav_saved, STR_nav_recent };
-            int counts[3] = { n, A.cards.n, nrec };
+            int counts[3] = { n, yr_cards_pinned(&A.cards), nrec };
             for (int f = 0; f < 3; f++) {
                 char id[16];
                 yb_snprintf(id, sizeof id, "nav-%d", f);
@@ -938,7 +974,8 @@ static void new_page(cui_ctx *ui) {
                     A.want_access = true;
                     cui_request_component_focus(ui, cui_make_id(ui, "access"));
                 }
-                if (A.target[0] && yr_cards_find(&A.cards, A.target) < 0) kit_checkbox(ui, "save-card", S(STR_save_card_box), &A.save_card_now);
+                int fc = A.target[0] ? yr_cards_find(&A.cards, A.target) : -1;
+                if (A.target[0] && (fc < 0 || !A.cards.e[fc].pinned)) kit_checkbox(ui, "save-card", S(STR_save_card_box), &A.save_card_now);
                 if (strchr(A.target, ':') && app_secrets_available()) {   /* (direct: its key kept only when asked, by the system) */
                     kit_checkbox(ui, "remember-key", S(STR_remember_key_box), &A.remember_key);
                     if (A.remember_key) kit_text(ui, S(STR_remember_key_note), .tone = KIT_TONE_DIM, .small = true, .fill = true);
@@ -1061,8 +1098,9 @@ static void rates(conn_ui *c, const yr_viewer_stats *st) {
 /* a tab's words: the computer's name and its display */
 static void tab_name(const conn_ui *c, char *out, size_t cap) {
     char name[128];
+    const char *note = yr_cards_note(&A.cards, c->target);
     uv_mutex_lock(&A.prompt_lock);
-    yb_snprintf(name, sizeof name, "%s", c->name);
+    yb_snprintf(name, sizeof name, "%s", note[0] ? note : c->name);
     uv_mutex_unlock(&A.prompt_lock);
     yr_display ds[YR_DISPLAYS_MAX];
     int cur = 0, nd = c->v && c->state == YR_VS_LIVE ? yr_viewer_displays(c->v, ds, YR_DISPLAYS_MAX, &cur) : 0;
@@ -2036,7 +2074,7 @@ static void recent_note(void) {   /* (a connection first live: into the recent l
             memset(c->save_key, 0, sizeof c->save_key);
         }
         int ci = yr_cards_find(&A.cards, c->target);
-        if (c->save_card && ci < 0) yr_cards_add(&A.cards, c->target, name, (int64_t)time(NULL));
+        if (c->save_card && (ci < 0 || !A.cards.e[ci].pinned)) yr_cards_add(&A.cards, c->target, name, (int64_t)time(NULL));
         else if (ci >= 0 && strcmp(name, c->target)) yb_snprintf(A.cards.e[ci].name, sizeof A.cards.e[ci].name, "%s", name);   /* (the name it says now) */
         if (c->save_card || ci >= 0) app_cards_save();
         c->save_card = false;
@@ -2163,5 +2201,6 @@ void app_window(cui_ctx *ui, float w, float h) {
         kit_split_end(ui);
     }
     }
+    rename_dialog(ui);
     prompt(ui);
 }

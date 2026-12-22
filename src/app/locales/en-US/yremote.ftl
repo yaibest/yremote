@@ -360,3 +360,5 @@ reenroll-d = This computer takes its number back with its own key. A YRemote els
 enroll-wait = The other key was online lately: the platform allows it 5 minutes after; trying again by itself
 enroll-rate = This computer's registrations for the hour are used up: trying again by itself (one comes back each 12 minutes)
 enroll-refused = The platform refused the registration ({ $why }): trying again by itself
+rename-d = Shown on its card and in the sessions, only here. Empty: its own name ({ $name }).
+rename-title = Rename

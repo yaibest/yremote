@@ -264,6 +264,8 @@ enum {
     STR_remember_key_note,
     STR_remember_pw,
     STR_remove,
+    STR_rename_d,
+    STR_rename_title,
     STR_sas,
     STR_save,
     STR_save_card_box,

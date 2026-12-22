@@ -36,6 +36,23 @@ int main(void) {
         else CHECK(ok && m.n == 1);   /* (empty, not a string, a second "a": dropped) */
     }
     CHECK(!yr_cards_parse(json, CARDS_FILE_MAX + 1, &m));
+    /* a name for one not saved: kept unpinned, saved later keeps it, unsaved keeps the name, cleared goes */
+    memset(&l, 0, sizeof l);
+    CHECK(yr_cards_rename(&l, "821670453", "小陈的电脑", 5) && l.n == 1 && !l.e[0].pinned && yr_cards_pinned(&l) == 0);
+    CHECK(!strcmp(yr_cards_note(&l, "821670453"), "小陈的电脑") && !yr_cards_note(&l, "1")[0]);
+    n = yr_cards_json(&l, json, sizeof json);
+    CHECK(n > 0 && yr_cards_parse(json, n, &m) && m.n == 1 && !m.e[0].pinned && !strcmp(m.e[0].note, "小陈的电脑"));
+    CHECK(yr_cards_add(&l, "821670453", "", 9) && l.n == 1 && l.e[0].pinned && !strcmp(l.e[0].note, "小陈的电脑"));
+    yr_cards_unpin(&l, 0);
+    CHECK(l.n == 1 && !l.e[0].pinned);
+    CHECK(yr_cards_rename(&l, "821670453", "", 9) && l.n == 0);
+    CHECK(yr_cards_add(&l, "5", "", 1));
+    yr_cards_unpin(&l, 0);
+    CHECK(l.n == 0);   /* (no name: the star off, gone) */
+    const char *old = "{\"version\":1,\"cards\":[{\"target\":\"7\"},{\"target\":\"8\",\"pinned\":false}]}";
+    CHECK(yr_cards_parse(old, strlen(old), &m) && m.n == 1 && m.e[0].pinned);   /* (no field: saved; unpinned, no name: dropped) */
+    memset(&l, 0, sizeof l);
+    for (int i = 0; i < CARDS_MAX; i++) { char t[32]; snprintf(t, sizeof t, "%d", 100000 + i); yr_cards_add(&l, t, "", i); }
     yr_cards_remove(&l, 0);
     CHECK(l.n == CARDS_MAX - 1 && !strcmp(l.e[0].target, "100001"));
     if (!fails) printf("cards_test ok\n");
