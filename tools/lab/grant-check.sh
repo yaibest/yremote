@@ -9,13 +9,13 @@ S=${LAB_TMP:-$(mktemp -d)}/grant
 rm -rf "$S"; mkdir -p "$S"
 L="$B/yremote-lab"
 T1=$(printf '1a%.0s' {1..32}); T2=$(printf '2b%.0s' {1..32}); T3=$(printf '3c%.0s' {1..32})
-cleanup() { pkill -f "$L host --port 7230" 2>/dev/null; }
+cleanup() { pkill -f "$L host --port 7270" 2>/dev/null; }
 trap cleanup EXIT
 status=0
-"$L" host --port 7230 --key yremote-lab-g --seconds 30 --dir "$S/h" --grant-only --grant "$T1,$T2" > "$S/h.log" 2>&1 &
+"$L" host --port 7270 --key yremote-lab-g --seconds 30 --dir "$S/h" --grant-only --grant "$T1,$T2" > "$S/h.log" 2>&1 &
 disown -a
 sleep 0.7
-view() { "$L" view --connect 127.0.0.1:7230 --key yremote-lab-g --seconds 4 --dir "$S/v" "$@" > "$S/v.log" 2>&1; }
+view() { "$L" view --connect 127.0.0.1:7270 --key yremote-lab-g --seconds 4 --dir "$S/v" "$@" > "$S/v.log" 2>&1; }
 decoded() { awk '/^view/ { d=$0; sub(/.*decoded /,"",d); last=d+0 } END { exit !(last>0) }' "$S/v.log"; }
 check() {   # name, want (in/out)
     if decoded; then got=in; else got=out; fi

@@ -1047,6 +1047,7 @@ static void login_card(cui_ctx *ui, bool busy, bool linking, const char *lerr, c
         cui_column(ui, .width = CUI_FILL, .gap = 2) {
             kit_text(ui, S(STR_login_label), .medium = true);
             kit_text(ui, S(STR_login_desc), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
+            if (A.by_service) kit_text(ui, S(STR_login_admin), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
         }
         const char *labels[3] = { S(STR_login_how_link), S(STR_login_how_code), S(STR_pw_login) };
         kit_segmented(ui, "login-how", labels, 3, &how);
@@ -1224,6 +1225,12 @@ static void me_page(cui_ctx *ui) {
                     }
                     kit_setting_end(ui);
                     admin_note(ui, ADMIN_PASSWORD);
+                    if (A.has_pw && A.platform) {   /* (without a password they come in anyway: they are the owner's) */
+                        kit_setting_begin_ex(ui, "owner-free", S(STR_owner_free), &(kit_setting_opts){ .description = S(STR_owner_free_desc) });
+                        if (kit_switch(ui, "owner-free-sw", A.owner_free) && !admin_busy()) app_owner_free_set(!A.owner_free);
+                        kit_setting_end(ui);
+                        admin_note(ui, ADMIN_OWNER_FREE | ADMIN_OWNER_PW);
+                    }
                     {
                         char sd[300];
                         const char *desc = admin_text(ADMIN_INSTALL | ADMIN_UNINSTALL, sd, sizeof sd);

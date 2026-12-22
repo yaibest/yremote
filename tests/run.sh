@@ -10,13 +10,26 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON >/dev/null
 cmake --build build -j8 >/dev/null
 cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build build-rel -j8 --target yremote-lab >/dev/null
-build/yremote_unit
-build/yremote_app_unit
-third_party/libyremote/tools/fuzz.sh replay   # (libyremote built on its own: the libraries beside it here)
-tools/lab/service-check.sh build
-tools/lab/reconnect-check.sh build-rel
-tools/lab/files-check.sh build-rel
-tools/lab/audio-check.sh build-rel
-tools/lab/displays-check.sh build-rel
-tools/lab/grant-check.sh build-rel
+# The checks touch nothing of each other's (their own ports and folders): three lanes at once, one after another in each
+# (at most three pictures at a time: with more, the encoder is what they would measure). Their output after they end.
+T=$(mktemp -d "${TMPDIR:-/tmp}/yremote-tests.XXXXXX")
+one() { local n=$1; shift; if "$@" > "$T/$n.log" 2>&1; then echo ok > "$T/$n.rc"; else echo FAILED > "$T/$n.rc"; fi; }
+(one reconnect tools/lab/reconnect-check.sh build-rel) &
+(one app-unit build/yremote_app_unit
+ one fuzz-seeds third_party/libyremote/tools/fuzz.sh replay   # (libyremote built on its own: the libraries beside it here)
+ one service tools/lab/service-check.sh build
+ one grant tools/lab/grant-check.sh build-rel) &
+(one unit build/yremote_unit
+ one files tools/lab/files-check.sh build-rel
+ one audio tools/lab/audio-check.sh build-rel
+ one displays tools/lab/displays-check.sh build-rel) &
+wait
+bad=0
+for n in unit app-unit fuzz-seeds service reconnect files audio displays grant; do
+    rc=$(cat "$T/$n.rc" 2>/dev/null || echo "not run")
+    echo "== $n $rc"
+    if [ "$rc" = ok ]; then tail -2 "$T/$n.log"; else bad=1; cat "$T/$n.log" 2>/dev/null; fi
+done
+[ $bad = 0 ] || exit 1
+rm -rf "$T"
 echo "all ok"

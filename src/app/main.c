@@ -20,11 +20,13 @@
 #include "yremote/service/conf.h"
 #include "yremote/service/service.h"
 #include "yremote/os/spawn.h"
+#include "yremote/os/progdir.h"
 #include "yremote/os/svc.h"
 #include "yremote/os/admin.h"
 #include "yremote/os/keygrab.h"
 #include "app/app.h"
 #include "app/ident.h"
+#include "base/sha256.h"
 #include "yremote/os/capture.h"
 #include "yremote/os/fetch.h"
 #include "yremote/proto/lists.h"
@@ -148,6 +150,8 @@ static void data_dir(void) {
         fclose(f);
     }
     yb_snprintf(A.log_path, sizeof A.log_path, "%s/sessions.log", A.dir);
+    yb_snprintf(p, sizeof p, "%s/owner-no-password", A.dir);
+    A.owner_free = yr_exists(p) != 0;
     yb_snprintf(p, sizeof p, "%s/access", A.dir);
     f = yr_fopen(p, "rb");
     if (f) {
@@ -283,6 +287,7 @@ void app_hosting_set(bool on) {
         c.hooks.clip = clip_came;
         c.hooks.file = host_file;
         c.has_password = A.has_pw;
+        c.owner_free = A.owner_free;
         memcpy(c.pw_salt, A.pw_salt, sizeof c.pw_salt);
         memcpy(c.pw_key, A.pw_key, sizeof c.pw_key);
         c.log_path = A.log_path;
@@ -498,6 +503,13 @@ void app_password_clear(void) {
     memset(A.pw_salt, 0, sizeof A.pw_salt);
     memset(A.pw_key, 0, sizeof A.pw_key);
     if (A.by_service) app_admin(ADMIN_PASSWORD);
+    hosting_restart();
+}
+
+void app_owner_free_set(bool on) {
+    if (A.by_service) { app_admin(on ? ADMIN_OWNER_FREE : ADMIN_OWNER_PW); return; }   /* (app_service_follow: once it is done) */
+    if (!yr_conf_set_owner_free(A.dir, on)) return;
+    A.owner_free = on;
     hosting_restart();
 }
 
@@ -757,6 +769,53 @@ static bool web_base(const char *cfg, char *out, size_t cap) {
     return ok;
 }
 
+/* the service's own account (security-review-2 V3): only a program with an administrator's rights now may change it, so
+ * this one is run again as one (the system asks the person). What to log in with goes in a file of the person's own
+ * (0600), its hash on the command line: a program of theirs that changes the file while the system asks is found out. */
+#define LOGIN_FILE_MAX 1024
+enum { SL_OK = 0, SL_FAILED = 1, SL_REFUSED = 3, SL_OFFLINE = 4, SL_CHANGED = 5 };   /* the run's exit codes */
+
+static void sha_hex(const void *d, size_t n, char out[65]) {
+    unsigned char h[32];
+    yb_sha256_of(d, n, h);
+    yr_hex_put(h, 32, out);
+}
+
+/* body: account_login's JSON; NULL: log out */
+static void service_account(const char *body) {
+    char self[1024], err[200] = "", p[1100], hash[65];
+    const char *args[3];
+    int n = 0, code = -1;
+    bool ok = yr_self_path(self, sizeof self);
+    if (body && ok) {
+        static char f[LOGIN_FILE_MAX + 1];
+        uint8_t r[16];
+        char nonce[33];
+        yr_random(r, sizeof r);   /* (so the hash, which any program here can see, says nothing of the password) */
+        yr_hex_put(r, sizeof r, nonce);
+        int len = yb_snprintf(f, sizeof f, "%s\n%s", nonce, body);
+        ok = len > 0 && (size_t)len < sizeof f && file_put("service-login", f, true);
+        sha_hex(f, strlen(f), hash);
+        memset(f, 0, sizeof f);
+        yb_snprintf(p, sizeof p, "%s/service-login", A.dir);
+        args[n++] = "--service-login";
+        args[n++] = p;
+        args[n++] = hash;
+    } else args[n++] = "--service-logout";
+    if (ok) code = yr_run_admin(self, args, n, err, sizeof err);
+    if (body) yr_remove(p);
+    char say[200] = "";
+    if (code < 0 && !strcmp(err, "canceled")) yb_snprintf(say, sizeof say, "%s", S(STR_svc_canceled));
+    else if (code == SL_OFFLINE) yb_snprintf(say, sizeof say, "%s", S(STR_svc_offline));
+    else if (code != SL_OK) yb_snprintf(say, sizeof say, "%s", S(STR_login_failed));
+    uv_mutex_lock(&A.prompt_lock);
+    A.W.logging_in = false;
+    yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", say);
+    if (code == SL_OK && body) A.W.list_now = true;
+    uv_mutex_unlock(&A.prompt_lock);
+    yb_wake_ui();
+}
+
 #define LINK_WAIT_US (10u * 60u * 1000000u)   /* a browser login is polled this long at most (the platform keeps it 10 min) */
 
 static void account_work(void) {
@@ -874,17 +933,20 @@ static void account_work(void) {
     }
     uv_mutex_lock(&A.host_lock);
     yr_node *nd = plat_node();
+    static char svc_body[sizeof body];
+    bool svc_login = false, svc_logout = logout && nd && nd == A.svc;   /* (done below, not under the lock: the person is asked) */
     if (due && nd) {
         bool on = false;
         yr_node_number(nd, &on);
         if (on) {
             due = false;
-            if (yr_node_request(nd, "account_login", body, true, on_login, NULL) != 0) on_login(NULL, false, NULL);
+            if (nd == A.svc) { svc_login = true; yb_snprintf(svc_body, sizeof svc_body, "%s", body); }
+            else if (yr_node_request(nd, "account_login", body, true, on_login, NULL) != 0) on_login(NULL, false, NULL);
         }
     }
     if (due && yr_now_us() - body_at > LOGIN_WAIT_US) { due = false; on_login(NULL, false, NULL); }
     if (!due) memset(body, 0, sizeof body);
-    if (logout && nd) yr_node_request(nd, "account_logout", "{}", false, NULL, NULL);
+    if (logout && nd && !svc_logout) yr_node_request(nd, "account_logout", "{}", false, NULL, NULL);
     uint64_t acct = nd ? yr_node_account(nd) : 0;
     if (acct && acct != known_acct) { known_acct = acct; yr_node_request(nd, "account_get", "{}", false, on_account, NULL); list = true; }
     if (!acct) known_acct = 0;
@@ -906,6 +968,8 @@ static void account_work(void) {
         yr_node_request(nd, "device_list", body, false, on_devices, (void *)(uintptr_t)seq);
     }
     uv_mutex_unlock(&A.host_lock);
+    if (svc_login) { service_account(svc_body); memset(svc_body, 0, sizeof svc_body); }
+    if (svc_logout) service_account(NULL);
     uv_mutex_lock(&A.prompt_lock);
     bool newacct = A.W.acct != acct;
     A.W.acct = acct;
@@ -950,11 +1014,23 @@ void app_logout(void) {
  * time; then the service looked at, and its pipe opened or closed to follow it (the worker's: A.svc under host_lock) */
 static void work_poke(void);
 
+#define TAKE_FILE_MAX 65536        /* a file --take-* copies: longer refused (platform.json is a few KB) */
+
+/* the hash of a file of this folder's that --take-* is to take ("none": it is not there) */
+static void take_hash(const char *name, char out[65]) {
+    static char buf[TAKE_FILE_MAX + 1];   /* (the worker's only) */
+    long n = file_get(name, buf, sizeof buf);
+    if (n < 0) { yb_snprintf(out, 65, "none"); return; }
+    sha_hex(buf, (size_t)n, out);
+    memset(buf, 0, (size_t)n);
+}
+
 static void admin_work(void) {
     uv_mutex_lock(&A.prompt_lock);
     unsigned want = A.W.admin_want;
     int job = want & ADMIN_INSTALL ? ADMIN_INSTALL : want & ADMIN_UNINSTALL ? ADMIN_UNINSTALL
-            : want & ADMIN_PASSWORD ? ADMIN_PASSWORD : want & ADMIN_PLATFORM ? ADMIN_PLATFORM : 0;
+            : want & ADMIN_PASSWORD ? ADMIN_PASSWORD : want & ADMIN_PLATFORM ? ADMIN_PLATFORM
+            : want & ADMIN_OWNER_FREE ? ADMIN_OWNER_FREE : want & ADMIN_OWNER_PW ? ADMIN_OWNER_PW : 0;
     A.W.admin_want &= ~(unsigned)job;
     A.W.admin_running = job;
     uv_mutex_unlock(&A.prompt_lock);
@@ -962,18 +1038,21 @@ static void admin_work(void) {
         yb_wake_ui();
         char self[1024], err[200] = "";
         int code = -1;
-        const char *args[3];
+        const char *args[4];
+        char hash[65];
         int n = 0;
         if (job == ADMIN_INSTALL) { args[n++] = "--install-service"; args[n++] = "--user-dir"; args[n++] = A.dir; }
         if (job == ADMIN_UNINSTALL) args[n++] = "--uninstall-service";
-        if (job == ADMIN_PASSWORD) { args[n++] = "--take-password"; args[n++] = A.dir; }
-        if (job == ADMIN_PLATFORM) { args[n++] = "--take-platform"; args[n++] = A.dir; }
+        if (job == ADMIN_PASSWORD) { args[n++] = "--take-password"; args[n++] = A.dir; take_hash("access", hash); args[n++] = hash; }
+        if (job == ADMIN_PLATFORM) { args[n++] = "--take-platform"; args[n++] = A.dir; take_hash("platform.json", hash); args[n++] = hash; }
+        if (job == ADMIN_OWNER_FREE || job == ADMIN_OWNER_PW) { args[n++] = "--owner-password"; args[n++] = job == ADMIN_OWNER_PW ? "on" : "off"; }
         if (yr_self_path(self, sizeof self)) code = yr_run_admin(self, args, n, err, sizeof err);
         else yb_snprintf(err, sizeof err, "this program's path");
         uv_mutex_lock(&A.prompt_lock);
         A.W.admin_running = 0;
         A.W.admin_last = job;
         A.W.admin_end = code == 0 ? 0 : code < 0 && !strcmp(err, "canceled") ? 1 : 2;
+        if (code == 0 && (job == ADMIN_OWNER_FREE || job == ADMIN_OWNER_PW)) A.W.owner_free_now = job == ADMIN_OWNER_FREE ? 1 : 2;
         if (code > 0 && !err[0]) yb_snprintf(err, sizeof err, "#%d", code);
         yb_snprintf(A.W.admin_err, sizeof A.W.admin_err, "%s", code == 0 ? "" : err);
         uv_mutex_unlock(&A.prompt_lock);
@@ -1010,7 +1089,10 @@ void app_admin(unsigned what) {
 void app_service_follow(void) {
     uv_mutex_lock(&A.prompt_lock);
     bool inst = A.W.svc_installed;
+    int of = A.W.owner_free_now;
+    A.W.owner_free_now = 0;
     uv_mutex_unlock(&A.prompt_lock);
+    if (of) { A.owner_free = of == 1; yr_conf_set_owner_free(A.dir, A.owner_free); }   /* (this folder's copy: what the page shows) */
     if (inst == A.by_service) return;
     A.by_service = inst;
     if (inst && A.hosting) app_hosting_set(false);   /* (the service hosts now: the window's own host would be a second) */
@@ -1212,20 +1294,21 @@ static void stderr_to(const char *dir, const char *name) {
     setvbuf(stderr, NULL, _IONBF, 0);
 }
 
-#define TAKE_FILE_MAX 65536        /* a file --take-* copies: longer refused (platform.json is a few KB) */
-
-/* <from>/<name> copied over <to>/<name> (written aside, then renamed); not in from: removed from to. false on failure */
-static bool copy_one(const char *from, const char *to, const char *name) {
+/* <from>/<name> copied over <to>/<name> (written aside, then renamed); not in from: removed from to. hash: what the
+ * window saw there ("none": nothing), so nothing else put there meanwhile is taken. false on failure */
+static bool copy_one(const char *from, const char *to, const char *name, const char *hash) {
     char src[1200], dst[1200], tmp[1210];
     yb_snprintf(src, sizeof src, "%s/%s", from, name);
     yb_snprintf(dst, sizeof dst, "%s/%s", to, name);
     yb_snprintf(tmp, sizeof tmp, "%s.tmp", dst);
     FILE *f = yr_fopen(src, "rb");
-    if (!f) { yr_remove(dst); return !yr_exists(dst); }
+    if (!f) { if (strcmp(hash, "none")) return false; yr_remove(dst); return !yr_exists(dst); }
     static char buf[TAKE_FILE_MAX + 1];
     size_t n = fread(buf, 1, sizeof buf, f);
     fclose(f);
-    if (n > TAKE_FILE_MAX) return false;
+    char h[65];
+    sha_hex(buf, n, h);
+    if (n > TAKE_FILE_MAX || strcmp(h, hash)) { memset(buf, 0, n); return false; }
     FILE *o = yr_fopen(tmp, "wb");
     bool ok = o && fwrite(buf, 1, n, o) == n;
     if (o) ok = fclose(o) == 0 && ok;
@@ -1233,6 +1316,58 @@ static bool copy_one(const char *from, const char *to, const char *name) {
     if (ok) yr_chmod_private(tmp);
     if (!ok || yr_rename(tmp, dst) != 0) { yr_remove(tmp); return false; }
     return true;
+}
+
+/* --service-login <file> <its sha256>, --service-logout: as an administrator, the service's node asked over its pipe */
+#define SL_WAIT_US 20000000u        /* for the service to be online, and then for the platform's answer */
+static struct { uv_mutex_t lock; int done; } SLOG;   /* done: 0 not yet, 1 fine, 2 refused */
+static void slog_reply(void *u, bool ok, const char *reply) {
+    (void)u;
+    char err[200] = "";
+    if (!ok && reply && yr_reply_error(reply, strlen(reply), err, sizeof err)) fprintf(stderr, "yremote: %s\n", err);
+    uv_mutex_lock(&SLOG.lock);
+    SLOG.done = ok ? 1 : 2;
+    uv_mutex_unlock(&SLOG.lock);
+}
+
+static int service_login(const char *file, const char *hash) {
+    static char f[LOGIN_FILE_MAX + 1];
+    const char *body = "{}";
+    if (file) {
+        FILE *in = yr_fopen(file, "rb");
+        size_t n = in ? fread(f, 1, sizeof f - 1, in) : 0;
+        if (in) fclose(in);
+        f[n] = 0;
+        char h[65];
+        sha_hex(f, n, h);
+        const char *nl = strchr(f, '\n');
+        if (!nl || strcmp(h, hash)) { fprintf(stderr, "yremote: the login's file is not the one that was written\n"); return SL_CHANGED; }
+        body = nl + 1;
+    }
+    static const yr_node_hooks none;
+    char upipe[1100], err[200] = "";
+    yr_conf_ui_pipe(upipe, sizeof upipe);
+    yr_node *n = yr_node_open(&(yr_node_cfg){ .pipe = upipe, .hooks = &none }, err, sizeof err);
+    int rc = SL_OFFLINE, done = 0;
+    bool on = false;
+    if (n) {
+        for (uint64_t t0 = yr_now_us(); !on && yr_now_us() - t0 < SL_WAIT_US;) { yr_node_number(n, &on); if (!on) yr_sleep_us(100000); }
+    } else fprintf(stderr, "yremote: the service is not reachable: %s\n", err);
+    if (on) {
+        uv_mutex_init(&SLOG.lock);
+        rc = SL_FAILED;
+        if (yr_node_request(n, file ? "account_login" : "account_logout", body, file != NULL, slog_reply, NULL) == 0)
+            for (uint64_t t0 = yr_now_us(); !done && yr_now_us() - t0 < SL_WAIT_US;) {
+                yr_sleep_us(50000);
+                uv_mutex_lock(&SLOG.lock);
+                done = SLOG.done;
+                uv_mutex_unlock(&SLOG.lock);
+            }
+        rc = done == 1 ? SL_OK : done == 2 ? SL_REFUSED : SL_FAILED;
+    }
+    memset(f, 0, sizeof f);
+    if (n) yr_node_close(n);
+    return rc;
 }
 
 static bool stderr_is_terminal(void) {
@@ -1278,7 +1413,8 @@ static int service_command(int argc, char **argv) {
     if (!strcmp(cmd, "--install-service")) {
         /* this user's identity, key, password and platform go to the service's folder (the number stays the same).
          * --user-dir: whose (the window's button: run as an administrator, maybe another account, HOME not the person's) */
-        char user[1100], self[1024];
+        char user[1100], self[1024], prog[1100];
+        bool again = yr_svc_installed(SVC_NAME);
         const char *home = getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE");
         yb_snprintf(user, sizeof user, "%s/.yremote", home ? home : ".");
         if (arg_after(argc, argv, "--user-dir")) yb_snprintf(user, sizeof user, "%s", arg_after(argc, argv, "--user-dir"));
@@ -1297,13 +1433,21 @@ static int service_command(int argc, char **argv) {
         /* (what the service's folder has already is never overwritten: its identity, key and password stay; an upgrade
          * or an installer's run again must not put this user's over them) */
         if (yr_exists(user) && yr_copy_tree(user, dir, 0) != 0) fprintf(stderr, "yremote: some of %s was not copied to %s\n", user, dir);
-        if (!yr_self_path(self, sizeof self) || !yr_svc_install(SVC_NAME, "YRemote", self, err, sizeof err)) {
+        /* (the service runs as SYSTEM / root: from where only an administrator can change it; the session process on macOS
+         * is this .app, whose Screen Recording permission the person gave) */
+        if (!yr_self_path(self, sizeof self) || !yr_prog_install(self, prog, sizeof prog, err, sizeof err) ||
+            !yr_svc_install(SVC_NAME, "YRemote", prog, self, err, sizeof err)) {
             fprintf(stderr, "yremote: cannot install the service: %s\n", err);
             return 1;
         }
         /* (decisions A5: without the allow rule, a "public" network's blocking rule keeps everyone out) */
-        if (!yr_firewall_allow("YRemote", self, err, sizeof err)) fprintf(stderr, "yremote: the firewall rule: %s\n", err);
-        printf("yremote: the service is installed (%s)\n", dir);
+        if (!yr_firewall_allow("YRemote", prog, err, sizeof err)) fprintf(stderr, "yremote: the firewall rule: %s\n", err);
+#ifdef _WIN32
+        if (again && !yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);   /* (the new program) */
+#else
+        (void)again;
+#endif
+        printf("yremote: the service is installed (%s), it runs %s\n", dir, prog);
         return 0;
     }
     if (!strcmp(cmd, "--status") || !strcmp(cmd, "--new-code")) {   /* (the service's number and code: a computer with no window) */
@@ -1360,12 +1504,22 @@ static int service_command(int argc, char **argv) {
         printf("yremote: the service's platform is set (%s)\n", p);
         return 0;
     }
-    if ((!strcmp(cmd, "--take-password") || !strcmp(cmd, "--take-platform")) && argc > 2) {
+    if (!strcmp(cmd, "--service-login") && argc > 3) return service_login(argv[2], argv[3]);
+    if (!strcmp(cmd, "--service-logout")) return service_login(NULL, NULL);
+    if (!strcmp(cmd, "--owner-password") && argc > 2) {   /* on: my account's devices give the access password too; off: they need none */
+        bool on = !strcmp(argv[2], "on");
+        if (!on && strcmp(argv[2], "off")) { fprintf(stderr, "yremote: --owner-password on|off\n"); return 1; }
+        if (!yr_svc_installed(SVC_NAME)) { fprintf(stderr, "yremote: no service\n"); return 1; }
+        if (!yr_conf_set_owner_free(dir, !on)) { fprintf(stderr, "yremote: cannot write %s (an administrator?)\n", dir); return 1; }
+        if (!yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
+        return 0;
+    }
+    if ((!strcmp(cmd, "--take-password") || !strcmp(cmd, "--take-platform")) && argc > 3) {
         /* (the window's buttons, as an administrator: the person's access password (its salt and key, never the password)
          * or platform set in their own folder argv[2], made the service's too; none there: the service's removed) */
         if (!yr_svc_installed(SVC_NAME)) { fprintf(stderr, "yremote: no service\n"); return 1; }
         const char *name = !strcmp(cmd, "--take-password") ? "access" : "platform.json";
-        if (!copy_one(argv[2], dir, name)) { fprintf(stderr, "yremote: cannot write %s/%s (an administrator?)\n", dir, name); return 1; }
+        if (!copy_one(argv[2], dir, name, argv[3])) { fprintf(stderr, "yremote: cannot write %s/%s (an administrator?)\n", dir, name); return 1; }
         if (!yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
         printf("yremote: the service's %s is the same as %s's\n", name, argv[2]);
         return 0;
@@ -1374,6 +1528,9 @@ static int service_command(int argc, char **argv) {
         if (!yr_svc_uninstall(SVC_NAME, err, sizeof err)) { fprintf(stderr, "yremote: %s\n", err); return 1; }
         char self[1024];
         if (yr_self_path(self, sizeof self)) yr_firewall_remove("YRemote", self);
+        char prog[1100];
+        if (yr_prog_copy_path(self, prog, sizeof prog)) yr_firewall_remove("YRemote", prog);
+        yr_prog_uninstall();
         printf("yremote: the service is removed (its folder %s is kept)\n", dir);
         return 0;
     }

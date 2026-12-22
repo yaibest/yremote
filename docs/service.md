@@ -7,7 +7,7 @@
 ```
 yremote --service（Windows：SYSTEM 服务，session 0；macOS：LaunchDaemon，root）
   ├─ 一个 libnpf 实例（session/node_relay.c）：身份、在线、打洞、中转
-  ├─ 管道（os/ipc：Windows 命名管道 \\.\pipe\yremote-agent，只许 SYSTEM；POSIX 是 <目录>/agent.sock，0600）
+  ├─ 管道（os/ipc：Windows 命名管道 \\.\pipe\yremote-agent，只许 SYSTEM；POSIX 是 /var/run/yremote-agent.sock，按代码签名认；实验台用 <目录>/agent.sock）
   └─ Windows：起会话进程、看着它（service/service.c）
 
 yremote --agent（会话进程：Windows 是控制台会话里的 SYSTEM；macOS 是每个 Aqua 会话里的 LaunchAgent）
@@ -40,6 +40,8 @@ yremote --agent（会话进程：Windows 是控制台会话里的 SYSTEM；macOS
 - 截屏和注入的线程跟着输入桌面（`yr_win_follow_input_desktop`：`OpenInputDesktop` + `SetThreadDesktop`）：Desktop Duplication 丢了（切到登录界面、UAC）重开时、每次注入前。
 - 重起：会话进程退出后马上重起；60 s 内起了 3 次就停 60 s。控制台会话变了（切换用户、注销、RDP）就杀掉重起。服务自己崩溃由服务管理器的恢复动作重起（1 s / 5 s / 30 s）。
 - 安装：`YRemote.exe --install-service`（要管理员）：把当前用户的 `~\.yremote`（身份、密钥、访问密码、平台配置）复制到 `%ProgramData%\yremote`（已有的文件不覆盖，编号不变），建服务（自动、延迟启动）并启动。卸载：`--uninstall-service`（停、删服务，目录留着）。
+- 服务跑的程序：自己所在的目录只有管理员能改（安装器装的 `Program Files`）就直接用；否则拷一份到 `%ProgramFiles%\YRemote`（旁边放 `service-copy` 标记，卸载时只删有标记的），服务和防火墙规则都指向拷贝（`os/progdir`）。
+- 换主人账号（登录、注销）、访问密码、平台、“我账号下的设备免访问密码”：窗口以管理员身份再跑一次自己（`--service-login <文件> <sha256>`、`--service-logout`、`--take-password <目录> <sha256>`、`--take-platform …`、`--owner-password on|off`）。交过去的文件都带哈希，系统弹确认的时候被别的程序换掉就不收。
 - 装了服务时，窗口不再自己当被控端（侧栏写明由服务接受连接）。
 
 ## 会话进程以用户身份运行（可选，12-19）

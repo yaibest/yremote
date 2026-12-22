@@ -20,7 +20,8 @@ echo "$line" | awk '{ for (i = 1; i <= NF; i++) { if ($i == "level") lv = $(i + 
     END { ok = lv > 0.18 && lv < 0.24 && lat > 0 && lat < 150 && pk > 300; print (ok ? "audio-check ok" : "audio-check FAILED"); exit !ok }' || exit 1
 # silence is not sent (plans/09 B3): a tone 1 s in 3, digital silence between; the packets about a third of 50 a second
 # (and 100 ms after each tone), the gaps not concealed as losses (only netem's 1 %)
-pkill -f "$L host --port 7240"; sleep 0.3
+pkill -f "$L host --port 7240"
+for i in $(seq 100); do pgrep -f "$L host --port 7240" > /dev/null || break; sleep 0.1; done   # (its port free again)
 YREMOTE_LAB_TONE_GAPS=1 "$L" host --port 7240 --key yremote-lab-au1 --seconds 30 --dir "$S/h2" --audio > "$S/h2.log" 2>&1 &
 disown -a
 sleep 0.7
