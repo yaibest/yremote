@@ -1,6 +1,7 @@
 /* yremote-lab: the batch 1 experiments over the real host and viewer engines.
  *
  *   yremote-lab host  [--port 7200 --key K | --platform cfg.json] [--src synth|screen] [--size 1920x1080] [--fps 60]
+ *                     [--grant-only] [--grant T1,T2 (one-time grants, hex)]
  *                     [--motion 1] [--fec -1|0|1] [--seconds N] [--dir D] [--relays-only]
  *   yremote-lab view  [--connect 127.0.0.1:7200 --key K | --platform cfg.json --number N [--code C]] [--seconds N]
  *                     [--dir D] [--same-clock] [--relays-only] [--display-at T:N (another display T s after live)] [--area WxH]
@@ -170,9 +171,22 @@ int lab_host(const lab_opts *o) {
     if (o->log_input) uv_mutex_init(&inj_lock);
     c.max_fps = (uint16_t)o->fps;
     c.fec = o->fec;
+    c.grant_only = o->grant_only;
     char err[256] = "";
     yr_host *h = yr_host_open(&c, err, sizeof err);
     if (!h) { fprintf(stderr, "lab host: %s\n", err); return 2; }
+    for (const char *g = o->grant; g && *g;) {   /* (--grant T1,T2: each a grant of everything, for any key, 60 s) */
+        const char *end = strchr(g, ',');
+        size_t len = end ? (size_t)(end - g) : strlen(g);
+        yr_grant gr;
+        memset(&gr, 0, sizeof gr);
+        if (yr_hex_get(g, len, gr.token, sizeof gr.token)) {
+            gr.perms = YR_PERM_ALL;
+            gr.expires_us = yr_now_us() + YR_GRANT_TTL_S * 1000000ull;
+            yr_host_grant(h, &gr);
+        } else fprintf(stderr, "lab host: --grant: not 64 hex digits\n");
+        g = end ? end + 1 : g + len;
+    }
     if (o->platform) {
         for (int i = 0; i < 300; i++) {   /* (enrolment and login: up to 30 s) */
             bool online = false;
@@ -340,6 +354,7 @@ int lab_view(const lab_opts *o) {
     c.password = o->code;
     c.name = "lab viewer";
     c.access_password = o->password;
+    c.grant = o->grant;
     c.want = YR_PERM_VIEW | YR_PERM_CONTROL | (o->send || o->files_dir ? YR_PERM_FILE : 0);
     c.files_dir = o->files_dir;
     static char via[1100];   /* (through a service's instance: its pipe for windows; "service": by YREMOTE_SERVICE_DIR) */
@@ -667,6 +682,8 @@ int main(int argc, char **argv) {
         else if (ARG("--number")) o.number = strtoull(v, NULL, 10);
         else if (ARG("--code")) o.code = v;
         else if (ARG("--password")) o.password = v;
+        else if (ARG("--grant")) o.grant = v;
+        else if (!strcmp(a, "--grant-only")) o.grant_only = true;
         else if (ARG("--src")) o.src = v;
         else if (ARG("--size")) { if (sscanf(v, "%dx%d", &o.w, &o.h) != 2) usage(); }
         else if (ARG("--fps")) o.fps = atoi(v);
