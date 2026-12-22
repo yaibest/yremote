@@ -1,6 +1,6 @@
 # 第 12 批：接进 ycode
 
-**状态**（2026-12-22）：只定了计划。按 G1，等 YRemote 第一版（第 6 批）发出以后再开始。
+**状态**（2026-12-22）：用户让提前开始（第 6 批还没发，G1 原定等它）。E0 做完：CUI、libnpf、ybase 两边本来一致，YKit 从 0.11.1（1c812b8）升到 0.16.0（9a92b08，和 ycode 一致），`tests/run.sh` 全过。
 
 [计划总览](README.md) · 设计：[接进 ycode](../design/embed.md) · 决定：[`decisions.md`](../decisions.md) 的 G 节
 
