@@ -193,6 +193,12 @@ static void synth_run(void *arg) {
      * the motion: a screen left alone, then scrolled (the rate controller's start from nothing) */
     const char *st = getenv("YREMOTE_LAB_STILL_S");
     uint64_t still_until = st ? s->born + (uint64_t)atoi(st) * 1000000u : 0;
+    /* YREMOTE_LAB_BURSTS=S:A: over and over, S seconds still (a picture every 0.5 s), then A seconds scrolling a page
+     * never seen before (a jump far down the editor): a person reading, then opening a new page and scrolling it (the
+     * first frame after a still spell: the pacer and the rate both low, 2026-12-22) */
+    int burst_s = 0, burst_a = 0;
+    const char *bu = getenv("YREMOTE_LAB_BURSTS");
+    if (bu && sscanf(bu, "%d:%d", &burst_s, &burst_a) != 2) burst_s = burst_a = 0;
     uint32_t painted = 0;
     for (uint32_t seq = 1;; seq++) {
         uv_mutex_lock(&s->lock);
@@ -204,15 +210,22 @@ static void synth_run(void *arg) {
         if (next > now) yr_sleep_us(next - now);
         else next = now;
         bool still = now < still_until;
+        uint32_t jump = 0;
+        if (burst_s > 0 && burst_a > 0) {
+            uint64_t cyc = (uint64_t)(burst_s + burst_a) * 1000000u, in = (now - s->born) % cyc;
+            still = in < (uint64_t)burst_s * 1000000u;
+            jump = (uint32_t)((now - s->born) / cyc) * 7919u * 40u;   /* (a new page each burst: far from the last) */
+        }
         if (still && seq % 30) continue;
-        uint32_t pseq = still ? 0 : ++painted;
+        uint32_t pseq = still ? (burst_s ? painted : 0) : ++painted;
+        if (burst_s) pseq += jump;
         int sc = lab_wheel_scroll;   /* (one read: painted at it, and its move said) */
         lab_paint_scroll = sc;
         if (page.px) page_paint(&page, px, s->w, s->h, pseq);
         else if (s->motion == 4) {   /* (two scenes a second each, as Alt+Tab between two windows: plans/10 X3) */
             if (((yr_now_us() - s->born) / 1000000u) % 2) synth_paint(px, s->w, s->h, s->w * 4, 1234, 2);
             else synth_paint(px, s->w, s->h, s->w * 4, pseq, 0);
-        } else synth_paint(px, s->w, s->h, s->w * 4, pseq, still ? 0 : s->motion);
+        } else synth_paint(px, s->w, s->h, s->w * 4, pseq, still && !burst_s ? 0 : s->motion);
         if (s->display > 0)   /* (another display: its title bar in its own color) */
             for (int y = 0; y < 40 && y < s->h; y++)
                 for (int x = 0; x < s->w; x++) put(px + (size_t)y * s->w * 4 + (size_t)x * 4, extra[s->display - 1].r, extra[s->display - 1].g, extra[s->display - 1].b);
