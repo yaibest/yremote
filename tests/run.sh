@@ -18,6 +18,7 @@ one() { local n=$1; shift; if "$@" > "$T/$n.log" 2>&1; then echo ok > "$T/$n.rc"
 (one app-unit build/yremote_app_unit
  one fuzz-seeds third_party/libyremote/tools/fuzz.sh replay   # (libyremote built on its own: the libraries beside it here)
  one service tools/lab/service-check.sh build
+ one password tools/lab/password-check.sh build-rel
  one grant tools/lab/grant-check.sh build-rel) &
 (one unit build/yremote_unit
  one files tools/lab/files-check.sh build-rel
@@ -26,7 +27,7 @@ one() { local n=$1; shift; if "$@" > "$T/$n.log" 2>&1; then echo ok > "$T/$n.rc"
  one displays tools/lab/displays-check.sh build-rel) &
 wait
 bad=0
-for n in unit app-unit fuzz-seeds service reconnect files user-host audio displays grant; do
+for n in unit app-unit fuzz-seeds service reconnect files user-host audio displays password grant; do
     rc=$(cat "$T/$n.rc" 2>/dev/null || echo "not run")
     echo "== $n $rc"
     if [ "$rc" = ok ]; then tail -2 "$T/$n.log"; else bad=1; cat "$T/$n.log" 2>/dev/null; fi

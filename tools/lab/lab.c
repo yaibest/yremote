@@ -92,9 +92,9 @@ static void file_ev(void *u, const yr_xfer_ev *e) {
     fflush(stdout);
 }
 
-static unsigned decide_all(void *u, const yr_hello *h, const char *peer) {
+static unsigned decide_all(void *u, const yr_hello *h, const yr_caller *who) {
     (void)u;
-    fprintf(stderr, "lab host: %s (%s) asks for %#x: granted\n", peer, h->name, h->want);
+    fprintf(stderr, "lab host: %s (%s) asks for %#x: granted\n", who->name, h->name, h->want);
     return YR_PERM_VIEW | (h->want & (YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO));
 }
 
@@ -167,6 +167,9 @@ int lab_host(const lab_opts *o) {
         yr_random(c.pw_salt, sizeof c.pw_salt);
         yr_pw_key(o->password, strlen(o->password), c.pw_salt, c.pw_key);
     }
+    static char limits[1100];
+    yb_snprintf(limits, sizeof limits, "%s/access-limits", o->dir);
+    c.limits_path = limits;
     log_inputs = o->log_input;
     real_inject = o->inject;
     c.hooks.inject = lab_inject;

@@ -72,6 +72,14 @@ yremote --agent（会话进程：Windows 是控制台会话里的 SYSTEM；macOS
 - **ycode 要做的**：`yr_ident.user_host = 1`，main 里把 `--user-host` 交给 `yr_user_host_main`；不设就没有文件功能。
 - 检查：`tools/lab/user-host-check.sh`（两个方向各传一个文件，中途杀掉它：画面不断，重起后又能传；被控端退出后它不留下），`service-check.sh` 里经服务传一个文件。102windev 装好的服务上：用户进程是登录用户、没提升（服务和会话进程是 SYSTEM）；屏幕锁着时文件被拒，控制端显示 `locked`。**没测的**：解锁状态下文件的所有者、把“下载”换成指向 `C:\Windows` 的 junction（要人在 102windev 前解锁）。
 
+## 窗口是谁（管道的另一头）
+
+服务按窗口的令牌决定它能做什么：登录、注销要提升过的；看和换临时码要控制台上的人或管理员。Windows 上 `ImpersonateNamedPipeClient` 在读到对方的数据之前不可用，所以身份在第一条消息读完、处理之前才认（`node_relay.c` 的 `identify`）。S1 刚做完时是连上就认，结果提升过的窗口也被当成外人，`--status` 看不到临时码、`--service-login` 会被拒（2026-12-23 在 102windev 上发现并修好）。
+
+## 临时码
+
+归持有 libnpf 的进程管（服务，没装时是窗口）：启动时换一个，有人用它配对后换一个，每 10 分钟换一个（`yr_node_code_tick`，看配对列表有没有新行）。ycode 的桌面服务不开这个（`yr_service_opts.temp_code`）。102windev 上经测试平台实测：凭码和访问密码连上一次后，码就变了。
+
 ## 日志
 
 服务和会话进程没有控制台：stderr 写到数据目录的 `service.log`、`agent.log`（超过 1 MB 时重开）。截屏和编码器的前几个错误总写进去（DXGI、Media Foundation），其余要 `YR_MF_DEBUG=1`。

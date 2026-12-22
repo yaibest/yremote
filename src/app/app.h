@@ -24,7 +24,6 @@
 #define DEVICE_PAGE 50               /* device_list's rows a page (the platform: at most 50) */
 #define DEVICE_PAGES 4               /* pages asked for at most: past them the rest stays unknown (devices_more) */
 #define DEVICES_MAX (DEVICE_PAGE * DEVICE_PAGES)
-#define CODE_LEN 8                  /* the temporary code's characters (libnpf: at least 8) */
 #define PROMPT_S 30                 /* a viewer's prompt not answered in this time: refused */
 
 /* a session: libyremote's yr_desk_conn (ui/desk.h); YRemote's own of each, by its slot: A.cx */
@@ -58,7 +57,7 @@ typedef struct {
     uv_cond_t prompt_cv;
     bool prompt_open;
     char prompt_who[160];
-    char prompt_peer[96];           /* who asks, as libnpf names it (trusted.json's key) */
+    char prompt_peer[96];           /* who asks, by its key (trusted.json's); "" a direct one */
     unsigned prompt_answer;         /* YR_PERM_*: 0 refuse */
     bool prompt_done;
     /* (the UI thread's) the prompt's check boxes (decisions A3: each prompt starts with see, control, sound); when it showed */
@@ -82,7 +81,9 @@ typedef struct {
     bool owner_free;                /* my account's devices need no access password (<data>/owner-no-password) */
     uint8_t pw_salt[YR_SALT], pw_key[YR_PWKEY];
     char new_pw[128];
-    bool pw_short, pw_editing;
+    int pw_bad;                     /* why the password typed was refused (YR_PW_*, session/auth.h) */
+    bool pw_old;                    /* the one set is from before the present rules */
+    bool pw_editing;
     /* macOS permissions, asked every 2 s while the page shows them */
     bool screen_ok, inject_ok;
     double perms_t;
@@ -167,7 +168,7 @@ void app_conn_close_later(int i);             /* from the window's build: closed
 void app_conn_reopen(int i, bool relay);      /* the same computer again (relay: through the relay only, this time) */
 int app_conn_add_display(int i, int display); /* that computer's other display in a tab of its own: the new index, or -1 */
 void app_front_set(int i);                    /* -1: none in front */
-void app_password_set(const char *pw);        /* this computer's access password (A.pw_short when too short) */
+void app_password_set(const char *pw);        /* this computer's access password (A.pw_bad: refused, why) */
 void app_password_clear(void);
 void app_owner_free_set(bool on);             /* my account's devices need no access password (off by default) */
 void app_key_renew(void);                     /* a new direct key: the old stops working at once */

@@ -11,6 +11,7 @@
  * Views use ykit; CUI directly only for layout and canvases (ykit's rule). Words: S(STR_*). */
 #include <ykit/kit.h>   /* (before app.h: see `small` below) */
 #include "app/app.h"
+#include "yremote/session/auth.h"
 #include "yremote/base/yrutil.h"
 #include "yremote/base/keys.h"
 #include "yremote/os/capture.h"
@@ -1200,23 +1201,24 @@ static void me_page(cui_ctx *ui) {
                     }
                 }
                 kit_section(ui, S(STR_sec_unattended)) {
-                    kit_setting_begin_ex(ui, "pw", S(STR_access_pw), &(kit_setting_opts){ .description = A.pw_short ? S(STR_pw_short) : S(STR_pw_desc) });
+                    kit_setting_begin_ex(ui, "pw", S(STR_access_pw), &(kit_setting_opts){ .description = A.pw_bad == YR_PW_SHORT ? S(STR_pw_short) : A.pw_bad ? S(STR_pw_common) : A.has_pw && A.pw_old ? S(STR_pw_old) : S(STR_pw_desc) });
                     if (A.pw_editing) {
                         cui_box(ui, .width = CUI_PX(180)) {
                             int r = kit_input(ui, "new-pw", A.new_pw, sizeof A.new_pw, .placeholder = S(STR_pw_short), .framed = true, .password = true,
                                               .autofocus = true);
                             if (r & CUI_SUBMITTED) {
                                 app_password_set(A.new_pw);
-                                if (!A.pw_short) { memset(A.new_pw, 0, sizeof A.new_pw); A.pw_editing = false; }
+                                if (!A.pw_bad) { memset(A.new_pw, 0, sizeof A.new_pw); A.pw_editing = false; }
                             }
                         }
                         if (kit_button(ui, "pw-cancel", S(STR_cancel), KIT_BUTTON_GHOST, true)) {
                             memset(A.new_pw, 0, sizeof A.new_pw);
-                            A.pw_editing = A.pw_short = false;
+                            A.pw_editing = false;
+                            A.pw_bad = YR_PW_OK;
                         }
                         if (kit_button(ui, "pw-set", S(STR_set), KIT_BUTTON_PRIMARY, A.new_pw[0] != 0)) {
                             app_password_set(A.new_pw);
-                            if (!A.pw_short) { memset(A.new_pw, 0, sizeof A.new_pw); A.pw_editing = false; }
+                            if (!A.pw_bad) { memset(A.new_pw, 0, sizeof A.new_pw); A.pw_editing = false; }
                         }
                     } else {
                         status(ui, A.has_pw ? S(STR_pw_is_set) : S(STR_pw_none), A.has_pw ? 1 : 0);
@@ -1329,8 +1331,8 @@ static void me_page(cui_ctx *ui) {
                         char id[24], when[32] = "", desc[200];
                         yb_snprintf(id, sizeof id, "trust-%d", i);
                         when_text(tl[i].at, when, sizeof when);
-                        yb_snprintf(desc, sizeof desc, "%s%s%s", tl[i].peer, when[0] ? " · " : "", when);
-                        kit_setting_begin_ex(ui, id, tl[i].name[0] ? tl[i].name : tl[i].peer, &(kit_setting_opts){ .description = desc });
+                        yb_snprintf(desc, sizeof desc, "key %.16s%s%s", tl[i].peer, when[0] ? " · " : "", when);
+                        kit_setting_begin_ex(ui, id, tl[i].name[0] ? tl[i].name : "?", &(kit_setting_opts){ .description = desc });
                         yb_snprintf(id, sizeof id, "trust-x-%d", i);
                         if (kit_button(ui, id, S(STR_forget_trust), KIT_BUTTON_GHOST, true)) forget = i;
                         kit_setting_end(ui);

@@ -155,11 +155,12 @@ static void data_dir(void) {
     yb_snprintf(p, sizeof p, "%s/access", A.dir);
     f = yr_fopen(p, "rb");
     if (f) {
-        char hex[2 * (YR_SALT + YR_PWKEY) + 2] = "";
+        char hex[2 * (YR_SALT + YR_PWKEY) + 4] = "";
         size_t n = fread(hex, 1, sizeof hex - 1, f);
         fclose(f);
         A.has_pw = n >= 2 * (YR_SALT + YR_PWKEY) && yr_hex_get(hex, 2 * YR_SALT, A.pw_salt, YR_SALT) &&
                    yr_hex_get(hex + 2 * YR_SALT, 2 * YR_PWKEY, A.pw_key, YR_PWKEY);
+        A.pw_old = A.has_pw && strcmp(hex + 2 * (YR_SALT + YR_PWKEY), " 2") != 0;
     }
     if (strlen(A.key) < 12) key_make();
     plat_meta();
@@ -167,6 +168,9 @@ static void data_dir(void) {
         static char lj[YR_LIST_FILE_MAX + 1];
         long ln = file_get("trusted.json", lj, sizeof lj);
         if (ln > 0) yr_trust_parse(lj, (size_t)ln, A.trusted, TRUST_MAX, &A.ntrusted);
+        int kept = 0;   /* (rows from before a device was known by its key: by number, never matched again) */
+        for (int i = 0; i < A.ntrusted; i++) if (strlen(A.trusted[i].peer) == YR_DEV_ID - 1) A.trusted[kept++] = A.trusted[i];
+        A.ntrusted = kept;
         ln = file_get("saved.json", lj, sizeof lj);
         if (ln > 0) yr_saved_parse(lj, (size_t)ln, A.saved, SAVED_MAX, &A.nsaved);
         memset(lj, 0, sizeof lj);
@@ -187,7 +191,7 @@ static void data_dir(void) {
 
 /* ---- this computer as the host ---- */
 
-static unsigned host_decide(void *u, const yr_hello *h, const char *peer) {
+static unsigned host_decide(void *u, const yr_hello *h, const yr_caller *who) {
     (void)u;
     if (getenv("YREMOTE_AUTO_ALLOW")) return YR_PERM_VIEW | YR_PERM_CONTROL;   /* (tests only: no prompt) */
     uv_mutex_lock(&A.prompt_lock);
@@ -195,10 +199,10 @@ static unsigned host_decide(void *u, const yr_hello *h, const char *peer) {
     A.prompt_open = true;
     A.prompt_done = false;
     A.prompt_answer = 0;
-    bool known = peer && peer[0] && strcmp(peer, "-");   /* (the address it came from: "-" when the node does not know) */
-    yb_snprintf(A.prompt_who, sizeof A.prompt_who, "%s%s%s", h->name[0] ? h->name : known ? peer : "?",
-                h->name[0] && known ? " · " : "", h->name[0] && known ? peer : "");
-    yb_snprintf(A.prompt_peer, sizeof A.prompt_peer, "%s", known && !strchr(peer, ':') ? peer : "");   /* (a key or number; not an address) */
+    /* (direct: what it calls itself is all there is, nothing to trust it by later) */
+    if (who->direct) SF(A.prompt_who, sizeof A.prompt_who, STR_ask_direct, KIT_TS("name", h->name[0] ? h->name : "?"));
+    else yb_snprintf(A.prompt_who, sizeof A.prompt_who, "%s%s%s", h->name, h->name[0] ? " · " : "", who->name);
+    yb_snprintf(A.prompt_peer, sizeof A.prompt_peer, "%s", who->direct ? "" : who->id);
     yb_wake_ui();
     uint64_t until = yr_now_us() + (uint64_t)PROMPT_S * 1000000u;
     while (!A.prompt_done && yr_now_us() < until) uv_cond_timedwait(&A.prompt_cv, &A.prompt_lock, 250000000ull);
@@ -211,12 +215,11 @@ static unsigned host_decide(void *u, const yr_hello *h, const char *peer) {
 }
 
 /* a device the person said not to ask about again (plans/08 Y5): what it was given then */
-static unsigned host_trusted(void *u, const char *peer) {
+static unsigned host_trusted(void *u, const yr_caller *who) {
     (void)u;
-    if (!peer || !peer[0] || !strcmp(peer, "-") || strchr(peer, ':')) return 0;   /* (a direct connection: no key to trust) */
     unsigned perms = 0;
     uv_mutex_lock(&A.prompt_lock);
-    for (int i = 0; i < A.ntrusted && !perms; i++) if (!strcmp(A.trusted[i].peer, peer)) perms = A.trusted[i].perms | YR_PERM_VIEW;
+    for (int i = 0; i < A.ntrusted && !perms; i++) if (!strcmp(A.trusted[i].peer, who->id)) perms = A.trusted[i].perms | YR_PERM_VIEW;
     uv_mutex_unlock(&A.prompt_lock);
     return perms;
 }
@@ -291,6 +294,9 @@ void app_hosting_set(bool on) {
         memcpy(c.pw_salt, A.pw_salt, sizeof c.pw_salt);
         memcpy(c.pw_key, A.pw_key, sizeof c.pw_key);
         c.log_path = A.log_path;
+        static char limits[1100];
+        yb_snprintf(limits, sizeof limits, "%s/access-limits", A.dir);
+        c.limits_path = limits;
         yr_inject_allowed(!getenv("YREMOTE_TEST_NO_ASK"));   /* (macOS: Accessibility, asked once; viewing works without it) */
         c.fec = 1;
         yr_host *h = yr_host_open(&c, A.host_err, sizeof A.host_err);
@@ -481,14 +487,15 @@ static void hosting_restart(void) {   /* (what it was started with changed: star
 }
 
 void app_password_set(const char *pw) {
-    A.pw_short = strlen(pw) < YR_PW_MIN;
-    if (A.pw_short) return;
+    A.pw_bad = yr_pw_weak(pw, strlen(pw));
+    if (A.pw_bad) return;
     yr_conf pc;
     memset(&pc, 0, sizeof pc);
     if (yr_conf_set_password(A.dir, pw, strlen(pw), &pc)) {
         memcpy(A.pw_salt, pc.pw_salt, sizeof A.pw_salt);
         memcpy(A.pw_key, pc.pw_key, sizeof A.pw_key);
         A.has_pw = true;
+        A.pw_old = false;
         if (A.by_service) app_admin(ADMIN_PASSWORD);
     }
     hosting_restart();
@@ -663,14 +670,6 @@ static char *platform_fetch(const char *addr, size_t *len, char *err, size_t err
     }
     *len = n;
     return body;
-}
-
-static void random_code(char *out) {   /* CODE_LEN of a plain alphabet (no 0 O 1 l I: read out to the other side) */
-    static const char abc[] = "23456789abcdefghjkmnpqrstuvwxyz";
-    uint8_t r[CODE_LEN];
-    yr_random(r, sizeof r);
-    for (int i = 0; i < CODE_LEN; i++) out[i] = abc[r[i] % (sizeof abc - 1)];
-    out[CODE_LEN] = 0;
 }
 
 /* ---- the account (plans/08 Y3, Y4): the window's own platform node, no number, logged in to list the account's
@@ -1136,11 +1135,11 @@ static void work_run(void *arg) {
         renew_later = renew && !nd;
         if (nd) {
             if (renew) {
-                char fresh[CODE_LEN + 1];
-                random_code(fresh);
-                if (getenv("YREMOTE_CODE") && strlen(getenv("YREMOTE_CODE")) == CODE_LEN) memcpy(fresh, getenv("YREMOTE_CODE"), CODE_LEN);   /* (tests) */
+                char fresh[YR_CODE_LEN + 1];
+                yr_code_make(fresh);
+                if (getenv("YREMOTE_CODE") && strlen(getenv("YREMOTE_CODE")) == YR_CODE_LEN) memcpy(fresh, getenv("YREMOTE_CODE"), YR_CODE_LEN);   /* (tests) */
                 yr_node_pairing_set(nd, fresh);
-            }
+            } else if (nd != A.svc && !getenv("YREMOTE_CODE")) yr_node_code_tick(nd);   /* (the service keeps its own fresh) */
             num = yr_node_number(nd, &online);
             acct = yr_node_account(nd);
             if (num) yr_node_pairing_get(nd, code, sizeof code);
@@ -1259,6 +1258,7 @@ static int svc_run(void) {
 #endif
     o.system_only = true;
     o.verbose = true;
+    o.temp_code = true;
     stderr_to(dir, "service");
     return yr_service_run(&o);
 }
@@ -1457,8 +1457,8 @@ static int service_command(int argc, char **argv) {
         yr_node *n = yr_node_open(&(yr_node_cfg){ .pipe = upipe, .hooks = &none }, e2, sizeof e2);
         if (!n) { fprintf(stderr, "yremote: the service is not reachable: %s\n", e2); return 1; }
         if (!strcmp(cmd, "--new-code")) {
-            char fresh[CODE_LEN + 1];
-            random_code(fresh);
+            char fresh[YR_CODE_LEN + 1];
+            yr_code_make(fresh);
             if (yr_node_pairing_set(n, fresh) != 0) fprintf(stderr, "yremote: the code was not changed\n");
         }
         bool online = false;
@@ -1472,7 +1472,9 @@ static int service_command(int argc, char **argv) {
     }
     if (!strcmp(cmd, "--set-password") && argc > 2) {   /* (the access password: the service's, an administrator; else this user's) */
         const char *pw = argv[2];
-        if (strlen(pw) < YR_PW_MIN) { fprintf(stderr, "yremote: at least %d characters\n", YR_PW_MIN); return 1; }
+        int weak = yr_pw_weak(pw, strlen(pw));
+        if (weak == YR_PW_SHORT) { fprintf(stderr, "yremote: at least %d characters\n", YR_PW_MIN); return 1; }
+        if (weak) { fprintf(stderr, "yremote: that password is among the first anyone tries: another one\n"); return 1; }
         bool svc = yr_svc_installed(SVC_NAME);
         char udir[1100];
         const char *home = getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE");
