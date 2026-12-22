@@ -1392,6 +1392,7 @@ static void prompt(cui_ctx *ui) {
             kit_text(ui, S(STR_perm_view), .medium = true);
             kit_text(ui, S(STR_perm_view_note), .tone = KIT_TONE_DIM, .small = true);
         }
+        kit_text(ui, S(STR_ask_warn), .tone = KIT_TONE_WARNING, .small = true);
         for (size_t i = 0; i < sizeof boxes / sizeof boxes[0]; i++) {
             bool on = (A.ask_perms & boxes[i].bit) != 0;
             char id[16];

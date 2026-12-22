@@ -80,9 +80,12 @@ if(YREMOTE_UI AND (APPLE OR WIN32))
 endif()
 
 # the app's own parsers (tests/run.sh): the cards' file
-add_executable(yremote_app_unit tests/cards_test.c src/app/cards.c)
+add_executable(yremote_app_unit tests/cards_test.c tests/secrets_test.c src/app/cards.c src/app/secrets.c)
 yr_program(yremote_app_unit)
-target_link_libraries(yremote_app_unit PRIVATE yremote_ident yr_proto)
+target_link_libraries(yremote_app_unit PRIVATE yremote_ident yr_proto yr_os)
+if(APPLE)
+    target_link_libraries(yremote_app_unit PRIVATE "-framework Security" "-framework CoreFoundation")
+endif()
 
 if(WIN32)
     set(YR_LAB_NETEM tools/lab/netem_none.c)

@@ -2,7 +2,7 @@
 
 [计划总览](README.md) · 设计：[远控工具](../design/tools.md)、[安全](../design/security.md) · 依据：[第二次安全审查](../security-review-2.md) · 决定：[`decisions.md`](../decisions.md) 的 J 节
 
-**状态**（2026-12-23）：S1 做完（102windev 上升级过，编号、密钥、密码不变；UAC 弹窗和 macOS 装服务没实测，要人在场）。S2 做完（没测的：解锁状态下文件的所有者、junction）。S3 做完。V0（泄露的凭据）已换掉。
+**状态**（2026-12-23）：S1 做完（102windev 上升级过，编号、密钥、密码不变；UAC 弹窗和 macOS 装服务没实测，要人在场）。S2 做完（没测的：解锁状态下文件的所有者、junction）。S3 做完。S4 做完。V0（泄露的凭据）已换掉。
 
 **目标**：文件、终端、端口映射、防窥都能用，虚拟屏有结论；安全审查的“高”和“中”全部修完。引擎和界面部件放 `libyremote`，YRemote 和 ycode 都能用。
 

@@ -2,6 +2,8 @@
  * Manager (Windows, wincred), or memory (a demo). The UI thread's only. */
 #include "app/secrets.h"
 #include "yremote/base/yrutil.h"
+#include "yremote/os/files.h"
+#include "yremote/proto/lists.h"
 
 #include <string.h>
 
@@ -16,10 +18,10 @@ static char SERVICE[1200];   /* "yremote direct key · <data folder>": a test's 
 static bool MEMORY;
 
 /* (a demo: nothing reaches the system) */
-static struct { char target[128], secret[SECRET_MAX + 1]; } MEM[SECRET_CACHE];
+static struct { char target[SECRET_TARGET], secret[SECRET_MAX + 1]; } MEM[SECRET_CACHE];
 
 /* "is there one", by target: the newest SECRET_CACHE asked (the store asked once each, not each frame) */
-static struct { char target[128]; bool has; } CACHE[SECRET_CACHE];
+static struct { char target[SECRET_TARGET]; bool has; } CACHE[SECRET_CACHE];
 static int cache_next;
 
 static void cache_set(const char *target, bool has) {
@@ -256,4 +258,31 @@ int app_secrets_clear(void) {
     } else n = sys_clear();
     memset(CACHE, 0, sizeof CACHE);
     return n;
+}
+
+const char *app_pw_name(const char *target) {
+    static char n[SECRET_TARGET];
+    yb_snprintf(n, sizeof n, "password|%s", target ? target : "");
+    return n;
+}
+
+int app_secrets_take_saved(const char *path) {
+    static char text[YR_LIST_FILE_MAX + 1];
+    static yr_saved l[SECRET_CACHE];
+    FILE *f = yr_fopen(path, "rb");
+    if (!f) return 0;
+    size_t len = fread(text, 1, YR_LIST_FILE_MAX, f);
+    fclose(f);
+    int n = 0, moved = 0, left = 0;
+    yr_saved_parse(text, len, l, SECRET_CACHE, &n);
+    for (int i = 0; i < n; i++) {
+        /* (one typed since then is newer; no store on this system: not remembered any more) */
+        if (!app_secrets_available() || app_secret_has(app_pw_name(l[i].target)) || app_secret_put(app_pw_name(l[i].target), l[i].pw)) moved++;
+        else l[left++] = l[i];
+    }
+    if (!left) yr_remove(path);
+    else if (moved && (len = yr_saved_json(l, left, text, sizeof text)) > 0) yr_file_replace(path, text, len);
+    memset(text, 0, sizeof text);
+    memset(l, 0, sizeof l);
+    return moved;
 }

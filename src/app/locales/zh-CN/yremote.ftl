@@ -18,6 +18,7 @@ connect = 连接
 empty-title = 控制另一台电脑
 empty-body = 在左边输入它的地址或编号和密钥。
 ask-title = 有人想连接这台电脑
+ask-warn = 客服、银行、警察不会要你点允许。不认识对方就拒绝。
 ask-body = { $who } 请求连接，允许吗？
 allow = 允许查看
 allow-control = 允许控制
@@ -252,10 +253,6 @@ rename-title = 重命名
 
 # (also in libyremote's control page: the same words, each catalog its own)
 card-rename = 重命名…
-file-failed = { $name } 没传完：{ $why }
-file-received = 收到 { $name }（在“下载”里）
-file-sending = 正在发送 { $name }：{ $percent }%
-file-sent = 已发送 { $name }
 km-alt-cmd = Alt ⇄ ⌘
 km-auto = 自动
 km-ctrl-cmd = Ctrl ⇄ ⌘

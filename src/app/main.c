@@ -61,25 +61,6 @@
 #include <string.h>
 #include <time.h>
 
-/* a file line from the files engine's thread (session/xfer.h), for the UI thread to show */
-static int file_pct(const yr_xfer_ev *e) {
-    if (e->kind != YR_XFER_SENDING && e->kind != YR_XFER_RECEIVING) return -1;
-    return e->total ? (int)(e->done * 100 / e->total) : 0;
-}
-
-static void file_text(char *out, size_t cap, const yr_xfer_ev *e) {
-    const char *n = e->name ? e->name : "";
-    switch (e->kind) {
-    case YR_XFER_SENDING:
-    case YR_XFER_RECEIVING:
-        SF(out, cap, STR_file_sending, KIT_TS("name", n), KIT_TN("percent", e->total ? (int)(e->done * 100 / e->total) : 0));
-        break;
-    case YR_XFER_SENT: SF(out, cap, STR_file_sent, KIT_TS("name", n)); break;
-    case YR_XFER_RECEIVED: SF(out, cap, STR_file_received, KIT_TS("name", n)); break;
-    default: SF(out, cap, STR_file_failed, KIT_TS("name", n), KIT_TS("why", e->why)); break;
-    }
-}
-
 yr_app A;
 
 void app_copy_text(const char *text) { yr_desk_copy_text(&A.desk, text); }
@@ -123,8 +104,6 @@ static void lists_save(void) {   /* (under A.prompt_lock or on the UI thread bef
     static char json[YR_LIST_FILE_MAX];
     size_t n = yr_trust_json(A.trusted, A.ntrusted, json, sizeof json);
     if (n) file_put("trusted.json", json, false);
-    n = yr_saved_json(A.saved, A.nsaved, json, sizeof json);
-    if (n) file_put("saved.json", json, true);
 }
 
 static void data_dir(void) {
@@ -171,8 +150,6 @@ static void data_dir(void) {
         int kept = 0;   /* (rows from before a device was known by its key: by number, never matched again) */
         for (int i = 0; i < A.ntrusted; i++) if (strlen(A.trusted[i].peer) == YR_DEV_ID - 1) A.trusted[kept++] = A.trusted[i];
         A.ntrusted = kept;
-        ln = file_get("saved.json", lj, sizeof lj);
-        if (ln > 0) yr_saved_parse(lj, (size_t)ln, A.saved, SAVED_MAX, &A.nsaved);
         memset(lj, 0, sizeof lj);
     }
     {   /* the key mapping (its parser takes any bytes: fuzz_keymap) */
@@ -193,7 +170,9 @@ static void data_dir(void) {
 
 static unsigned host_decide(void *u, const yr_hello *h, const yr_caller *who) {
     (void)u;
-    if (getenv("YREMOTE_AUTO_ALLOW")) return YR_PERM_VIEW | YR_PERM_CONTROL;   /* (tests only: no prompt) */
+#ifndef NDEBUG   /* (a test build only: no prompt) */
+    if (getenv("YREMOTE_AUTO_ALLOW")) return YR_PERM_VIEW | YR_PERM_CONTROL;
+#endif
     uv_mutex_lock(&A.prompt_lock);
     while (A.prompt_open) uv_cond_wait(&A.prompt_cv, &A.prompt_lock);   /* (one prompt at a time) */
     A.prompt_open = true;
@@ -228,7 +207,7 @@ static void host_file(void *u, const yr_xfer_ev *e) {
     (void)u;
     if (e->flags & YR_FILE_CLIP_IMAGE) return;   /* (an image: no file line; the user's process put it on the clipboard) */
     uv_mutex_lock(&A.prompt_lock);
-    file_text(A.host_file, sizeof A.host_file, e);
+    yr_desk_file_text(A.host_file, sizeof A.host_file, e);
     uv_mutex_unlock(&A.prompt_lock);
     yb_wake_ui();
 }
@@ -434,9 +413,9 @@ void app_connect(void) {
     static char me[128];
     yr_host_name(me, sizeof me);
     vc.name = me;
-    const char *saved = A.access[0] ? NULL : app_saved_pw(A.target);
     char access[128];
-    yb_snprintf(access, sizeof access, "%s", A.access[0] ? A.access : saved ? saved : "");
+    if (A.access[0]) yb_snprintf(access, sizeof access, "%s", A.access);
+    else app_secret_get(app_pw_name(A.target), access, sizeof access);
     vc.access_password = access[0] ? access : NULL;
     vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
     vc.play_audio = true;
@@ -521,10 +500,10 @@ void app_owner_free_set(bool on) {
 
 static void key_make(void) {
     static const char abc[] = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
-    uint8_t r[12];
+    uint8_t r[YR_KEY_LEN];
     yr_random(r, sizeof r);
-    for (int i = 0; i < 12; i++) A.key[i] = abc[r[i] % (sizeof abc - 1)];
-    A.key[12] = 0;
+    for (int i = 0; i < YR_KEY_LEN; i++) A.key[i] = abc[r[i] % (sizeof abc - 1)];
+    A.key[YR_KEY_LEN] = 0;
     file_put("direct-key", A.key, true);
 }
 
@@ -578,12 +557,6 @@ void app_local_clear(void) {
 
 int app_credentials_clear(void) {
     int n = app_secrets_clear();
-    uv_mutex_lock(&A.prompt_lock);
-    n += A.nsaved;
-    memset(A.saved, 0, sizeof A.saved);
-    A.nsaved = 0;
-    if (!A.demo) lists_save();
-    uv_mutex_unlock(&A.prompt_lock);
     return n;
 }
 
@@ -1217,27 +1190,12 @@ void app_trust_forget(int i) {
     uv_mutex_unlock(&A.prompt_lock);
 }
 
-const char *app_saved_pw(const char *target) {
-    for (int i = 0; i < A.nsaved; i++) if (!strcmp(A.saved[i].target, target)) return A.saved[i].pw;
-    return NULL;
-}
-
-/* (the UI thread) a connection went live with "remember": its password kept for its target */
+/* (the UI thread) a connection went live with "remember": its password kept by the system for its target */
 void app_saved_note(int slot) {
-    const conn_ui *c = &A.desk.conns[slot];
     conn_x *x = &A.cx[slot];
     if (!x->save_pw[0]) return;
-    int at = -1;
-    for (int i = 0; i < A.nsaved && at < 0; i++) if (!strcmp(A.saved[i].target, c->target)) at = i;
-    if (at < 0) at = A.nsaved < SAVED_MAX ? A.nsaved++ : SAVED_MAX - 1;
-    memmove(&A.saved[1], &A.saved[0], (size_t)at * sizeof A.saved[0]);
-    yb_snprintf(A.saved[0].target, sizeof A.saved[0].target, "%s", c->target);
-    yb_snprintf(A.saved[0].pw, sizeof A.saved[0].pw, "%s", x->save_pw);
-    A.saved[0].at = (int64_t)time(NULL);
+    app_secret_put(app_pw_name(A.desk.conns[slot].target), x->save_pw);
     memset(x->save_pw, 0, sizeof x->save_pw);
-    uv_mutex_lock(&A.prompt_lock);
-    lists_save();
-    uv_mutex_unlock(&A.prompt_lock);
 }
 
 /* ---- the service's commands (host.md): --service, --agent, --install-service, --uninstall-service ---- */
@@ -1616,6 +1574,11 @@ int main(int argc, char **argv) {
     app_desk_init();   /* (the sessions: libyremote's yr_desk; before the demo opens its made-up ones) */
     if (getenv("YREMOTE_DEMO")) app_demo_init();   /* (a look at the design: made-up devices and sessions) */
     app_secrets_init(A.dir, A.demo);               /* (a demo's in memory: nothing reaches the Keychain) */
+    if (!A.demo) {   /* (the passwords an older version kept in a file) */
+        char old[1100];
+        yb_snprintf(old, sizeof old, "%s/saved.json", A.dir);
+        app_secrets_take_saved(old);
+    }
     yr_host_name(A.name, sizeof A.name);
     int win_w = 1280, win_h = 800;   /* (YREMOTE_WINDOW=WxH: a small window to check the layout in) */
     if (getenv("YREMOTE_WINDOW")) sscanf(getenv("YREMOTE_WINDOW"), "%dx%d", &win_w, &win_h);

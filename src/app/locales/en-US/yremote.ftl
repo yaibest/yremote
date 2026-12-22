@@ -19,6 +19,7 @@ connect = Connect
 empty-title = Control another computer
 empty-body = Type its address or number and its key on the left.
 ask-title = Someone wants to connect to this computer
+ask-warn = Support desks, banks and the police never ask you to allow this. If in doubt, refuse.
 ask-body = { $who } asks to connect. Allow it?
 allow = Allow viewing
 allow-control = Allow control
@@ -256,10 +257,6 @@ rename-title = Rename
 
 # (also in libyremote's control page: the same words, each catalog its own)
 card-rename = Rename…
-file-failed = { $name } did not finish: { $why }
-file-received = Received { $name } (in Downloads)
-file-sending = Sending { $name }: { $percent }%
-file-sent = Sent { $name }
 km-alt-cmd = Alt ⇄ ⌘
 km-auto = Auto
 km-ctrl-cmd = Ctrl ⇄ ⌘

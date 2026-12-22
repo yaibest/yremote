@@ -9,7 +9,10 @@
 static int fails;
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "cards_test:%d: %s\n", __LINE__, #x); fails++; } } while (0)
 
+int secrets_test(void);   /* tests/secrets_test.c */
+
 int main(void) {
+    fails += secrets_test();
     static yr_card_list l, m;
     static char json[CARDS_FILE_MAX];
     CHECK(yr_cards_add(&l, "381642905", "办公室工作站", 100));

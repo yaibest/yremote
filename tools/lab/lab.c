@@ -664,6 +664,11 @@ static void usage(void) {
     exit(2);
 }
 
+static unsigned allow_all(void *u, const yr_hello *h, const yr_caller *c) {
+    (void)u; (void)h; (void)c;
+    return YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
+}
+
 int main(int argc, char **argv) {
     yr_ident_set(&yremote_ident);   /* (YRemote's: the lab runs its service and agent) */
     if (argc < 2) usage();
@@ -759,6 +764,7 @@ int main(int argc, char **argv) {
         return yr_service_run(&so);
     }
     if (!strcmp(o.mode, "agent") || !strcmp(o.mode, "--agent")) {   /* (--agent: started by the service above) */
+        if (getenv("YREMOTE_AUTO_ALLOW")) yr_agent_decide_by(allow_all);   /* (service-check.sh: no person to ask) */
         char pipe[1100];
         if (!o.pipe) { yr_conf_agent_pipe(o.dir, pipe, sizeof pipe); o.pipe = pipe; }
         yr_source *src = o.src && !strcmp(o.src, "screen") ? NULL : lab_synth_source(o.w, o.h, o.motion);

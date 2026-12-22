@@ -20,7 +20,6 @@
 
 #define CONNS_MAX YR_DESK_CONNS      /* computers connected to at once (architecture.md "上限"; the desk's) */
 #define TRUST_MAX 64                /* devices this computer lets in without asking: past it, the oldest goes */
-#define SAVED_MAX 32                /* access passwords remembered for other computers: past it, the oldest goes */
 #define DEVICE_PAGE 50               /* device_list's rows a page (the platform: at most 50) */
 #define DEVICE_PAGES 4               /* pages asked for at most: past them the rest stays unknown (devices_more) */
 #define DEVICES_MAX (DEVICE_PAGE * DEVICE_PAGES)
@@ -145,8 +144,6 @@ typedef struct {
     yr_node *svc;                   /* the service's instance over its window pipe (by_service), for its number and code */
     yr_trust trusted[TRUST_MAX];    /* <data>/trusted.json (under A.prompt_lock: libnpf's thread reads it) */
     int ntrusted;
-    yr_saved saved[SAVED_MAX];      /* <data>/saved.json, 0600 */
-    int nsaved;
     bool remember;                  /* the form's "remember the access password" */
     bool remember_key;              /* the form's "remember the direct key on this computer" (off each time: device-home.md) */
     bool save_card_now;             /* the form's "save as a card" */
@@ -194,7 +191,6 @@ enum { ADMIN_INSTALL = 1, ADMIN_UNINSTALL = 2, ADMIN_PASSWORD = 4, ADMIN_PLATFOR
        ADMIN_OWNER_FREE = 16, ADMIN_OWNER_PW = 32 };   /* my account's devices: no access password; the password too */
 void app_admin(unsigned what);                 /* the worker runs this program as an administrator for these (ADMIN_*) */
 void app_service_follow(void);                 /* the UI thread, each frame: A.by_service after the worker's look */
-const char *app_saved_pw(const char *target);  /* the access password remembered for it, NULL none */
 void app_saved_note(int slot);               /* the UI thread: c went live; its password remembered when asked */
 
 void app_copy_text(const char *text);

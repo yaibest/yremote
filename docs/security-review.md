@@ -44,5 +44,5 @@
 
 - 窗口经服务的窗口管道能让服务的节点做四种平台请求（`account_login`、`account_logout`、`account_get`、`device_list`，别的拒绝并计数，`test_relay`）：只有**管理员**的窗口可以（`yr_ipc_peer_is_admin`：Windows 看客户端的令牌，没提升的管理员按它的关联令牌；POSIX 是 root 或 admin / wheel / sudo 组），会话进程也可以；别人的请求拒绝并计数。因为登录让那个账号成为这台电脑的主人，主人账号的连接直接放行（`trust_owner`）。
 - 信任的设备按 libnpf 给的对端标识记（`trusted.json`），直连（没有密钥）的不记、不认。
-- 控制端记住的访问密码在 `saved.json`（0600），明文：同 ycode 的 `agents.json`；以后可以放系统的钥匙串。
+- 控制端记住的访问密码在 `saved.json`（0600），明文：同 ycode 的 `agents.json`；以后可以放系统的钥匙串（2026-12-23 第 13 批 S4 改了：放钥匙串 / 凭据管理器，旧文件启动时搬走）。
 - 浏览器登录拿到的认领码只用一次，不落盘；登录名和密码不落盘、用完清零。
