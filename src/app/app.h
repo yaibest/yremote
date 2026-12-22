@@ -76,9 +76,7 @@ typedef struct {
     char search[128];               /* the devices page's search */
     bool demo;                      /* YREMOTE_DEMO: made-up devices and sessions, nothing saved (a look at the design) */
     /* the access password of this computer: its salt and key (never the password), from <data>/access */
-    bool has_pw;
-    bool owner_free;                /* my account's devices need no access password (<data>/owner-no-password) */
-    uint8_t pw_salt[YR_SALT], pw_key[YR_PWKEY];
+    yr_access_conf acc;            /* the access password, my account's devices, the remote tools (<data>/access ...) */
     char new_pw[128];
     int pw_bad;                     /* why the password typed was refused (YR_PW_*, session/auth.h) */
     bool pw_old;                    /* the one set is from before the present rules */
@@ -137,7 +135,10 @@ typedef struct {
         int admin_last;             /* the last one run, and how it ended: 0 fine, 1 refused, 2 failed */
         int admin_end;
         char admin_err[200];
-        int owner_free_now;         /* the service took it: 1 owner_free, 2 not (the UI thread puts it in A.owner_free) */
+        unsigned tools_want;       /* ADMIN_TOOLS: what to open, and how far the ports go */
+        bool lan_want;
+        yr_access_conf svc_acc;    /* the service's own (over its pipe): what the page shows */
+        bool svc_acc_known;
         bool svc_installed;         /* found: the service is installed (the UI thread follows it: A.by_service) */
     } W;
     uv_mutex_t host_lock;           /* A.host while the worker reads its node (app_hosting_set takes it to close) */
@@ -167,6 +168,7 @@ int app_conn_add_display(int i, int display); /* that computer's other display i
 void app_front_set(int i);                    /* -1: none in front */
 void app_password_set(const char *pw);        /* this computer's access password (A.pw_bad: refused, why) */
 void app_password_clear(void);
+void app_tools_set(unsigned tools, bool fwd_lan);   /* the remote tools opened here (YR_PERM_TOOLS bits; off by default) */
 void app_owner_free_set(bool on);             /* my account's devices need no access password (off by default) */
 void app_key_renew(void);                     /* a new direct key: the old stops working at once */
 void app_recent_save(void);
@@ -188,7 +190,7 @@ void app_logout(void);
 void app_link_login(void);                     /* the browser login: the worker gets a page, polls, logs in with its claim */
 void app_trust_forget(int i);
 enum { ADMIN_INSTALL = 1, ADMIN_UNINSTALL = 2, ADMIN_PASSWORD = 4, ADMIN_PLATFORM = 8,
-       ADMIN_OWNER_FREE = 16, ADMIN_OWNER_PW = 32 };   /* my account's devices: no access password; the password too */
+       ADMIN_OWNER_FREE = 16, ADMIN_OWNER_PW = 32, ADMIN_TOOLS = 64 };   /* my account's devices: no access password; the password too */
 void app_admin(unsigned what);                 /* the worker runs this program as an administrator for these (ADMIN_*) */
 void app_service_follow(void);                 /* the UI thread, each frame: A.by_service after the worker's look */
 void app_saved_note(int slot);               /* the UI thread: c went live; its password remembered when asked */

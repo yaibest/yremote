@@ -163,9 +163,9 @@ int lab_host(const lab_opts *o) {
     yb_snprintf(logp, sizeof logp, "%s/sessions.log", o->dir);
     c.log_path = logp;
     if (o->password) {
-        c.has_password = true;
-        yr_random(c.pw_salt, sizeof c.pw_salt);
-        yr_pw_key(o->password, strlen(o->password), c.pw_salt, c.pw_key);
+        c.access.has_password = true;
+        yr_random(c.access.pw_salt, sizeof c.access.pw_salt);
+        yr_pw_key(o->password, strlen(o->password), c.access.pw_salt, c.access.pw_key);
     }
     static char limits[1100];
     yb_snprintf(limits, sizeof limits, "%s/access-limits", o->dir);
@@ -208,6 +208,7 @@ int lab_host(const lab_opts *o) {
     } else fprintf(stderr, "lab host: %s %dx%d @%d, listening on udp %d\n", c.source->start ? o->src : "", o->w, o->h, o->fps, o->port);
     uint64_t t0 = yr_now_us(), last = t0, lb = 0, lf = 0;
     uint32_t sent_id = 0;
+    const char *revoke = o->revoke;
 #ifndef _WIN32
     signal(SIGTERM, host_on_term);
 #endif
@@ -223,6 +224,15 @@ int lab_host(const lab_opts *o) {
             if (sent_id) fprintf(stderr, "lab host: sending %s\n", o->send);
         }
         uint64_t now = yr_now_us();
+        double at;
+        unsigned mask;
+        if (revoke && *revoke && sscanf(revoke, "%lf:%u", &at, &mask) == 2 && now - t0 >= (uint64_t)(at * 1e6)) {
+            for (int i = 0; i < YR_HOST_CONNS; i++) yr_host_revoke(h, i, mask);
+            printf("lab host: took back %#x at %llu inputs\n", mask, (unsigned long long)inputs_got);
+            fflush(stdout);
+            revoke = strchr(revoke, ',');
+            if (revoke) revoke++;
+        }
         if (now - last >= 2000000u || stopping) {
             yr_host_stats s;
             yr_host_stats_get(h, &s);
@@ -329,6 +339,12 @@ static void on_state(void *u, int st, const char *why) {
     fprintf(stderr, "lab view: state %d %s\n", st, why ? why : "");
 }
 
+static void on_perms(void *u, unsigned grant) {
+    (void)u;
+    printf("lab view: granted %#x\n", grant);
+    fflush(stdout);
+}
+
 static int cmpf(const void *a, const void *b) {
     float x = *(const float *)a, y = *(const float *)b;
     return x < y ? -1 : x > y;
@@ -373,6 +389,7 @@ int lab_view(const lab_opts *o) {
     c.hooks.displays = on_displays;
     c.hooks.picture = on_picture;
     c.hooks.state = on_state;
+    c.hooks.perms = on_perms;
     VS.total = yb_calloc(SAMPLES, sizeof(float));
     VS.decode = yb_calloc(SAMPLES, sizeof(float));
     VS.frame = yb_calloc(SAMPLES, sizeof(uint32_t));
@@ -474,8 +491,8 @@ int lab_view(const lab_opts *o) {
         static uint32_t file_id;
         if (o->send && t_live && !file_id && now - t_live > 500000u) {   /* (the files channel opens with the answer) */
             file_id = yr_viewer_send_file(v, o->send);
-            if (!file_id) fprintf(stderr, "lab view: cannot send %s (no files channel?)\n", o->send);
-            else file_id = file_id ? file_id : 1;
+            static bool said;
+            if (!file_id && !said) { said = true; fprintf(stderr, "lab view: cannot send %s (no files channel?)\n", o->send); }
         }
         static bool again;
         if (o->send && o->send_again > 0 && t_live && !again && now - t_live > (uint64_t)(o->send_again * 1e6)) {
@@ -692,6 +709,7 @@ int main(int argc, char **argv) {
         else if (ARG("--via")) o.via = v;
         else if (ARG("--send")) o.send = v;
         else if (ARG("--wait")) o.wait = atoi(v);
+        else if (ARG("--revoke")) o.revoke = v;
         else if (ARG("--send-again")) o.send_again = atof(v);
         else if (ARG("--area")) { if (sscanf(v, "%dx%d", &o.area_w, &o.area_h) != 2) usage(); }
         else if (ARG("--display-at")) { o.display_at = atof(v); const char *c = strchr(v, ':'); o.display_to = c ? atoi(c + 1) : 1; }

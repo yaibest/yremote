@@ -1201,7 +1201,7 @@ static void me_page(cui_ctx *ui) {
                     }
                 }
                 kit_section(ui, S(STR_sec_unattended)) {
-                    kit_setting_begin_ex(ui, "pw", S(STR_access_pw), &(kit_setting_opts){ .description = A.pw_bad == YR_PW_SHORT ? S(STR_pw_short) : A.pw_bad ? S(STR_pw_common) : A.has_pw && A.pw_old ? S(STR_pw_old) : S(STR_pw_desc) });
+                    kit_setting_begin_ex(ui, "pw", S(STR_access_pw), &(kit_setting_opts){ .description = A.pw_bad == YR_PW_SHORT ? S(STR_pw_short) : A.pw_bad ? S(STR_pw_common) : A.acc.has_password && A.pw_old ? S(STR_pw_old) : S(STR_pw_desc) });
                     if (A.pw_editing) {
                         cui_box(ui, .width = CUI_PX(180)) {
                             int r = kit_input(ui, "new-pw", A.new_pw, sizeof A.new_pw, .placeholder = S(STR_pw_short), .framed = true, .password = true,
@@ -1221,15 +1221,15 @@ static void me_page(cui_ctx *ui) {
                             if (!A.pw_bad) { memset(A.new_pw, 0, sizeof A.new_pw); A.pw_editing = false; }
                         }
                     } else {
-                        status(ui, A.has_pw ? S(STR_pw_is_set) : S(STR_pw_none), A.has_pw ? 1 : 0);
-                        if (kit_button(ui, "pw-change", A.has_pw ? S(STR_change) : S(STR_set), KIT_BUTTON_NEUTRAL, true)) A.pw_editing = true;
-                        if (A.has_pw && kit_button(ui, "pw-clear", S(STR_clear), KIT_BUTTON_GHOST, true)) app_password_clear();
+                        status(ui, A.acc.has_password ? S(STR_pw_is_set) : S(STR_pw_none), A.acc.has_password ? 1 : 0);
+                        if (kit_button(ui, "pw-change", A.acc.has_password ? S(STR_change) : S(STR_set), KIT_BUTTON_NEUTRAL, true)) A.pw_editing = true;
+                        if (A.acc.has_password && kit_button(ui, "pw-clear", S(STR_clear), KIT_BUTTON_GHOST, true)) app_password_clear();
                     }
                     kit_setting_end(ui);
                     admin_note(ui, ADMIN_PASSWORD);
-                    if (A.has_pw && A.platform) {   /* (without a password they come in anyway: they are the owner's) */
+                    if (A.acc.has_password && A.platform) {   /* (without a password they come in anyway: they are the owner's) */
                         kit_setting_begin_ex(ui, "owner-free", S(STR_owner_free), &(kit_setting_opts){ .description = S(STR_owner_free_desc) });
-                        if (kit_switch(ui, "owner-free-sw", A.owner_free) && !admin_busy()) app_owner_free_set(!A.owner_free);
+                        if (kit_switch(ui, "owner-free-sw", A.acc.owner_free) && !admin_busy()) app_owner_free_set(!A.acc.owner_free);
                         kit_setting_end(ui);
                         admin_note(ui, ADMIN_OWNER_FREE | ADMIN_OWNER_PW);
                     }
@@ -1245,6 +1245,35 @@ static void me_page(cui_ctx *ui) {
                             app_admin(ADMIN_INSTALL);
                         kit_setting_end(ui);
                     }
+                }
+                kit_section(ui, S(STR_sec_tools)) {   /* (security.md "权限分项": off at first, never for one let in by the box) */
+                    static const struct { unsigned bit; const char *id; str_id name, desc; } tr[] = {
+                        { YR_PERM_FS, "tool-fs", STR_tool_fs, STR_tool_fs_d }, { YR_PERM_TERM, "tool-term", STR_tool_term, STR_tool_term_d },
+                        { YR_PERM_FWD, "tool-fwd", STR_tool_fwd, STR_tool_fwd_d }, { YR_PERM_PRIVACY, "tool-privacy", STR_tool_privacy, STR_tool_privacy_d },
+                        { YR_PERM_POWER, "tool-power", STR_tool_power, STR_tool_power_d } };
+                    bool can = !n && !admin_busy();   /* (someone connected could open them by the mouse they were given) */
+                    unsigned have = yr_host_tools();
+                    for (size_t i = 0; i < sizeof tr / sizeof tr[0]; i++) {
+                        if (!(have & tr[i].bit)) continue;
+                        bool on = (A.acc.tools & tr[i].bit) != 0;
+                        kit_setting_begin_ex(ui, tr[i].id, S(tr[i].name), &(kit_setting_opts){ .description = S(tr[i].desc) });
+                        if (!can) kit_text(ui, tr[i].bit == YR_PERM_FWD && on ? S(A.acc.fwd_lan ? STR_fwd_lan : STR_fwd_here) : S(on ? STR_tool_on : STR_fwd_off), .tone = KIT_TONE_DIM, .nowrap = true);
+                        else if (tr[i].bit == YR_PERM_FWD) {
+                            const char *now = S(!on ? STR_fwd_off : A.acc.fwd_lan ? STR_fwd_lan : STR_fwd_here);
+                            cui_box(ui, .width = CUI_PX(180)) kit_select_field(ui, "tool-fwd-f", now) {
+                                if (kit_menu_item(ui, S(STR_fwd_off), .checked = !on)) app_tools_set(A.acc.tools & ~(unsigned)YR_PERM_FWD, false);
+                                if (kit_menu_item(ui, S(STR_fwd_here), .checked = on && !A.acc.fwd_lan)) app_tools_set(A.acc.tools | YR_PERM_FWD, false);
+                                if (kit_menu_item(ui, S(STR_fwd_lan), .checked = on && A.acc.fwd_lan)) app_tools_set(A.acc.tools | YR_PERM_FWD, true);
+                            }
+                        } else {
+                            char id[32];
+                            yb_snprintf(id, sizeof id, "%s-sw", tr[i].id);
+                            if (kit_switch(ui, id, on)) app_tools_set(A.acc.tools ^ tr[i].bit, A.acc.fwd_lan);
+                        }
+                        kit_setting_end(ui);
+                    }
+                    admin_note(ui, ADMIN_TOOLS);
+                    kit_section_note(ui, S(n ? STR_tools_busy : STR_tools_note));
                 }
                 kit_section(ui, S(STR_sec_keys)) {   /* (the key mapping: a preset, then the person's own keys first) */
                     static const str_id kn[YR_KM_PRESETS] = { STR_km_physical, STR_km_auto, STR_km_ctrl_cmd, STR_km_alt_cmd };

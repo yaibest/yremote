@@ -129,18 +129,7 @@ static void data_dir(void) {
         fclose(f);
     }
     yb_snprintf(A.log_path, sizeof A.log_path, "%s/sessions.log", A.dir);
-    yb_snprintf(p, sizeof p, "%s/owner-no-password", A.dir);
-    A.owner_free = yr_exists(p) != 0;
-    yb_snprintf(p, sizeof p, "%s/access", A.dir);
-    f = yr_fopen(p, "rb");
-    if (f) {
-        char hex[2 * (YR_SALT + YR_PWKEY) + 4] = "";
-        size_t n = fread(hex, 1, sizeof hex - 1, f);
-        fclose(f);
-        A.has_pw = n >= 2 * (YR_SALT + YR_PWKEY) && yr_hex_get(hex, 2 * YR_SALT, A.pw_salt, YR_SALT) &&
-                   yr_hex_get(hex + 2 * YR_SALT, 2 * YR_PWKEY, A.pw_key, YR_PWKEY);
-        A.pw_old = A.has_pw && strcmp(hex + 2 * (YR_SALT + YR_PWKEY), " 2") != 0;
-    }
+    yr_conf_access_load(A.dir, &A.acc, &A.pw_old);
     if (strlen(A.key) < 12) key_make();
     plat_meta();
     {
@@ -268,10 +257,7 @@ void app_hosting_set(bool on) {
         c.hooks.inject = host_inject;
         c.hooks.clip = clip_came;
         c.hooks.file = host_file;
-        c.has_password = A.has_pw;
-        c.owner_free = A.owner_free;
-        memcpy(c.pw_salt, A.pw_salt, sizeof c.pw_salt);
-        memcpy(c.pw_key, A.pw_key, sizeof c.pw_key);
+        c.access = A.acc;
         c.log_path = A.log_path;
         static char limits[1100];
         yb_snprintf(limits, sizeof limits, "%s/access-limits", A.dir);
@@ -417,7 +403,7 @@ void app_connect(void) {
     if (A.access[0]) yb_snprintf(access, sizeof access, "%s", A.access);
     else app_secret_get(app_pw_name(A.target), access, sizeof access);
     vc.access_password = access[0] ? access : NULL;
-    vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
+    vc.want = YR_PERM_ALL | YR_PERM_TOOLS;   /* (the host gives what it is set to: security.md) */
     vc.play_audio = true;
     bool remember = A.remember && A.access[0], save_card = A.save_card_now;
     bool remember_key = colon && A.remember_key && A.secret[0];
@@ -468,13 +454,8 @@ static void hosting_restart(void) {   /* (what it was started with changed: star
 void app_password_set(const char *pw) {
     A.pw_bad = yr_pw_weak(pw, strlen(pw));
     if (A.pw_bad) return;
-    yr_conf pc;
-    memset(&pc, 0, sizeof pc);
-    if (yr_conf_set_password(A.dir, pw, strlen(pw), &pc)) {
-        memcpy(A.pw_salt, pc.pw_salt, sizeof A.pw_salt);
-        memcpy(A.pw_key, pc.pw_key, sizeof A.pw_key);
-        A.has_pw = true;
-        A.pw_old = false;
+    if (yr_conf_set_password(A.dir, pw, strlen(pw), NULL)) {
+        yr_conf_access_load(A.dir, &A.acc, &A.pw_old);
         if (A.by_service) app_admin(ADMIN_PASSWORD);
     }
     hosting_restart();
@@ -484,9 +465,7 @@ void app_password_clear(void) {
     char p[1100];
     yb_snprintf(p, sizeof p, "%s/access", A.dir);
     yr_remove(p);
-    A.has_pw = false;
-    memset(A.pw_salt, 0, sizeof A.pw_salt);
-    memset(A.pw_key, 0, sizeof A.pw_key);
+    yr_conf_access_load(A.dir, &A.acc, &A.pw_old);
     if (A.by_service) app_admin(ADMIN_PASSWORD);
     hosting_restart();
 }
@@ -494,8 +473,23 @@ void app_password_clear(void) {
 void app_owner_free_set(bool on) {
     if (A.by_service) { app_admin(on ? ADMIN_OWNER_FREE : ADMIN_OWNER_PW); return; }   /* (app_service_follow: once it is done) */
     if (!yr_conf_set_owner_free(A.dir, on)) return;
-    A.owner_free = on;
+    A.acc.owner_free = on;
     hosting_restart();
+}
+
+void app_tools_set(unsigned tools, bool fwd_lan) {
+    if (A.by_service) {   /* (an administrator's: app_service_follow shows it once the service says so) */
+        uv_mutex_lock(&A.prompt_lock);
+        A.W.tools_want = tools;
+        A.W.lan_want = fwd_lan;
+        uv_mutex_unlock(&A.prompt_lock);
+        app_admin(ADMIN_TOOLS);
+        return;
+    }
+    if (!yr_conf_set_tools(A.dir, tools, fwd_lan)) return;
+    A.acc.tools = tools;
+    A.acc.fwd_lan = fwd_lan;
+    if (A.host) yr_host_set_access(A.host, &A.acc);   /* (from the next connection on: nobody is here, the page saw to it) */
 }
 
 static void key_make(void) {
@@ -1001,9 +995,13 @@ static void admin_work(void) {
     unsigned want = A.W.admin_want;
     int job = want & ADMIN_INSTALL ? ADMIN_INSTALL : want & ADMIN_UNINSTALL ? ADMIN_UNINSTALL
             : want & ADMIN_PASSWORD ? ADMIN_PASSWORD : want & ADMIN_PLATFORM ? ADMIN_PLATFORM
-            : want & ADMIN_OWNER_FREE ? ADMIN_OWNER_FREE : want & ADMIN_OWNER_PW ? ADMIN_OWNER_PW : 0;
+            : want & ADMIN_OWNER_FREE ? ADMIN_OWNER_FREE : want & ADMIN_OWNER_PW ? ADMIN_OWNER_PW
+            : want & ADMIN_TOOLS ? ADMIN_TOOLS : 0;
     A.W.admin_want &= ~(unsigned)job;
     A.W.admin_running = job;
+    char tools[YR_TOOLS_TEXT];
+    yr_tools_text(A.W.tools_want, A.W.lan_want, tools);
+    for (char *q = tools; *q; q++) if (*q == ' ') *q = ',';   /* (one argument) */
     uv_mutex_unlock(&A.prompt_lock);
     if (job) {
         yb_wake_ui();
@@ -1017,13 +1015,13 @@ static void admin_work(void) {
         if (job == ADMIN_PASSWORD) { args[n++] = "--take-password"; args[n++] = A.dir; take_hash("access", hash); args[n++] = hash; }
         if (job == ADMIN_PLATFORM) { args[n++] = "--take-platform"; args[n++] = A.dir; take_hash("platform.json", hash); args[n++] = hash; }
         if (job == ADMIN_OWNER_FREE || job == ADMIN_OWNER_PW) { args[n++] = "--owner-password"; args[n++] = job == ADMIN_OWNER_PW ? "on" : "off"; }
+        if (job == ADMIN_TOOLS) { args[n++] = "--remote-tools"; args[n++] = tools[0] ? tools : "none"; }
         if (yr_self_path(self, sizeof self)) code = yr_run_admin(self, args, n, err, sizeof err);
         else yb_snprintf(err, sizeof err, "this program's path");
         uv_mutex_lock(&A.prompt_lock);
         A.W.admin_running = 0;
         A.W.admin_last = job;
         A.W.admin_end = code == 0 ? 0 : code < 0 && !strcmp(err, "canceled") ? 1 : 2;
-        if (code == 0 && (job == ADMIN_OWNER_FREE || job == ADMIN_OWNER_PW)) A.W.owner_free_now = job == ADMIN_OWNER_FREE ? 1 : 2;
         if (code > 0 && !err[0]) yb_snprintf(err, sizeof err, "#%d", code);
         yb_snprintf(A.W.admin_err, sizeof A.W.admin_err, "%s", code == 0 ? "" : err);
         uv_mutex_unlock(&A.prompt_lock);
@@ -1040,9 +1038,12 @@ static void admin_work(void) {
         yr_node_close(A.svc);
         A.svc = NULL;
     }
+    yr_access_conf sa;
+    bool known = A.svc && yr_node_pipe_conf(A.svc, &sa);   /* (told when the pipe opens: a changed service starts again) */
     uv_mutex_unlock(&A.host_lock);
     uv_mutex_lock(&A.prompt_lock);
-    bool changed = A.W.svc_installed != inst || job;
+    bool changed = A.W.svc_installed != inst || job || (known && memcmp(&sa, &A.W.svc_acc, sizeof sa));
+    if (known) { A.W.svc_acc = sa; A.W.svc_acc_known = true; }
     A.W.svc_installed = inst;
     uv_mutex_unlock(&A.prompt_lock);
     if (changed) yb_wake_ui();
@@ -1060,10 +1061,8 @@ void app_admin(unsigned what) {
 void app_service_follow(void) {
     uv_mutex_lock(&A.prompt_lock);
     bool inst = A.W.svc_installed;
-    int of = A.W.owner_free_now;
-    A.W.owner_free_now = 0;
+    if (inst && A.W.svc_acc_known) { A.acc.owner_free = A.W.svc_acc.owner_free; A.acc.tools = A.W.svc_acc.tools; A.acc.fwd_lan = A.W.svc_acc.fwd_lan; }
     uv_mutex_unlock(&A.prompt_lock);
-    if (of) { A.owner_free = of == 1; yr_conf_set_owner_free(A.dir, A.owner_free); }   /* (this folder's copy: what the page shows) */
     if (inst == A.by_service) return;
     A.by_service = inst;
     if (inst && A.hosting) app_hosting_set(false);   /* (the service hosts now: the window's own host would be a second) */
@@ -1471,6 +1470,15 @@ static int service_command(int argc, char **argv) {
         if (!on && strcmp(argv[2], "off")) { fprintf(stderr, "yremote: --owner-password on|off\n"); return 1; }
         if (!yr_svc_installed(SVC_NAME)) { fprintf(stderr, "yremote: no service\n"); return 1; }
         if (!yr_conf_set_owner_free(dir, !on)) { fprintf(stderr, "yremote: cannot write %s (an administrator?)\n", dir); return 1; }
+        if (!yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
+        return 0;
+    }
+    if (!strcmp(cmd, "--remote-tools") && argc > 2) {   /* what a viewer with the access password (or my account's) may use: fs,term,fwd|fwd-lan,privacy,power or none */
+        unsigned tools = 0;
+        bool lan = false;
+        if (strcmp(argv[2], "none") && !yr_tools_parse(argv[2], &tools, &lan)) { fprintf(stderr, "yremote: --remote-tools none | fs,term,fwd,fwd-lan,privacy,power\n"); return 1; }
+        if (!yr_svc_installed(SVC_NAME)) { fprintf(stderr, "yremote: no service\n"); return 1; }
+        if (!yr_conf_set_tools(dir, tools, lan)) { fprintf(stderr, "yremote: cannot write %s (an administrator?)\n", dir); return 1; }
         if (!yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
         return 0;
     }
