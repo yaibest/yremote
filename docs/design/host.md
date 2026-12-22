@@ -25,6 +25,7 @@ yremote --agent（SYSTEM 身份，但在用户的会话里）
 ```
 
 - 会话进程用 SYSTEM 身份是为了能进 Winlogon 桌面（登录、UAC 的安全桌面）。它不解析网络来的东西：网络来的字节只到服务，服务转给它的只有已经解析、校验过的输入事件。
+- **用户进程**（设计，第 13 批）：`yremote --user-host`，会话进程用登录用户的令牌起，文件、终端、端口映射、剪贴板的图片和文件都在里面做；会话进程只按权限转字节，不解析（[`tools.md`](tools.md)）。
 - 会话进程崩溃：服务 1 s 后重起，60 s 内第 3 次就不再起，并在控制端显示原因（照 ycode 的主机辅助进程）。
 - 没装服务的“临时模式”（像 UU 的“免安装”）：程序以当前用户身份直接当被控端，不能进登录界面和 UAC，退出就没了。第 4 批先做这个，第 5 批再做服务。
 - 待验证：WGC 和 Desktop Duplication 在登录界面、UAC、锁屏、多显卡、远程桌面会话（RDP 连着时）下各自的行为；SendSAS 的组策略默认值。
@@ -60,6 +61,7 @@ LaunchAgent（登录窗口，LimitLoadToSessionType = LoginWindow）：yremote -
 
 - Windows：服务 `yremote`，自动启动（延迟启动）；安装包装服务、卸载删服务。
 - macOS：`/Library/LaunchDaemons/best.yai.yremote.service.plist`、`/Library/LaunchAgents/best.yai.yremote.agent.plist`。bundle id 是 `best.yai.yremote`（12-19 定，和 ycode 手机应用的写法一致）。
+- 装服务时程序先拷到只有管理员能改写的位置再登记（`security.md` 的“以谁的身份做事”；设计，第 13 批 S1）。
 - 更新：照 ycode 的应用内更新（minisign 签的清单）；更新服务时先断开会话、告诉控制端“对方在更新，稍后重连”。
 
 ## 数据目录

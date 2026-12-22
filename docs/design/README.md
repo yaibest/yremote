@@ -37,6 +37,9 @@
 | 控制画面是主窗口里的全屏内容页（和 ycode 的会话页一样：左边侧栏、右边内容），不单开窗口；内容区顶上是标签页（一台设备的一块屏一个标签，以后的终端、文件也是标签），12-21 由“不用标签”改成用标签 | 12-19、12-21 | [`app.md`](app.md) |
 | 中转速率的参考数字：中转档 12 Mbit/s（1080p60 清楚），保底 3 Mbit/s；套餐的具体数字在平台上配 | 12-19 | [`platform.md`](platform.md) |
 | 接进 ycode：第一版发出以后再做；YRemote 拆成独立的库 `yaibest/libyremote`；被控端是 ycode 里的 `--desk-agent`（Windows 可选装 SYSTEM 服务），控制端在 ycode 的标签页里；两边各开 `yremote` 型号的节点，经 ycode 的连接交一次性凭据；SSH 和 Linux 的环境不做 | 12-22 | [`embed.md`](embed.md) |
+| 常规功能补齐（第 13 批）：文件、剪贴板文件、终端、端口映射都在登录用户身份的单独进程里做；每项一个新权限、默认关；只给凭访问密码或账号进来的 | 12-23 | [`tools.md`](tools.md)、[`security.md`](security.md) |
+| 设了访问密码，同账号的设备也要输（可在被控端本机关掉）；密码验证改成 CPace，不留旧协议 | 12-23 | [`security.md`](security.md) |
+| 安全审查的“高”没修完，不发公开版本、不加新功能 | 12-23 | [`../security-review-2.md`](../security-review-2.md) |
 
 ## 文件
 
@@ -48,6 +51,7 @@
 | [`input.md`](input.md) | 光标、鼠标、键盘（扫描码和文字）、快捷键直通、剪贴板 |
 | [`host.md`](host.md) | 被控端：Windows 的服务和会话进程、macOS 的守护进程和代理、权限、开机自启 |
 | [`security.md`](security.md) | 有人值守和无人值守、确认、权限分项、被控标志、记录、威胁模型 |
+| [`tools.md`](tools.md) | 文件（双栏）、终端、端口映射、防窥、虚拟屏、电源和录像；用户进程 |
 | [`platform.md`](platform.md) | 平台要加的：型号 `yremote`、套餐和中转速率、设备的远控属性 |
 | [`app.md`](app.md) | 程序壳：设备列表、连接、控制窗口、托盘、设置；CUI 要加的东西 |
 | [`device-home.md`](device-home.md) | 设计提案：设备卡片、本地保存、在线状态和一键重连 |
@@ -58,5 +62,6 @@
 - 局域网的极致档（JPEG XS、无损变化区域）。
 - AV1 硬件编码（M4 没有；以后在 Windows 新显卡上再看）。
 - VideoToolbox 没有公开的属性（分片、帧内刷新）：Apple 公开前不进代码。
-- 隐私屏、手机控制端、Linux 被控端：在计划的最后一批，先不设计细节。
+- 手机控制端、Linux 被控端：在计划的最后一批，先不设计细节。
+- 端口映射的反向、SOCKS、UDP；macOS 虚拟屏；远程打印、USB、手柄（[`tools.md`](tools.md)）。
 - 接进 ycode 时：SSH 和 Linux 的环境、和 ycode 共用 libnpf 节点、YRemote 独立版去控 ycode 的环境（[`embed.md`](embed.md)）。

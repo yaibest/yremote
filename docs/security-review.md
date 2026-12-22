@@ -1,6 +1,6 @@
 # 安全审查：被控端和服务（第 5 批步 7，2026-12-19）
 
-[设计：安全](design/security.md) · [服务](service.md)
+[设计：安全](design/security.md) · [服务](service.md) · 后来的审查：[第二次](security-review-2.md)（2026-12-23）
 
 对照 `design/security.md` 的威胁模型，把被控端（临时模式和服务）能被外面碰到的地方逐个列出来：谁能送进来什么、谁解析、上限、fuzz。发现的问题当场修了的写“已修”，没修的写在最后。
 
