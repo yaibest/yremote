@@ -26,6 +26,16 @@ sleep 1.5
 out=$(view 4); echo "$out"
 echo "$out" | grep -qE "summary: [a-z0-9-]+, [1-9][0-9]* frames in, [1-9]" || { echo "service-check: no pictures after the session process restarted"; status=1; }
 grep -c "session process ended" "$S/service.log" | grep -q 1 || { echo "service-check: the restart was not seen"; status=1; }
+# a new direct key (conf.h yr_conf_rekey_ask, as the granted host's "rekey" does): the service up again with it, in place
+: > "$S/d/rekey"
+for i in $(seq 100); do [ "$(grep -c 'service: up' "$S/service.log")" -ge 2 ] && break; sleep 0.1; done
+key=$(cat "$S/d/direct-key")
+[ "$key" != yremote-lab-svc ] && [ ${#key} -ge 12 ] && [ ! -e "$S/d/rekey" ] || { echo "service-check: no new direct key"; status=1; }
+sleep 1
+out=$(view 3)
+echo "$out" | grep -qE "summary: [a-z0-9-]+, [1-9][0-9]* frames in" && { echo "service-check: the old key still gets in"; status=1; }
+out=$("$B/yremote-lab" view --connect 127.0.0.1:$PORT --key "$key" --seconds 4 --dir "$S/v" --same-clock 2>&1 | grep -E "summary|captured->decoded"); echo "$out"
+echo "$out" | grep -qE "summary: [a-z0-9-]+, [1-9][0-9]* frames in, [1-9]" || { echo "service-check: no pictures with the new key"; status=1; }
 # a viewer through the service's instance (the windows' pipe) to another host
 "$B/yremote-lab" host --port 7212 --key yremote-lab-svc2 --seconds 15 --dir "$S/h2" > "$S/h2.log" 2>&1 &
 HP=$!
