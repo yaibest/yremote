@@ -60,6 +60,8 @@ static void node_common(const lab_opts *o, yr_node_cfg *nc, uint8_t psk[32], cha
     nc->data_dir = o->dir;
     nc->relays_only = o->relays_only;
     nc->app_name = "yremote-lab";
+    nc->serial_tag = "lab";   /* (a host on the platform: a number of the lab's, never this computer's YRemote's) */
+    nc->serial_test = true;
     yr_node_psk_from(o->key, psk);
     *platform = NULL;
     if (o->platform) {

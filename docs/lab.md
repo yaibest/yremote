@@ -130,7 +130,7 @@ Media Foundation 的硬件编码器（Intel 的 QSV 在它后面）、系统的�
 | Mac 的窗口 → 102windev 的服务（编号 161762477 + 临时码 + 访问密码） | P2P，RTT 11 ms，真实桌面 |
 | 浏览器登录 | 被控端的窗口、控制端的窗口各批准一次（平台的 admin），被控端成了账号的设备，控制端的“我的设备”里出现它（在线） |
 
-- 同一台机器换一个新身份注册会被拒（`rate_limited: the old identity was online moments ago`）：平台按硬件认出是同一台，旧身份离线 5 分钟后才给原编号；正常使用一台机器只有一个身份，测试时复用实验台的身份目录。
+- 同一台机器换一个新身份注册会被拒（`rate_limited: the old identity was online moments ago`）：平台按序列号认出是同一台，旧身份离线 5 分钟后就把**原编号转给新身份**，旧身份再登录被拒（`unauthenticated`）。2026-12-22 因此丢过一次本机 YRemote 的编号（测试的新目录拿走了它）。现在测试自动隔离（`session/node.c`）：设了 `YREMOTE_DATA_DIR` 的运行和实验台的被控端用测试序列号和假的硬件指纹，拿到自己的编号（实测 694844813），也不占这台机器每小时 5 次的注册额度；`YREMOTE_NPF_SERIAL` 仍可指定。
 - 这台 Mac 上新编的 YRemote.app 没有屏幕录制权限（`CGPreflightScreenCaptureAccess` 说有，ScreenCaptureKit 说没有）：被控端现在马上回 `{"why":"screen"}`，控制端显示“对方的电脑还没给 YRemote 屏幕录制权限”。
 
 ## 还没做的实验

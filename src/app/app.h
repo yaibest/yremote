@@ -127,6 +127,8 @@ typedef struct {
         /* found, each second: this computer on the platform (the window's host, or the service's) */
         uint64_t number, account;
         bool online;
+        int refused;                /* YR_REFUSED_*: why the platform will not have this computer now (not online) */
+        char refused_why[96];       /* libnpf's words for it */
         char code[160];
         /* the account (plans/08 Y3, Y4): the window's account node is the worker's own */
         char *plat_copy;            /* the platform's config for it (a copy, given at each change; NULL: none) */
@@ -195,6 +197,7 @@ void app_password_clear(void);
 void app_key_renew(void);                     /* a new direct key: the old stops working at once */
 void app_recent_save(void);
 void app_cards_save(void);
+bool app_host_reenroll(void);                 /* this computer enrols again (its number back from another key) */
 void app_local_clear(void);                   /* the recent list, the cards and their notes gone (not the credentials) */
 int app_credentials_clear(void);              /* the direct keys and access passwords remembered here gone: how many */                    /* A.cards into <data>/devices.json (not in a demo) */
 void app_demo_init(void);                      /* demo.c (YREMOTE_DEMO): made-up devices, cards and sessions */

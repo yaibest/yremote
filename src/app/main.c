@@ -747,6 +747,30 @@ void app_key_renew(void) {
     hosting_restart();   /* (the node's key comes from it: viewers with the old one cannot get in) */
 }
 
+/* this computer's number taken by another key (the platform gives a computer's number to its newest key): the host
+ * stopped, its number's file put aside (node.json.old), started again: it enrols with its own key and gets the number
+ * back. The window's host only (the service's is its own). false when there is nothing to do it to */
+bool app_host_reenroll(void) {
+    if (A.by_service || !A.plat_has_cred || !A.plat_id[0]) return false;
+    bool was = A.hosting;
+    app_hosting_set(false);
+    static const char *const files[] = { "node.json", "node.json.bak" };
+    for (int i = 0; i < 2; i++) {
+        char from[1200], to[1210];
+        yb_snprintf(from, sizeof from, "%s/host-%s/%s", A.dir, A.plat_id, files[i]);
+        yb_snprintf(to, sizeof to, "%s.old", from);
+        if (yr_exists(from)) { yr_remove(to); yr_rename(from, to); }
+    }
+    uv_mutex_lock(&A.prompt_lock);
+    A.W.refused = YR_REFUSED_NONE;
+    A.W.refused_why[0] = 0;
+    A.W.number = 0;
+    uv_mutex_unlock(&A.prompt_lock);
+    (void)was;
+    app_hosting_set(true);
+    return true;
+}
+
 void app_cards_save(void) {
     if (A.demo) return;
     static char json[CARDS_FILE_MAX];
@@ -1254,7 +1278,8 @@ static void work_run(void *arg) {
         /* this computer on the platform: the service's instance, or the window's host */
         uint64_t num = 0, acct = 0;
         bool online = false;
-        char code[160] = "";
+        char code[160] = "", refused_why[96] = "";
+        int refused = YR_REFUSED_NONE;
         uv_mutex_lock(&A.host_lock);
         yr_node *nd = A.svc ? A.svc : A.host && A.plat_has_cred ? yr_host_node(A.host) : NULL;
         static bool renew_later;   /* (the worker's: asked before the host's node was there, done once it is) */
@@ -1270,10 +1295,13 @@ static void work_run(void *arg) {
             num = yr_node_number(nd, &online);
             acct = yr_node_account(nd);
             if (num) yr_node_pairing_get(nd, code, sizeof code);
+            if (!online) refused = yr_node_refused(nd, refused_why, sizeof refused_why);   /* (libnpf's status: only while not online) */
         }
         uv_mutex_unlock(&A.host_lock);
         uv_mutex_lock(&A.prompt_lock);
-        bool changed = A.W.number != num || A.W.online != online || A.W.account != acct || strcmp(A.W.code, code);
+        bool changed = A.W.number != num || A.W.online != online || A.W.account != acct || strcmp(A.W.code, code) || A.W.refused != refused;
+        A.W.refused = refused;
+        yb_snprintf(A.W.refused_why, sizeof A.W.refused_why, "%s", refused_why);
         A.W.number = num;
         A.W.online = online;
         A.W.account = acct;

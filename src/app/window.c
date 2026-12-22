@@ -236,11 +236,34 @@ static void me_card(cui_ctx *ui) {
         uv_mutex_lock(&A.prompt_lock);
         uint64_t num = A.W.number;
         bool online = A.W.online;
-        char code[160];
+        char code[160], rwhy[96];
         yb_snprintf(code, sizeof code, "%s", A.W.code);
+        int refused = A.W.refused;
+        yb_snprintf(rwhy, sizeof rwhy, "%s", A.W.refused_why);
         uv_mutex_unlock(&A.prompt_lock);
         bool on_platform = A.plat_has_cred && (A.by_service || A.hosting);
-        if (on_platform && num) {   /* (plans/08 Y2: what the other side types: the number, the code the first time) */
+        static bool reenroll_ask;
+        static int test_ref;   /* (tests: YREMOTE_TEST_REFUSED=key|wait: the card as when refused, nothing asked of the platform) */
+        if (getenv("YREMOTE_TEST_REFUSED")) {
+            on_platform = true;
+            online = false;
+            refused = !strcmp(getenv("YREMOTE_TEST_REFUSED"), "wait") ? YR_REFUSED_ENROLL : YR_REFUSED_KEY;
+            if (refused == YR_REFUSED_ENROLL) yb_snprintf(rwhy, sizeof rwhy, "wait");
+            if (getenv("YREMOTE_TEST_REENROLL_ASK") && test_ref++ == 1) reenroll_ask = true;
+        }
+        if (on_platform && !online && refused == YR_REFUSED_KEY) {   /* (the platform gave the number to another key) */
+            cui_gap(ui, 6);
+            kit_text(ui, S(STR_number_taken), .tone = KIT_TONE_WARNING, .small = true, .fill = true);
+            cui_gap(ui, 4);
+            if (!A.by_service && kit_button(ui, "reenroll", S(STR_reenroll), KIT_BUTTON_TINTED, true)) reenroll_ask = true;
+        } else if (on_platform && refused == YR_REFUSED_ENROLL) {   /* (enrolling, held back: why, it tries again itself) */
+            char t[200];
+            if (!strcmp(rwhy, "wait")) yb_snprintf(t, sizeof t, "%s", S(STR_enroll_wait));
+            else if (!strcmp(rwhy, "rate")) yb_snprintf(t, sizeof t, "%s", S(STR_enroll_rate));
+            else SF(t, sizeof t, STR_enroll_refused, KIT_TS("why", rwhy));
+            cui_gap(ui, 6);
+            kit_text(ui, t, .tone = KIT_TONE_WARNING, .small = true, .fill = true);
+        } else if (on_platform && num) {   /* (plans/08 Y2: what the other side types: the number, the code the first time) */
             char nt[32];
             number_text(num, nt, sizeof nt);
             cui_gap(ui, 6);
@@ -292,6 +315,18 @@ static void me_card(cui_ctx *ui) {
         if (n) SF(line, sizeof line, STR_viewers_n, KIT_TN("n", n));
         else yb_snprintf(line, sizeof line, "%s", S(STR_me_settings));
         if (kit_nav_item(ui, "me-page", line, n ? CUI_ICON_EYE : CUI_ICON_SETTINGS, A.page == PAGE_ME)) A.page = PAGE_ME;
+        if (reenroll_ask) {
+            bool open = true, go = false;
+            kit_dialog(ui, S(STR_reenroll), &open, .width = 400, .description = S(STR_reenroll_d)) {
+                kit_dialog_footer(ui) {
+                    cui_box(ui, .width = CUI_FILL) {}
+                    if (kit_button(ui, "reenroll-no", S(STR_cancel), KIT_BUTTON_GHOST, true)) open = false;
+                    if (kit_button(ui, "reenroll-yes", S(STR_reenroll), KIT_BUTTON_PRIMARY, true)) go = true;
+                }
+            }
+            if (go) app_host_reenroll();
+            if (go || !open) reenroll_ask = false;
+        }
     }
 }
 
@@ -1584,6 +1619,84 @@ static void open_privacy(const char *pane) {
 }
 #endif
 
+/* a one-time code as the platform makes it (its "用码添加"): 12 of 23456789ABCDEFGHJKMNPQRSTUVWXYZ, case, spaces and
+ * dashes forgiven, into "XXXX-XXXX-XXXX"; false when it is not one */
+static bool claim_code(const char *in, char out[15]) {
+    static const char alpha[] = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+    int n = 0;
+    for (const char *p = in; *p; p++) {
+        char c = *p >= 'a' && *p <= 'z' ? (char)(*p - 32) : *p;
+        if (c == ' ' || c == '-' || c == '\t') continue;
+        if (n == 12 || !strchr(alpha, c)) return false;
+        out[n + n / 4] = c;
+        if (n % 4 == 3 && n < 11) out[n + n / 4 + 1] = '-';
+        n++;
+    }
+    out[14] = 0;
+    return n == 12;
+}
+
+/* logging in to the platform's account (not logged in yet): the browser, a one-time code from the platform's page (the
+ * usual way for a computer far away: made there, typed here), or the account's password. One card, a tab each */
+enum { LOGIN_LINK = 0, LOGIN_CODE, LOGIN_PW };
+static void login_card(cui_ctx *ui, bool busy, bool linking, const char *lerr, const char *lurl, const char *lcode,
+                       char *user, size_t user_cap, char *pass, size_t pass_cap) {
+    static int how = LOGIN_LINK;
+    static char claim[40];
+    static int test_how = -1;   /* (tests: YREMOTE_TEST_LOGIN=link|code|pw: that tab shown) */
+    if (test_how < 0) {
+        const char *t = getenv("YREMOTE_TEST_LOGIN");
+        test_how = t && !strcmp(t, "code") ? LOGIN_CODE : t && !strcmp(t, "pw") ? LOGIN_PW : LOGIN_LINK;
+        how = test_how;
+    }
+    cui_column(ui, .width = CUI_FILL, .pad = 14, .gap = 12) {
+        cui_column(ui, .width = CUI_FILL, .gap = 2) {
+            kit_text(ui, S(STR_login_label), .medium = true);
+            kit_text(ui, S(STR_login_desc), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
+        }
+        const char *labels[3] = { S(STR_login_how_link), S(STR_login_how_code), S(STR_pw_login) };
+        kit_segmented(ui, "login-how", labels, 3, &how);
+        /* what is going on: waiting for the browser, logging in, why it failed; else this tab's own words */
+        char wait[160];
+        SF(wait, sizeof wait, STR_link_waiting, KIT_TS("code", lcode));
+        const char *line = lcode[0] && how == LOGIN_LINK ? wait : busy ? S(STR_logging_in) : NULL;
+        int tone = KIT_TONE_MUTED;
+        if (!line && lerr[0]) { line = lerr; tone = KIT_TONE_ERROR; }
+        if (how == LOGIN_LINK) {
+            kit_text(ui, S(STR_login_link_d), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
+            cui_row(ui, .width = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER) {
+                if (!lcode[0] && kit_button(ui, "link-go", S(STR_link_login), KIT_BUTTON_PRIMARY, !linking && !busy)) app_link_login();
+                if (lurl[0] && kit_button(ui, "link-again", S(STR_link_open_again), KIT_BUTTON_NEUTRAL, true)) cui_app_open_url(lurl);
+            }
+        } else if (how == LOGIN_CODE) {
+            kit_text(ui, S(STR_login_code_d), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
+            char code[15];
+            bool valid = claim_code(claim, code);
+            int go = 0;
+            cui_row(ui, .width = CUI_FILL, .max_width = 460, .gap = 8, .align = CUI_ALIGN_CENTER) {
+                cui_box(ui, .width = CUI_FILL)
+                    go = kit_input(ui, "claim", claim, sizeof claim, .placeholder = "XXXX-XXXX-XXXX", .framed = true, .height = 34);
+                if (kit_button(ui, "claim-go", S(STR_login_code_go), KIT_BUTTON_PRIMARY, valid && !busy)) go |= CUI_SUBMITTED;
+            }
+            if ((go & CUI_SUBMITTED) && valid && !busy) {   /* (account_login as "#claim": the code is its password, once) */
+                app_login("#claim", code);
+                memset(claim, 0, sizeof claim);
+            }
+            if (!line && claim[0] && !valid) { line = S(STR_login_code_bad); tone = KIT_TONE_WARNING; }
+        } else {
+            int go = 0;
+            cui_column(ui, .width = CUI_FILL, .max_width = 460, .gap = 8) {
+                go |= kit_input(ui, "login-user", user, user_cap, .placeholder = S(STR_login_field), .framed = true, .height = 34);
+                go |= kit_input(ui, "login-pass", pass, pass_cap, .placeholder = S(STR_password_field), .framed = true, .height = 34, .password = true);
+                cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_END)
+                    if (kit_button(ui, "login-go", S(STR_login), KIT_BUTTON_PRIMARY, user[0] && pass[0] && !busy)) go |= CUI_SUBMITTED;
+            }
+            if ((go & CUI_SUBMITTED) && user[0] && pass[0] && !busy) { app_login(user, pass); memset(pass, 0, pass_cap); }
+        }
+        if (line) kit_text(ui, line, .tone = tone, .small = true, .fill = true);
+    }
+}
+
 static void me_page(cui_ctx *ui) {
     double now = cui_time(ui);
     if (now - A.perms_t > 2 || A.perms_t == 0) {   /* (the system asked every 2 s while shown: cheap, not each frame) */
@@ -1668,29 +1781,7 @@ static void me_page(cui_ctx *ui) {
                     yb_snprintf(lurl, sizeof lurl, "%s", A.W.link_url);
                     yb_snprintf(lcode, sizeof lcode, "%s", A.W.link_code);
                     uv_mutex_unlock(&A.prompt_lock);
-                    static bool pw_form;
-                    if (!acct) {
-                        char wait[160];
-                        SF(wait, sizeof wait, STR_link_waiting, KIT_TS("code", lcode));
-                        kit_setting_begin_ex(ui, "link", S(STR_login_label), &(kit_setting_opts){ .description = lcode[0] ? wait : busy ? S(STR_logging_in) : lerr[0] ? lerr : S(STR_login_desc) });
-                        if (lurl[0] && kit_button(ui, "link-again", S(STR_link_open_again), KIT_BUTTON_GHOST, true)) cui_app_open_url(lurl);
-                        if (!lcode[0] && kit_button(ui, "link-go", S(STR_link_login), KIT_BUTTON_PRIMARY, !linking && !busy)) app_link_login();
-                        kit_setting_end(ui);
-                        if (!pw_form) {
-                            if (kit_link(ui, "pw-login-show", S(STR_pw_login))) pw_form = true;
-                        }
-                    }
-                    if (pw_form && !acct) {
-                        kit_setting_begin_ex(ui, "login", S(STR_pw_login), &(kit_setting_opts){ .description = busy ? S(STR_logging_in) : lerr[0] ? lerr : NULL });
-                        int go = 0;
-                        cui_column(ui, .width = CUI_PX(200), .gap = 6) {
-                            go |= kit_input(ui, "login-user", user, sizeof user, .placeholder = S(STR_login_field), .framed = true);
-                            go |= kit_input(ui, "login-pass", pass, sizeof pass, .placeholder = S(STR_password_field), .framed = true, .password = true);
-                        }
-                        if (kit_button(ui, "login-go", S(STR_login), KIT_BUTTON_PRIMARY, user[0] && pass[0] && !busy)) go |= CUI_SUBMITTED;
-                        if ((go & CUI_SUBMITTED) && user[0] && pass[0] && !busy) { app_login(user, pass); memset(pass, 0, sizeof pass); }
-                        kit_setting_end(ui);
-                    }
+                    if (!acct) login_card(ui, busy, linking, lerr, lurl, lcode, user, sizeof user, pass, sizeof pass);
                 }
                 kit_section(ui, S(STR_sec_accept)) {
                     if (A.by_service) kit_section_note(ui, S(STR_by_service));
