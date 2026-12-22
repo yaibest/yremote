@@ -19,7 +19,8 @@ typedef struct {
     const char *code;                /* view: a share code (pairing), once */
     const char *password;            /* the access password (host: required; view: given) */
     const char *grant;               /* host: one-time grants' tokens (hex, comma separated); view: the one to give */
-    bool grant_only;                 /* host: only grants let a viewer in */
+    bool grant_only;
+    const char *psk;                 /* direct: the key itself (64 hex), over --key's passphrase */                 /* host: only grants let a viewer in */
     const char *src;                 /* host: synth | screen */
     int w, h, fps, motion, seconds, fec;
     bool relays_only, same_clock, input, log_input;

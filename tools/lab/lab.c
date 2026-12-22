@@ -1,7 +1,7 @@
 /* yremote-lab: the batch 1 experiments over the real host and viewer engines.
  *
  *   yremote-lab host  [--port 7200 --key K | --platform cfg.json] [--src synth|screen] [--size 1920x1080] [--fps 60]
- *                     [--grant-only] [--grant T1,T2 (one-time grants, hex)]
+ *                     [--grant-only] [--grant T1,T2 (one-time grants, hex)] [--psk HEX (over --key; view too)]
  *                     [--motion 1] [--fec -1|0|1] [--seconds N] [--dir D] [--relays-only]
  *   yremote-lab view  [--connect 127.0.0.1:7200 --key K | --platform cfg.json --number N [--code C]] [--seconds N]
  *                     [--dir D] [--same-clock] [--relays-only] [--display-at T:N (another display T s after live)] [--area WxH]
@@ -64,6 +64,7 @@ static void node_common(const lab_opts *o, yr_node_cfg *nc, uint8_t psk[32], cha
     nc->serial_tag = "lab";   /* (a host on the platform: a number of the lab's, never this computer's YRemote's) */
     nc->serial_test = true;
     yr_node_psk_from(o->key, psk);
+    if (o->psk && !yr_hex_get(o->psk, strlen(o->psk), psk, 32)) { fprintf(stderr, "lab: --psk: not 64 hex digits\n"); exit(2); }
     *platform = NULL;
     if (o->platform) {
         *platform = read_file(o->platform, plen);
@@ -683,6 +684,7 @@ int main(int argc, char **argv) {
         else if (ARG("--code")) o.code = v;
         else if (ARG("--password")) o.password = v;
         else if (ARG("--grant")) o.grant = v;
+        else if (ARG("--psk")) o.psk = v;
         else if (!strcmp(a, "--grant-only")) o.grant_only = true;
         else if (ARG("--src")) o.src = v;
         else if (ARG("--size")) { if (sscanf(v, "%dx%d", &o.w, &o.h) != 2) usage(); }
