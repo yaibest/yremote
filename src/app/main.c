@@ -26,6 +26,7 @@
 #include "yremote/os/keygrab.h"
 #include "app/app.h"
 #include "app/ident.h"
+#include "yremote/service/user_host.h"
 #include "base/sha256.h"
 #include "yremote/os/capture.h"
 #include "yremote/os/fetch.h"
@@ -85,7 +86,6 @@ void app_copy_text(const char *text) { yr_desk_copy_text(&A.desk, text); }
 
 /* the desk's clipboard, also this computer's viewers' (YRemote's host side) */
 static void desk_clip_out(void *u, const char *text, size_t len) { (void)u; if (A.host) yr_host_clip(A.host, text, len); }
-static void desk_clip_out_file(void *u, const char *path, uint16_t flags) { (void)u; if (A.host) yr_host_send_clip(A.host, path, flags); }
 static void clip_came(void *u, const char *text, size_t len) { (void)u; yr_desk_clip_text(&A.desk, text, len); }
 
 /* ---- the data folder, the key ---- */
@@ -223,7 +223,7 @@ static unsigned host_trusted(void *u, const char *peer) {
 
 static void host_file(void *u, const yr_xfer_ev *e) {
     (void)u;
-    if (yr_desk_clip_file(&A.desk, e) && (e->flags & YR_FILE_CLIP_IMAGE)) return;   /* (an image: no file line) */
+    if (e->flags & YR_FILE_CLIP_IMAGE) return;   /* (an image: no file line; the user's process put it on the clipboard) */
     uv_mutex_lock(&A.prompt_lock);
     file_text(A.host_file, sizeof A.host_file, e);
     uv_mutex_unlock(&A.prompt_lock);
@@ -393,7 +393,6 @@ void app_desk_init(void) {
     h.rename = desk_rename;
     h.home = desk_home;
     h.clip_out = desk_clip_out;
-    h.clip_out_file = desk_clip_out_file;
     h.clip_dir = A.dir;
     h.key_first = km_key;
     h.grab_wanted = km_grab;
@@ -1395,6 +1394,7 @@ static int service_command(int argc, char **argv) {
         if (yr_svc_dispatch(SVC_NAME, svc_run, yr_service_stop)) return 0;   /* (Windows: run by the service manager) */
         return svc_run();
     }
+    if (!strcmp(cmd, "--user-host")) return yr_user_host_main(argc, argv);
     if (!strcmp(cmd, "--agent")) {
         const char *d = arg_after(argc, argv, "--dir");
         const char *p = arg_after(argc, argv, "--pipe");
@@ -1541,7 +1541,7 @@ static int service_command(int argc, char **argv) {
 /* a windowed program: a command typed in a console (--status, --install-service) prints into that console; one run with
  * its output already given somewhere (the installer's nsExec, a pipe) keeps it there. The window and the service: none */
 static void console_for_commands(int argc, char **argv) {
-    if (argc < 2 || !strcmp(argv[1], "--service") || !strcmp(argv[1], "--agent")) return;
+    if (argc < 2 || !strcmp(argv[1], "--service") || !strcmp(argv[1], "--agent") || !strcmp(argv[1], "--user-host")) return;
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     if (out && out != INVALID_HANDLE_VALUE) return;
     if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;

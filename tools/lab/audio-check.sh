@@ -3,6 +3,7 @@
 # be the tone's (0.212 for two sines at 0.3), the packets must keep coming (50 a second), the latency stay low.
 # Usage: tools/lab/audio-check.sh [build dir]
 set -u
+export YREMOTE_NO_CLIP=1   # (the person's clipboard left alone)
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 B=${1:-$ROOT/build-rel}
 L="$B/yremote-lab"

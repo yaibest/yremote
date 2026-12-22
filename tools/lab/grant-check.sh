@@ -3,6 +3,7 @@
 # only takes grants lets in the viewer with its token, refuses the same token again, a viewer with none, and one with a
 # token it was never given. Usage: tools/lab/grant-check.sh [build dir]
 set -u
+export YREMOTE_NO_CLIP=1   # (the person's clipboard left alone)
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 B=${1:-$ROOT/build-rel}
 S=${LAB_TMP:-$(mktemp -d)}/grant

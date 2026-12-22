@@ -2,6 +2,7 @@
 # Files over a relay-like path (netem: 30 ms, 30 Mbit/s): a 20 MB file sent while the picture runs, cut after 3 s (the
 # viewer quits), sent again (resumed: the host keeps the part), the copy compared. Usage: tools/lab/files-check.sh [build dir]
 set -u
+export YREMOTE_NO_CLIP=1   # (the person's clipboard left alone)
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 B=${1:-$ROOT/build-rel}
 L="$B/yremote-lab"

@@ -3,6 +3,7 @@
 # that asks for the second at 3 s; the second unplugged at 9 s (the viewer back on the first, 1920x1080), the first's
 # resolution 1600x900 at 15 s. Each picture size must come, no frame fail. Usage: tools/lab/displays-check.sh [build]
 set -u
+export YREMOTE_NO_CLIP=1   # (the person's clipboard left alone)
 B=${1:-build-rel}
 L="$(cd "$(dirname "$0")/../.." && pwd)/$B/yremote-lab"
 S=$(mktemp -d "${TMPDIR:-/tmp}/yremote-displays.XXXXXX")

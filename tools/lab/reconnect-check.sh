@@ -3,6 +3,7 @@
 # network gone for 3 s (netem), the network gone for 20 s (the host drops the idle viewer; it asks again). Each: the
 # viewer must decode pictures after the break by itself. Usage: tools/lab/reconnect-check.sh [build dir]
 set -u
+export YREMOTE_NO_CLIP=1   # (the person's clipboard left alone)
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 B=${1:-$ROOT/build-rel}
 S=${LAB_TMP:-$(mktemp -d)}/reconnect

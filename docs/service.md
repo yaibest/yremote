@@ -60,6 +60,18 @@ yremote --agent（会话进程：Windows 是控制台会话里的 SYSTEM；macOS
 - 会话进程以用户身份运行，读不到 root 的服务目录：服务在会话进程连上时先发一条 `YR_NP_EV_CONF`（有没有访问密码、盐和密钥），会话进程的管道在拿到它、设好密码（`yr_host_set_access`）之前不放行任何 hook（`pipe_hold`），所以不会有请求赶在密码之前被处理。读不到目录时会话记录不写（服务那边以后补）。本机测过：会话进程指向一个不存在的目录，凭服务发来的密码，对的进、错的拒。
 - 没在这台机器上装过（要 root 和屏幕录制权限，见 `blockers.md`）；同一套代码用 `yremote-lab service` 在本机测过。
 
+## 用户进程（`--user-host`，第 13 批 S2）
+
+碰用户东西的事（收发文件、剪贴板的图片和文件，以后的终端和端口映射）不在会话进程里做：Windows 上它是 SYSTEM，往用户能写的目录写文件就等于替别人写系统目录（V4）。所以会话进程另起一个 `yremote --user-host`，用登录用户没提升的令牌（`WTSQueryUserToken`）；没装服务时也一样另起，只有一条路径。
+
+- **谁起、什么时候**：`host/uhost.c`。有控制端拿到文件或剪贴板权限时起；没人用了，它自己 60 s 后退出；会话进程走了（标准输入到头）立刻退出。崩了 1 s 后重起，60 s 内第 3 次停 60 s；没人登录（起不来）每 2 s 再试。SYSTEM / root 身份跑它会直接退出。
+- **管道**：标准输入输出，`proto/upipe.h`（`u32 长度 | op | 通道类别 | u16 连接号 | 数据`）。会话进程查完权限把通道的字节原样转过去，不解析；两头都不信对方，`fuzz_upipe`。
+- **背压一路传到底**：用户进程的磁盘慢 → `xfer` 的 `hold`（4 MB）→ `YR_UP_PAUSE` → 会话进程停 libnpf 的通道；往网络发得慢 → 会话进程回 `YR_UP_PAUSE`，用户进程停读文件。原来磁盘慢会让文件失败（“too slow”），控制消息忙 0.5 s 就丢，都没有了。服务和会话进程之间也有额度（`npipe.h` 的 `YR_NP_CREDIT` 1 MB），原来 libnpf 的缓冲满时服务会丢字节。
+- **锁屏**（`os/person.h`）：锁着或没人登录时，新文件回 `locked`；正在传的接着传。macOS 没有公开的锁屏接口，只看是不是前台会话。
+- **剪贴板**：远端来的图片和文件由它放上剪贴板，并打上标记（`yr_clip_from_remote`），别的 YRemote 进程看到标记就不再往外发，两边都开着也不来回弹。文字留在会话进程。
+- **ycode 要做的**：`yr_ident.user_host = 1`，main 里把 `--user-host` 交给 `yr_user_host_main`；不设就没有文件功能。
+- 检查：`tools/lab/user-host-check.sh`（两个方向各传一个文件，中途杀掉它：画面不断，重起后又能传；被控端退出后它不留下），`service-check.sh` 里经服务传一个文件。102windev 装好的服务上：用户进程是登录用户、没提升（服务和会话进程是 SYSTEM）；屏幕锁着时文件被拒，控制端显示 `locked`。**没测的**：解锁状态下文件的所有者、把“下载”换成指向 `C:\Windows` 的 junction（要人在 102windev 前解锁）。
+
 ## 日志
 
 服务和会话进程没有控制台：stderr 写到数据目录的 `service.log`、`agent.log`（超过 1 MB 时重开）。截屏和编码器的前几个错误总写进去（DXGI、Media Foundation），其余要 `YR_MF_DEBUG=1`。

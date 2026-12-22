@@ -51,6 +51,8 @@ typedef struct {
     int nsteps;
     double step_at[LAB_STEPS_MAX], step_rate[LAB_STEPS_MAX];
     int src_fps;                     /* view: the source's frame rate (default 60), for the frames that never came */
+    int wait;                       /* view: gives up when not live after this many seconds (0: 60) */
+    double send_again;              /* view: --send once more this many seconds in */
 } lab_opts;
 
 /* the steps' rate at t seconds (rate_mbit before the first) */

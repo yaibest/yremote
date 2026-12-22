@@ -10,6 +10,7 @@
  * A line every 2 s and a summary at the end; --same-clock (host and viewer on one machine): capture -> decoded too. */
 #include "lab.h"
 #include "app/ident.h"
+#include "yremote/service/user_host.h"
 #include "yremote/base/yrutil.h"
 #include "yremote/host/source.h"
 #include "yremote/proto/policy.h"
@@ -473,6 +474,11 @@ int lab_view(const lab_opts *o) {
             if (!file_id) fprintf(stderr, "lab view: cannot send %s (no files channel?)\n", o->send);
             else file_id = file_id ? file_id : 1;
         }
+        static bool again;
+        if (o->send && o->send_again > 0 && t_live && !again && now - t_live > (uint64_t)(o->send_again * 1e6)) {
+            again = true;
+            if (!yr_viewer_send_file(v, o->send)) fprintf(stderr, "lab view: cannot send %s again\n", o->send);
+        }
         if (t_live && !warm && now - t_live > 2000000u) {   /* (the first 2 s: set-up, ramp) */
             uv_mutex_lock(&VS.lock);
             warm = VS.n ? VS.n : 1;
@@ -499,7 +505,7 @@ int lab_view(const lab_opts *o) {
             ld = s.decoded;
         }
         if (o->seconds && t_live && now - t_live > (uint64_t)o->seconds * 1000000u) break;
-        if (!t_live && now - t0 > 60000000u) { fprintf(stderr, "lab view: not live after 60 s\n"); break; }
+        if (!t_live && now - t0 > (uint64_t)(o->wait ? o->wait : 60) * 1000000u) { fprintf(stderr, "lab view: not live in time\n"); break; }
         if (yr_viewer_state(v) == YR_VS_REFUSED) break;   /* (refused: nothing more comes) */
     }
     yr_viewer_stats s;
@@ -658,6 +664,7 @@ static void usage(void) {
 int main(int argc, char **argv) {
     yr_ident_set(&yremote_ident);   /* (YRemote's: the lab runs its service and agent) */
     if (argc < 2) usage();
+    if (!strcmp(argv[1], "--user-host")) return yr_user_host_main(argc, argv);   /* (started by the host engine) */
     static char hostbuf[256];
     lab_opts o = { .mode = argv[1], .dir = "/tmp/yremote-lab", .host = "127.0.0.1", .port = 7200, .key = "yremote-lab",
                    .src = "synth", .w = 1920, .h = 1080, .fps = 60, .motion = 1, .fec = 1, .kbps = 8000 };
@@ -676,6 +683,8 @@ int main(int argc, char **argv) {
         else if (ARG("--pipe")) o.pipe = v;
         else if (ARG("--via")) o.via = v;
         else if (ARG("--send")) o.send = v;
+        else if (ARG("--wait")) o.wait = atoi(v);
+        else if (ARG("--send-again")) o.send_again = atof(v);
         else if (ARG("--area")) { if (sscanf(v, "%dx%d", &o.area_w, &o.area_h) != 2) usage(); }
         else if (ARG("--display-at")) { o.display_at = atof(v); const char *c = strchr(v, ':'); o.display_to = c ? atoi(c + 1) : 1; }
         else if (ARG("--files-dir")) o.files_dir = v;
