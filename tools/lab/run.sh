@@ -25,4 +25,5 @@ grep -E "summary|->decoded" "$S/view.log" | grep -v "^  phase"
 sed -n '/^=== measures/,$p' "$S/view.log" | tail -n +2
 grep -E "^host +[0-9]" "$S/host.log" | tail -1 | cut -c1-300
 grep "^host bytes" "$S/host.log" | tail -1
+grep "^host tx:" "$S/host.log" | tail -1
 [ -n "$NP" ] && grep "bytes out" "$S/netem.log" | tail -1

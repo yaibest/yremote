@@ -353,6 +353,13 @@ bool yr_node_media_stats(yr_node *n, uint32_t media, yr_media_stats *s) {
     s->srtt_ms = ms.srtt_ms;
     s->frames_dropped = ms.frames_dropped;
     s->fec_recovered = ms.fec_recovered;
+    s->tx.total = ms.tx_total_bytes;
+    s->tx.payload = ms.tx_payload_bytes;
+    s->tx.retrans = ms.tx_retrans_bytes;
+    s->tx.fec = ms.tx_fec_bytes;
+    s->tx.probe = ms.tx_probe_bytes;
+    s->tx.headers = ms.tx_headers_bytes;
+    s->tx.padding = ms.tx_padding_bytes;
     s->peer_delay_avg_ms = ms.peer_frame_delay_avg_ms;
     s->peer_jitter_ms = ms.peer_jitter_ms;
     s->capacity_short = ms.capacity_short != 0;

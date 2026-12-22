@@ -216,6 +216,11 @@ int lab_host(const lab_opts *o) {
             /* the bytes each stream sent so far (plans/09 B1: the wire's is netem's "bytes out") */
             printf("host bytes: video %llu, sound %llu (%llu silent frames not sent), pointer %llu\n", (unsigned long long)s.video_bytes,
                    (unsigned long long)s.audio_bytes, (unsigned long long)s.audio_skipped, (unsigned long long)s.cursor_bytes);
+            if (s.tx.total)
+                printf("host tx: total %llu payload %llu retrans %llu fec %llu probe %llu headers %llu padding %llu\n",
+                       (unsigned long long)s.tx.total, (unsigned long long)s.tx.payload, (unsigned long long)s.tx.retrans,
+                       (unsigned long long)s.tx.fec, (unsigned long long)s.tx.probe, (unsigned long long)s.tx.headers,
+                       (unsigned long long)s.tx.padding);
             fflush(stdout);
             last = now;
             lb = s.bytes;

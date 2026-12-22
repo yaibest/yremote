@@ -1,6 +1,7 @@
 #include "unit.h"
 #include "proto/frame.h"
 #include "proto/policy.h"
+#include "session/scene.h"
 
 void test_policy_tier(void) {
     yr_tier_params t = yr_tier_pick(YR_PATH_P2P, 20, 5000000);
@@ -141,4 +142,29 @@ void test_policy_vstate(void) {
     /* still nothing standalone long after: told again */
     d = yr_vstate_frame(&v, 8, 0, 0, t + 1800000);
     CHECK(!d.decode && d.send_loss);
+}
+
+void test_scene_ack(void) {
+    yr_scenes s = { 0 };
+    uint8_t a[YR_SCENE_W * YR_SCENE_H] = { 0 }, b[sizeof a];
+    memset(b, 200, sizeof b);
+    uint64_t t = 0;
+    yr_scene_plan p = { 0 };
+    for (int i = 0; i < YR_SCENE_SETTLE; i++) p = yr_scene_pick(&s, a, ++t);
+    int k = p.mark;
+    CHECK(k >= 0);
+    yr_scene_sent(&s, k, t, 10);
+    yr_scene_ack(&s, 9);
+    CHECK(yr_scene_pick(&s, b, ++t).use < 0);
+    CHECK(yr_scene_pick(&s, a, ++t).use < 0);
+    yr_scene_ack(&s, 10);
+    CHECK(yr_scene_pick(&s, b, ++t).use < 0);
+    CHECK_EQ(yr_scene_pick(&s, a, ++t).use, k);
+    for (int i = 0; i < YR_SCENE_SETTLE; i++) p = yr_scene_pick(&s, a, ++t);
+    CHECK_EQ(p.mark, k);
+    yr_scene_sent(&s, k, t - 1, 11);   /* a late output, and ACKs for both old frames */
+    yr_scene_ack(&s, 10);
+    yr_scene_ack(&s, 11);
+    CHECK(yr_scene_pick(&s, b, ++t).use < 0);
+    CHECK(yr_scene_pick(&s, a, ++t).use < 0);
 }

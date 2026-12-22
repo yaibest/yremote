@@ -200,6 +200,20 @@ void test_session_xfer(void) {
     CHECK(same_file(src, b.last_path));
     unpair(&a, &b);
 
+    /* The file sender eases off gradually at a small rise, harder on a deep queue. */
+    pair(&a, &b, dir);
+    yr_xfer_rtt(a.x, 30);
+    yr_xfer_stats_get(a.x, &st);
+    uint32_t start = st.rate;
+    yr_xfer_rtt(a.x, 56);
+    yr_xfer_stats_get(a.x, &st);
+    CHECK(st.rate > start * 89 / 100 && st.rate < start * 91 / 100);
+    uint32_t shallow = st.rate;
+    yr_xfer_rtt(a.x, 81);
+    yr_xfer_stats_get(a.x, &st);
+    CHECK(st.rate > shallow * 69 / 100 && st.rate < shallow * 71 / 100);
+    unpair(&a, &b);
+
     /* 4. names that try to leave the folder or be something else */
     char out[YR_FILE_NAME_MAX + 1];
     yr_file_name_clean("../../etc/passwd", 16, out, sizeof out);

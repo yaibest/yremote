@@ -31,6 +31,7 @@ int unit_failures, unit_checks;
     X(policy_ltr)         \
     X(policy_vstate)      \
     X(session_auth)     \
+    X(scene_ack)          \
     X(session_xfer)       \
     X(session_relay)      \
     VIDEO(X)

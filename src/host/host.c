@@ -13,6 +13,7 @@
 #include "proto/msg.h"
 #include "proto/policy.h"
 #include "session/auth.h"
+#include "session/scene.h"
 
 #include <npf.h>
 #include <uv.h>
@@ -37,12 +38,6 @@
 #define THUMB_H 360
 #define THUMB_SHIFT 96              /* rows either way from the round's first picture (288 screen rows at 1080) */
 #define SCROLL_THUMB_US 2000000u    /* thumbnails taken while a wheel came this recently */
-#define SCENE_SLOTS 2               /* plans/10 X3: long-term slots for scenes seen before */
-#define SCENE_W 64                  /* their thumbnails */
-#define SCENE_H 36
-#define SCENE_SWITCH 24             /* mean difference (0..255) from the last picture: another scene */
-#define SCENE_MATCH 8               /* ... from a kept one: that scene back */
-#define SCENE_SETTLE 15             /* pictures alike in a row: the scene kept */
 
 typedef struct conn {
     bool used;                      /* the slot is taken (asked, being decided, live or dying) */
@@ -63,11 +58,7 @@ typedef struct conn {
     bool can_444;                   /* this viewer decodes the codec in 4:4:4 and an encoder here makes it */
     uint8_t neg_chroma, enc_chroma; /* the chroma negotiated at its start, and its encoder's */
     uint64_t since_us;              /* (the banner's) live since */
-    /* plans/10 X3 (YREMOTE_LAB_SCENE_LTR): the scenes kept in the encoder's long-term slots, their thumbnails */
-    uint8_t sc_slot[SCENE_SLOTS][SCENE_W * SCENE_H], sc_prev[SCENE_W * SCENE_H];
-    bool sc_valid[SCENE_SLOTS], sc_have_prev;
-    uint64_t sc_used[SCENE_SLOTS];
-    int sc_stable;
+    yr_scenes scenes;               /* under the engine lock, cleared at each key frame */
     uint32_t move_seq;              /* the newest input that placed the pointer (a move, a button with where): an older
                                      * move from the stream is stale and dropped */
     struct files_ctx *fctx;
@@ -101,6 +92,7 @@ typedef struct conn {
     uint64_t last_enc_us, next_enc_us, last_rx_us, last_ping_us;
     int path, rtt_ms;
     uint32_t libnpf_dropped, fec_recovered;
+    yr_tx_bytes tx;
     uint32_t frame;                 /* the next frame number (the encoder callback's) */
     struct { uint64_t sent_us; uint32_t frame; } sent[SENT_RING];
     float oneway[ONEWAY_N], encode[ONEWAY_N];
@@ -292,6 +284,7 @@ static void enc_out(void *u, const yr_venc_out *o) {
     uint64_t now = yr_now_us();
     uv_mutex_lock(&h->lock);
     uint32_t media = c->live && !c->dead ? c->media : 0;
+    if (o->key) memset(&c->scenes, 0, sizeof c->scenes);
     if (!hl) { c->busy++; yr_ltr_lost(&c->ltr, now); }   /* (too big for a frame: the cap failed) */
     uv_mutex_unlock(&h->lock);
     if (!hl || !media) return;
@@ -303,6 +296,7 @@ static void enc_out(void *u, const yr_venc_out *o) {
     uv_mutex_lock(&h->lock);
     if (o->ltr) yr_ltr_seen(&c->ltr, frame, o->ltr_token);
     if (rc == NPF_OK) {
+        if (o->scene_slot && !o->key) yr_scene_sent(&c->scenes, o->scene_slot - 1u, o->t_capture, frame);
         c->sent[frame % SENT_RING].sent_us = yr_now_us();
         c->sent[frame % SENT_RING].frame = frame;
         c->frames++;
@@ -322,44 +316,9 @@ static bool disp_same(const yr_display *a, int na, const yr_display *b, int nb);
 
 /* ---- the source's pictures ---- */
 
-static int scene_diff(const uint8_t *a, const uint8_t *b) {   /* mean |a - b| of two thumbnails */
-    int sum = 0;
-    for (int i = 0; i < SCENE_W * SCENE_H; i++) sum += abs((int)a[i] - (int)b[i]);
-    return sum / (SCENE_W * SCENE_H);
-}
-
-/* plans/10 X3: before encoding for c, the scene the picture shows: back to one kept (the encoder refers to its slot
- * only: a small frame where a whole new picture would be nearly a key frame), or settled and kept in a slot */
-static void scene_plan(conn *c, const uint8_t *cur, uint64_t now) {
-    int mark = -1, use = -1;
-    int d = c->sc_have_prev ? scene_diff(cur, c->sc_prev) : 0;
-    if (d > SCENE_SWITCH) {
-        int best = -1, bd = 256;
-        for (int k = 0; k < SCENE_SLOTS; k++)
-            if (c->sc_valid[k]) { int e = scene_diff(cur, c->sc_slot[k]); if (e < bd) { bd = e; best = k; } }
-        if (best >= 0 && bd <= SCENE_MATCH) { use = best; c->sc_used[best] = now; }
-        c->sc_stable = 0;
-        if (getenv("YREMOTE_LAB_FRAME_LOG")) fprintf(stderr, "scene: a switch (%d), %s\n", d, use >= 0 ? "a kept one back" : "new");
-    } else if (++c->sc_stable == SCENE_SETTLE) {
-        int k = -1;   /* (the slot of the same scene, else an empty one, else the longest unused) */
-        for (int i = 0; i < SCENE_SLOTS && k < 0; i++) if (c->sc_valid[i] && scene_diff(cur, c->sc_slot[i]) <= SCENE_MATCH) k = i;
-        for (int i = 0; i < SCENE_SLOTS && k < 0; i++) if (!c->sc_valid[i]) k = i;
-        if (k < 0) k = c->sc_used[0] <= c->sc_used[1] ? 0 : 1;
-        memcpy(c->sc_slot[k], cur, sizeof c->sc_slot[k]);
-        c->sc_valid[k] = true;
-        c->sc_used[k] = now;
-        mark = k;
-    }
-    memcpy(c->sc_prev, cur, sizeof c->sc_prev);
-    c->sc_have_prev = true;
-    if (mark >= 0 || use >= 0) yr_venc_scene(c->enc, mark, use);
-}
-
 static void on_picture(void *u, void *image, uint64_t t_capture) {
     yr_host *h = u;
     uint64_t now = yr_now_us();
-    static uint8_t scene_cur[SCENE_W * SCENE_H];   /* (the capture's thread) */
-    bool scene = getenv("YREMOTE_LAB_SCENE_LTR") && yr_image_luma(image, scene_cur, SCENE_W, SCENE_H);
     int iw = 0, ih = 0;   /* (a picture from before a resize, or after one before encoder_fit: not for that encoder) */
     bool sized = yr_image_size(image, &iw, &ih);
     /* what moved into this picture, after a wheel: how far a wheel scrolls; the newest hint to each viewer of this display
@@ -461,7 +420,15 @@ static void on_picture(void *u, void *image, uint64_t t_capture) {
         uint32_t seq = h->input_seq;
         uv_mutex_unlock(&h->lock);
         uv_mutex_lock(&c->enc_lock);
-        if (c->enc && scene && mode == YR_ENC_NORMAL) scene_plan(c, scene_cur, now);
+        uint8_t thumb[YR_SCENE_W * YR_SCENE_H];
+        if (c->enc && mode == YR_ENC_NORMAL && yr_venc_thumbnail(c->enc, image, thumb)) {
+            uv_mutex_lock(&h->lock);
+            yr_scene_plan plan = yr_scene_pick(&c->scenes, thumb, t_capture);
+            uv_mutex_unlock(&h->lock);
+            if (plan.switched && getenv("YREMOTE_LAB_FRAME_LOG"))
+                fprintf(stderr, "scene: a switch, %s\n", plan.use >= 0 ? "a kept one back" : "new");
+            yr_venc_scene(c->enc, plan.mark, plan.use);
+        }
         if (c->enc) yr_venc_encode(c->enc, image, t_capture, seq, mode);
         uv_mutex_unlock(&c->enc_lock);
     }
@@ -591,9 +558,7 @@ static bool conn_encoder(yr_host *h, conn *c, char *err, size_t cap) {
     c->enc_mode = c->mode;
     c->enc_chroma = c->chroma;
     yr_venc_cfg vc = { c->codec, c->chroma, w, hh, c->fps, c->kbps, c->frame_cap, qp_cap(c->mode), getenv("YREMOTE_NO_LTR") == NULL,
-                       (uint8_t)(getenv("YREMOTE_LAB_SCENE_LTR") ? SCENE_SLOTS : 0) };
-    memset(c->sc_valid, 0, sizeof c->sc_valid);   /* (a new encoder: its slots empty) */
-    c->sc_have_prev = false;
+                       (uint8_t)(getenv("YREMOTE_NO_SCENE_LTR") || getenv("YREMOTE_NO_LTR") ? 0 : YR_SCENE_SLOTS) };
     uv_once(&ctxs_once, ctxs_init);
     enc_ctx *x = NULL;
     uv_mutex_lock(&ctxs_lock);
@@ -604,11 +569,14 @@ static bool conn_encoder(yr_host *h, conn *c, char *err, size_t cap) {
     yr_venc *e = yr_venc_open(&vc, enc_out, x, err, cap);
     if (!e) return false;
     uv_mutex_lock(&c->enc_lock);
+    uv_mutex_lock(&h->lock);
+    memset(&c->scenes, 0, sizeof c->scenes);
     c->enc = e;
     c->w = w;
     c->h = hh;
-    uv_mutex_unlock(&c->enc_lock);
     yr_ltr_init(&c->ltr, yr_venc_has_ltr(e));
+    uv_mutex_unlock(&h->lock);
+    uv_mutex_unlock(&c->enc_lock);
     return true;
 }
 
@@ -647,6 +615,7 @@ static int on_main(void *u, const yr_msg *m) {
             sample(c->oneway, &c->noneway, trip - (c->rtt_ms > 0 ? c->rtt_ms / 2.0 : 0));
             c->sent[fr % SENT_RING].sent_us = 0;
             yr_ltr_frame_acked(&c->ltr, fr);
+            yr_scene_ack(&c->scenes, fr);
         }
         break;
     }
@@ -957,9 +926,9 @@ static void decide_run(void *arg) {
                   : -1;
     uint32_t media = 0, cursor = 0, input = 0;
     if (rc == NPF_OK) {
-        yr_stream_opt vo = { 0, yr_max_age_for(&c->tier, c->rtt_ms), h->cfg.fec ? h->cfg.fec : 1, c->tier.fec_min };
+        yr_stream_opt vo = { 0, yr_max_age_for(&c->tier, c->rtt_ms), h->cfg.fec, c->tier.fec_min, false };
         fprintf(stderr, "yremote host: the picture's stream: rtt %d ms, frames dropped after %d ms\n", c->rtt_ms, vo.max_age_ms);
-        if (h->cfg.fec < 0) { vo.fec = -1; vo.fec_ratio = 0; }
+        if (vo.fec <= 0) vo.fec_ratio = 0;
         yr_stream_opt co = { 0, 200, 0, 0 };
         yr_node_open_media(h->node, c->session, c->service, YR_TAG_VIDEO, &vo, &media);
         yr_node_open_media(h->node, c->session, c->service, YR_TAG_CURSOR, &co, &cursor);
@@ -1242,6 +1211,7 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
     if (ms.frames_dropped != c->libnpf_dropped) yr_ltr_lost(&c->ltr, now);   /* (too old here: a refresh) */
     c->libnpf_dropped = ms.frames_dropped;
     c->fec_recovered = ms.fec_recovered;
+    c->tx = ms.tx;
     /* the tier by the path and its round trip only: libnpf's target is what was sent, not what the path takes (it grows
      * with use), so a low target at the start must not shrink the frame rate (2026-12-19: a tier chosen by the target
      * fell to 5 fps and the target never grew past 3 Mbit/s on a 30 Mbit/s path) */
@@ -1627,6 +1597,7 @@ void yr_host_stats_get(yr_host *h, yr_host_stats *s) {
         s->losses_told = c->losses;
         s->libnpf_dropped = c->libnpf_dropped;
         s->fec_recovered = c->fec_recovered;
+        s->tx = c->tx;
         pct(c->oneway, c->noneway, &s->oneway_p50, &s->oneway_max);
         double emax;
         pct(c->encode, c->nencode, &s->encode_p50, &emax);

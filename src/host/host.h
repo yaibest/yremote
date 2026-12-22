@@ -95,6 +95,7 @@ typedef struct {
     uint32_t kbps, target_kbps, fps_cap, frame_cap;
     uint64_t frames, bytes, keys, refreshes, busy, losses_told;
     uint32_t libnpf_dropped, fec_recovered;
+    yr_tx_bytes tx;
     /* one-way (sent -> acknowledged - srtt/2), ms, over the last second: p50 and max */
     double oneway_p50, oneway_max, encode_p50;
     /* every viewer's: the sound's and the pointer's bytes sent, silent sound frames not sent (plans/09 B1, B3) */

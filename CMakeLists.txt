@@ -128,7 +128,7 @@ endfunction()
 
 set(YR_BASE src/base/app.c src/base/yrutil.c src/base/ring.c src/base/keys.c)
 set(YR_PROTO src/proto/msg.c src/proto/frame.c src/proto/input.c src/proto/caps.c src/proto/policy.c src/proto/platform.c src/proto/npipe.c src/proto/files.c src/proto/audio.c src/proto/recent.c src/proto/lists.c src/proto/keymap.c src/proto/scroll.c)
-set(YR_SESSION src/session/node.c src/session/auth.c src/session/node_pipe.c src/session/node_relay.c src/session/xfer.c)
+set(YR_SESSION src/session/scene.c src/session/node.c src/session/auth.c src/session/node_pipe.c src/session/node_relay.c src/session/xfer.c)
 set(YR_SERVICE src/service/conf.c src/service/service.c src/service/agent.c)
 set(YR_HOST src/host/host.c)
 set(YR_VIEWER src/viewer/viewer.c)

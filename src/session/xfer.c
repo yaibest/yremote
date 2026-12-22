@@ -209,6 +209,7 @@ static bool tx_pump(yr_xfer *x) {
             size_t h = yr_file_data_head(b, sizeof x->tx.pending, x->tx.id, x->tx.at, zn ? zn : k, zn ? YR_FILE_DATA_Z : 0);
             if (!h) { tx_end(x, false, "cannot read"); return false; }
             if (!zn) memcpy(b + h, x->tx.raw, k);
+            else if (rate) x->tokens += (double)k - (double)zn;   /* charge the compressed block, not the file offset */
             x->tx.at += k;
             uv_mutex_lock(&x->lock);
             x->st.sent_bytes += k;
@@ -524,8 +525,12 @@ void yr_xfer_rtt(yr_xfer *x, int rtt_ms) {
         x->base_since = now;
     }
     if (!x->rate) x->rate = RATE_START;
-    else if (rtt_ms > x->base_rtt + RTT_RISE_MS) x->rate = (uint32_t)(x->rate * 0.7) < RATE_MIN ? RATE_MIN : (uint32_t)(x->rate * 0.7);
-    else x->rate = x->rate + x->rate / 10 + (32u << 10) > RATE_MAX ? RATE_MAX : x->rate + x->rate / 10 + (32u << 10);
+    else if (rtt_ms - x->base_rtt > RTT_RISE_MS) {
+        /* A shallow queue needs a small correction. Keep the full cut for sustained large delays. */
+        uint32_t cut = rtt_ms - x->base_rtt > 2 * RTT_RISE_MS ? 30u : 10u;
+        x->rate -= x->rate / 100 * cut;
+        if (x->rate < RATE_MIN) x->rate = RATE_MIN;
+    } else x->rate = x->rate + x->rate / 10 + (32u << 10) > RATE_MAX ? RATE_MAX : x->rate + x->rate / 10 + (32u << 10);
     uv_mutex_unlock(&x->lock);
 }
 

@@ -88,7 +88,13 @@ int yr_node_send(yr_node *n, uint32_t channel, const void *buf, size_t len);
 void yr_node_close_media(yr_node *n, uint32_t media);
 void yr_node_close_channel(yr_node *n, uint32_t channel);
 
+/* Sender totals for a single media session. Not reported by the service pipe (zero). */
 typedef struct {
+    uint64_t total, payload, retrans, fec, probe, headers, padding;
+} yr_tx_bytes;
+
+typedef struct {
+    yr_tx_bytes tx;
     uint32_t target_bytes_s;       /* what the congestion control lets the session send */
     uint32_t srtt_ms, frames_dropped, fec_recovered, peer_delay_avg_ms, peer_jitter_ms;
     bool capacity_short;

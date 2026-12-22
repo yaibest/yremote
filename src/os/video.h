@@ -31,6 +31,7 @@ typedef struct {
     size_t params_len;
     uint64_t t_capture;
     uint32_t input_seq;
+    uint8_t scene_slot;        /* successfully marked scene slot + 1, zero if none */
     bool key;                  /* an IDR */
     bool refresh;              /* the answer to a refresh request: decodable from acknowledged references */
     bool ltr;                  /* kept as a long-term reference: ltr_token is its token */
@@ -49,6 +50,10 @@ bool yr_venc_has_ltr(const yr_venc *e);
  * 0, or -1 when the encoder refused the frame */
 int yr_venc_encode(yr_venc *e, void *image, uint64_t t_capture, uint32_t input_seq, int mode);
 void yr_venc_ack(yr_venc *e, uint32_t token);   /* the viewer has this LTR: may be referenced (any thread) */
+#define YR_SCENE_W 64
+#define YR_SCENE_H 36
+/* A luma thumbnail from the GPU. False when the encoder cannot use scene references. */
+bool yr_venc_thumbnail(yr_venc *e, void *image, uint8_t *out);
 /* the next frame (plans/10 X3, with cfg.scene_ltr): kept in long-term slot mark (-1 none), and/or referring to slot use
  * only (-1 as usual: a scene seen before comes back). Media Foundation; elsewhere nothing */
 void yr_venc_scene(yr_venc *e, int mark, int use);

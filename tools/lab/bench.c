@@ -59,7 +59,7 @@ int lab_bench(const lab_opts *o) {
     bf = yb_calloc((size_t)maxbf, sizeof *bf);
     uint8_t codec = o->codec && !strcmp(o->codec, "h264") ? YR_CODEC_H264 : YR_CODEC_HEVC;
     yr_venc_cfg c = { codec, YR_CHROMA_420, (uint16_t)w, (uint16_t)h, (uint16_t)o->fps, (uint32_t)o->kbps,
-                      (uint32_t)o->frame_cap, o->max_qp, true };
+                      (uint32_t)o->frame_cap, o->max_qp, true, 0 };
     char err[160];
     yr_venc *e = yr_venc_open(&c, got, NULL, err, sizeof err);
     if (!e) { fprintf(stderr, "bench: %s\n", err); return 2; }
