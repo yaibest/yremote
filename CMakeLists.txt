@@ -58,10 +58,15 @@ if(YREMOTE_UI AND (APPLE OR WIN32))
         configure_file(${PROJECT_SOURCE_DIR}/packaging/windows/yremote.rc.in ${CMAKE_CURRENT_BINARY_DIR}/yremote.rc @ONLY)
         set(YR_APP_RES ${CMAKE_CURRENT_BINARY_DIR}/yremote.rc)
     endif()
-    add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/app/tray.c src/app/tray_icon.c src/app/strings.c src/app/tr_table.c
+    add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/app/cards.c src/app/demo.c src/app/secrets.c src/app/tray.c src/app/tray_icon.c src/app/strings.c src/app/tr_table.c
         ${YR_APP_RES})
     yr_program(yremote)
     target_link_libraries(yremote PRIVATE yremote_ident yremote_core yremote_ui cui ykit)
+    if(APPLE)   # (secrets.c: the Keychain)
+        target_link_libraries(yremote PRIVATE "-framework Security" "-framework CoreFoundation")
+    elseif(WIN32)   # (secrets.c: the Credential Manager)
+        target_link_libraries(yremote PRIVATE advapi32)
+    endif()
     set_target_properties(yremote PROPERTIES OUTPUT_NAME YRemote MACOSX_BUNDLE_GUI_IDENTIFIER best.yai.yremote
         MACOSX_BUNDLE_BUNDLE_NAME YRemote MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in)
     if(WIN32)   # a windowed program (no console window when it opens); main() kept; the commands attach to their console
@@ -73,6 +78,11 @@ if(YREMOTE_UI AND (APPLE OR WIN32))
         endif()
     endif()
 endif()
+
+# the app's own parsers (tests/run.sh): the cards' file
+add_executable(yremote_app_unit tests/cards_test.c src/app/cards.c)
+yr_program(yremote_app_unit)
+target_link_libraries(yremote_app_unit PRIVATE yremote_ident yr_proto)
 
 if(WIN32)
     set(YR_LAB_NETEM tools/lab/netem_none.c)

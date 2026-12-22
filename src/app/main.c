@@ -215,6 +215,9 @@ static void plat_meta(void) {
     A.W.plat_gen++;
     A.W.acct = 0;
     A.W.ndevices = 0;
+    A.W.devices_us = 0;
+    A.W.list_seq++;   /* (a reply still coming for the old platform: dropped) */
+    A.W.page_next[0] = 0;
     A.W.acct_login[0] = 0;
     uv_mutex_unlock(&A.prompt_lock);
     if (!A.platform || !A.platform_len) return;
@@ -286,6 +289,9 @@ static void data_dir(void) {
     static char json[YR_RECENT_FILE_MAX + 1];
     long n = file_get("recent.json", json, sizeof json);
     if (n > 0) yr_recent_parse(json, (size_t)n, &A.recent);
+    static char cj[CARDS_FILE_MAX + 1];
+    n = file_get("devices.json", cj, sizeof cj);
+    if (n > 0) yr_cards_parse(cj, (size_t)n, &A.cards);
 }
 
 /* ---- this computer as the host ---- */
@@ -559,6 +565,9 @@ void app_connect(void) {
     const char *saved = A.access[0] ? NULL : app_saved_pw(A.target);
     yb_snprintf(conn_access[slot], sizeof conn_access[slot], "%s", A.access[0] ? A.access : saved ? saved : "");
     if (A.remember && A.access[0]) yb_snprintf(c->save_pw, sizeof c->save_pw, "%s", A.access);
+    if (colon && A.remember_key && A.secret[0]) yb_snprintf(c->save_key, sizeof c->save_key, "%s", A.secret);
+    c->save_card = A.save_card_now;
+    A.remember_key = A.save_card_now = false;   /* (this time's choice: the next target starts without it) */
     vc.access_password = conn_access[slot][0] ? conn_access[slot] : NULL;
     vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
     vc.play_audio = true;
@@ -738,7 +747,38 @@ void app_key_renew(void) {
     hosting_restart();   /* (the node's key comes from it: viewers with the old one cannot get in) */
 }
 
+void app_cards_save(void) {
+    if (A.demo) return;
+    static char json[CARDS_FILE_MAX];
+    size_t n = yr_cards_json(&A.cards, json, sizeof json);
+    if (n) file_put("devices.json", json, false);
+}
+
+void app_local_clear(void) {
+    memset(&A.recent, 0, sizeof A.recent);
+    memset(&A.cards, 0, sizeof A.cards);
+    if (A.demo) return;
+    static const char *const files[] = { "recent.json", "devices.json" };
+    for (int i = 0; i < 2; i++) {
+        char pth[1100];
+        yb_snprintf(pth, sizeof pth, "%s/%s", A.dir, files[i]);
+        yr_remove(pth);
+    }
+}
+
+int app_credentials_clear(void) {
+    int n = app_secrets_clear();
+    uv_mutex_lock(&A.prompt_lock);
+    n += A.nsaved;
+    memset(A.saved, 0, sizeof A.saved);
+    A.nsaved = 0;
+    if (!A.demo) lists_save();
+    uv_mutex_unlock(&A.prompt_lock);
+    return n;
+}
+
 void app_recent_save(void) {
+    if (A.demo) return;
     static char json[YR_RECENT_FILE_MAX];
     size_t n = yr_recent_json(&A.recent, json, sizeof json);
     if (n) file_put("recent.json", json, false);
@@ -875,16 +915,27 @@ static void on_account(void *u, bool ok, const char *reply) {
     yb_wake_ui();
 }
 
+/* a page of device_list: gathered; the last (or the DEVICE_PAGES-th) puts them all in A.W.devices at once */
 static void on_devices(void *u, bool ok, const char *reply) {
-    (void)u;
-    static yr_device d[50];   /* (libnpf's thread: one reply at a time) */
+    static yr_device d[DEVICE_PAGE];   /* (libnpf's thread: one reply at a time) */
     int n = 0;
     bool complete = true;
-    if (!ok || !reply || !yr_devices_parse(reply, strlen(reply), d, 50, &n, &complete)) return;
+    char next[YR_CURSOR_MAX];
+    if (!ok || !reply || !yr_devices_parse_page(reply, strlen(reply), d, DEVICE_PAGE, &n, &complete, next)) return;
     uv_mutex_lock(&A.prompt_lock);
-    memcpy(A.W.devices, d, (size_t)n * sizeof d[0]);
-    A.W.ndevices = n;
+    if ((uint32_t)(uintptr_t)u != A.W.list_seq) { uv_mutex_unlock(&A.prompt_lock); return; }   /* (an older listing's) */
+    for (int i = 0; i < n && A.W.npending < DEVICES_MAX; i++) A.W.pending[A.W.npending++] = d[i];
+    if (!complete && next[0] && A.W.pages < DEVICE_PAGES && A.W.npending < DEVICES_MAX) {
+        yb_snprintf(A.W.page_next, sizeof A.W.page_next, "%s", next);   /* (the worker asks for it) */
+        uv_cond_signal(&WK.cv);
+        uv_mutex_unlock(&A.prompt_lock);
+        return;
+    }
+    memcpy(A.W.devices, A.W.pending, (size_t)A.W.npending * sizeof A.W.pending[0]);
+    A.W.ndevices = A.W.npending;
     A.W.devices_more = !complete;
+    A.W.devices_us = yr_now_us();
+    A.W.page_next[0] = 0;
     uv_mutex_unlock(&A.prompt_lock);
     yb_wake_ui();
 }
@@ -1046,15 +1097,32 @@ static void account_work(void) {
     if (acct && acct != known_acct) { known_acct = acct; yr_node_request(nd, "account_get", "{}", false, on_account, NULL); list = true; }
     if (!acct) known_acct = 0;
     uint64_t now = yr_now_us();
-    if (acct && (list || now - list_at > LIST_EVERY_US)) {
-        list_at = now;
-        yr_node_request(nd, "device_list", "{\"model\":\"yremote\",\"limit\":50}", false, on_devices, NULL);
+    uv_mutex_lock(&A.prompt_lock);
+    char page[YR_CURSOR_MAX];
+    yb_snprintf(page, sizeof page, "%s", A.W.page_next);
+    A.W.page_next[0] = 0;
+    uint32_t seq = A.W.list_seq;
+    bool start = acct && (list || now - list_at > LIST_EVERY_US);
+    if (start) { seq = ++A.W.list_seq; A.W.npending = 0; A.W.pages = 1; page[0] = 0; }
+    else if (page[0]) A.W.pages++;
+    uv_mutex_unlock(&A.prompt_lock);
+    if (start || (acct && page[0])) {   /* (a new listing from its first page, or the next page of this one) */
+        if (start) list_at = now;
+        char body[160];
+        if (page[0]) yb_snprintf(body, sizeof body, "{\"model\":\"yremote\",\"limit\":%d,\"cursor\":\"%s\"}", DEVICE_PAGE, page);
+        else yb_snprintf(body, sizeof body, "{\"model\":\"yremote\",\"limit\":%d}", DEVICE_PAGE);
+        yr_node_request(nd, "device_list", body, false, on_devices, (void *)(uintptr_t)seq);
     }
     uv_mutex_unlock(&A.host_lock);
     uv_mutex_lock(&A.prompt_lock);
     bool newacct = A.W.acct != acct;
     A.W.acct = acct;
-    if (!acct) { A.W.ndevices = 0; A.W.acct_login[0] = 0; }
+    if (!acct) A.W.acct_login[0] = 0;
+    if (newacct) {   /* (another account, or none: the old one's computers not shown a moment longer) */
+        A.W.ndevices = 0;
+        A.W.devices_us = 0;
+        if (!acct) { A.W.list_seq++; A.W.page_next[0] = 0; }   /* (a new account's listing began above with a seq of its own) */
+    }
     uv_mutex_unlock(&A.prompt_lock);
     if (newacct) yb_wake_ui();
 }
@@ -1211,7 +1279,7 @@ static void work_run(void *arg) {
         A.W.account = acct;
         yb_snprintf(A.W.code, sizeof A.W.code, "%s", code);
         if (changed) yb_wake_ui();
-        if (!WK.stop && !A.W.fetch && !A.W.renew && !A.W.login && !A.W.logout && !A.W.list_now && !A.W.link && !A.W.admin_want) uv_cond_timedwait(&WK.cv, &A.prompt_lock, (uint64_t)WORK_EVERY_MS * 1000000u);
+        if (!WK.stop && !A.W.fetch && !A.W.renew && !A.W.login && !A.W.logout && !A.W.list_now && !A.W.page_next[0] && !A.W.link && !A.W.admin_want) uv_cond_timedwait(&WK.cv, &A.prompt_lock, (uint64_t)WORK_EVERY_MS * 1000000u);
     }
     uv_mutex_unlock(&A.prompt_lock);
     if (ACCT) { yr_node_close(ACCT); ACCT = NULL; }
@@ -1592,6 +1660,8 @@ int main(int argc, char **argv) {
     A.front = -1;
     A.sidebar = true;
     A.clip_on = true;
+    if (getenv("YREMOTE_DEMO")) app_demo_init();   /* (a look at the design: made-up devices and sessions) */
+    app_secrets_init(A.dir, A.demo);               /* (a demo's in memory: nothing reaches the Keychain) */
     yr_host_name(A.name, sizeof A.name);
     int win_w = 1280, win_h = 800;   /* (YREMOTE_WINDOW=WxH: a small window to check the layout in) */
     if (getenv("YREMOTE_WINDOW")) sscanf(getenv("YREMOTE_WINDOW"), "%dx%d", &win_w, &win_h);
@@ -1639,7 +1709,9 @@ int main(int argc, char **argv) {
         memset(lg, 0, sizeof lg);
     }
     if (getenv("YREMOTE_HOST") && !A.by_service) app_hosting_set(true);
-    if (getenv("YREMOTE_PAGE") && !strcmp(getenv("YREMOTE_PAGE"), "me")) A.page = PAGE_ME;   /* (tests: the page shown first) */
+    if (getenv("YREMOTE_PAGE") && !strcmp(getenv("YREMOTE_PAGE"), "me")) A.page = PAGE_ME;
+    if (getenv("YREMOTE_PAGE") && !strcmp(getenv("YREMOTE_PAGE"), "conn") && A.front >= 0) A.page = PAGE_CONN;
+    if (getenv("YREMOTE_PAGE") && !strcmp(getenv("YREMOTE_PAGE"), "new")) A.page = PAGE_NEW;   /* (tests: the page shown first) */
     if (getenv("YREMOTE_NO_SIDEBAR")) A.sidebar = false;
     if (getenv("YREMOTE_TEST_CORNER")) A.stats_corner = true;   /* (tests: the details in the picture's corner) */   /* (tests: the sidebar folded away) */   /* (tests and demos: take connections from the start) */
     if (getenv("YREMOTE_CONNECT")) {                 /* (tests: "address:port key [access password]") */
@@ -1677,7 +1749,7 @@ int main(int argc, char **argv) {
             yr_display ds[YR_DISPLAYS_MAX];
             int cur = 0;
             int nd = live && c->want_display >= 0 && c->v ? yr_viewer_displays(c->v, ds, YR_DISPLAYS_MAX, &cur) : 0;
-            if (nd > c->want_display) {
+            if (c->want_display >= 0 && nd > c->want_display) {
                 if (cur != c->want_display) yr_viewer_display(c->v, c->want_display);
                 c->want_display = -1;
             } else if (nd > 0) c->want_display = -1;   /* (that display is not there now: the one shown, named as it is) */
@@ -1707,6 +1779,7 @@ int main(int argc, char **argv) {
             cui_request_wakeup(ui, 0.016f);
         }
         app_service_follow();
+        if (A.demo) app_demo_frame();
         keygrab_follow();
         {   /* a viewer's prompt just opened: the window in front (also from the tray or the Dock), the system's eye on it */
             static bool asked;

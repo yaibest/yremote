@@ -50,6 +50,7 @@
 | [`security.md`](security.md) | 有人值守和无人值守、确认、权限分项、被控标志、记录、威胁模型 |
 | [`platform.md`](platform.md) | 平台要加的：型号 `yremote`、套餐和中转速率、设备的远控属性 |
 | [`app.md`](app.md) | 程序壳：设备列表、连接、控制窗口、托盘、设置；CUI 要加的东西 |
+| [`device-home.md`](device-home.md) | 设计提案：设备卡片、本地保存、在线状态和一键重连 |
 | [`embed.md`](embed.md) | 接进 ycode：拆成库、进程、身份和平台、交接的凭据、控制端在 ycode 里 |
 
 ## 不做

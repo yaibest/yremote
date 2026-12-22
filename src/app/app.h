@@ -3,6 +3,8 @@
 #ifndef YR_APP_H
 #define YR_APP_H
 
+#include "app/cards.h"
+#include "app/secrets.h"
 #include "yremote/host/host.h"
 #include "yremote/host/source.h"
 #include "yremote/proto/lists.h"
@@ -18,6 +20,9 @@
 #define CONNS_MAX 8                 /* computers connected to at once (architecture.md "上限") */
 #define TRUST_MAX 64                /* devices this computer lets in without asking: past it, the oldest goes */
 #define SAVED_MAX 32                /* access passwords remembered for other computers: past it, the oldest goes */
+#define DEVICE_PAGE 50               /* device_list's rows a page (the platform: at most 50) */
+#define DEVICE_PAGES 4               /* pages asked for at most: past them the rest stays unknown (devices_more) */
+#define DEVICES_MAX (DEVICE_PAGE * DEVICE_PAGES)
 #define CODE_LEN 8                  /* the temporary code's characters (libnpf: at least 8) */
 #define PROMPT_S 30                 /* a viewer's prompt not answered in this time: refused */
 
@@ -37,6 +42,8 @@ typedef struct {
     double file_t;                /* (the UI thread's) when file_line last changed: the card fades a while after */
     char file_seen[200];
     char save_pw[128];            /* the access password to remember for target once it is live ("" none) */
+    char save_key[SECRET_MAX + 1];   /* the direct key to remember in the system's store once live ("" none: the form's box off) */
+    bool save_card;               /* saved as a card once live (the form's box) */
     /* the picture's rate, from the stats once a second */
     uint64_t rate_frames, rate_bytes;
     double rate_t;
@@ -48,10 +55,15 @@ typedef struct {
     int want_display;             /* that display once live (a tab added for it); -1 none */
     double live_since;            /* (the UI thread's) the status's time connected */
     float volume;                 /* its sound here, 0..1 (0: off) */
+    /* (YREMOTE_DEMO: a made-up session, no viewer: its picture painted, its numbers these) */
+    bool demo;
+    int demo_rtt, demo_path, demo_look;
+    double demo_live_at;          /* (connecting until then) */
 } conn_ui;
 
-enum { PAGE_HOME = 0, PAGE_CONN, PAGE_ME };
-   /* the content page: connect, the computer in front, this computer */
+enum { PAGE_HOME = 0, PAGE_CONN, PAGE_ME, PAGE_NEW };
+   /* the content page: the devices' cards, the computer in front, this computer, a new connection's form */
+enum { HOME_ALL = 0, HOME_SAVED, HOME_RECENT };   /* the devices page's filter (the sidebar's) */
 
 typedef struct {
     char dir[1024];
@@ -85,6 +97,10 @@ typedef struct {
     char target[128], secret[64], access[128];
     bool want_access;               /* the access password's field shown (the other side has one) */
     yr_recent_list recent;
+    yr_card_list cards;             /* <data>/devices.json: the computers saved as cards (device-home.md) */
+    int home_filter;                /* HOME_* */
+    char search[128];               /* the devices page's search */
+    bool demo;                      /* YREMOTE_DEMO: made-up devices and sessions, nothing saved (a look at the design) */
     bool clip_on;                   /* the clipboard goes both ways (the toolbar's toggle) */
     /* the access password of this computer: its salt and key (never the password), from <data>/access */
     bool has_pw;
@@ -121,9 +137,16 @@ typedef struct {
         char login_err[200];
         uint64_t acct;              /* the account logged in on the window's node (0 none) */
         char acct_login[128];       /* its login name, as account_get says */
-        yr_device devices[50];      /* the account's YRemote computers (device_list, the first page) */
+        yr_device devices[DEVICES_MAX];   /* the account's YRemote computers (device_list, up to DEVICE_PAGES pages) */
         int ndevices;
-        bool devices_more;
+        bool devices_more;          /* more than DEVICES_MAX: those past it unknown */
+        /* (the listing going: its pages gathered here, then all at once into devices; a reply of an older listing,
+         * or from before a change of platform or account, is dropped by its seq) */
+        yr_device pending[DEVICES_MAX];
+        int npending, pages;
+        uint32_t list_seq;
+        char page_next[YR_CURSOR_MAX];   /* the next page to ask for ("" none) */
+        uint64_t devices_us;        /* when the list came (yr_now_us; 0 never): the devices page's "updated" */
         bool list_now;              /* asked: list them again now */
         bool link;                  /* asked: the browser login (the platform's link) */
         bool linking;
@@ -145,6 +168,8 @@ typedef struct {
     yr_saved saved[SAVED_MAX];      /* <data>/saved.json, 0600 */
     int nsaved;
     bool remember;                  /* the form's "remember the access password" */
+    bool remember_key;              /* the form's "remember the direct key on this computer" (off each time: device-home.md) */
+    bool save_card_now;             /* the form's "save as a card" */
     bool ask_trust;                 /* the prompt's "don't ask this device again" */
     bool sidebar;
     bool stats_corner;
@@ -169,6 +194,13 @@ void app_password_set(const char *pw);        /* this computer's access password
 void app_password_clear(void);
 void app_key_renew(void);                     /* a new direct key: the old stops working at once */
 void app_recent_save(void);
+void app_cards_save(void);
+void app_local_clear(void);                   /* the recent list, the cards and their notes gone (not the credentials) */
+int app_credentials_clear(void);              /* the direct keys and access passwords remembered here gone: how many */                    /* A.cards into <data>/devices.json (not in a demo) */
+void app_demo_init(void);                      /* demo.c (YREMOTE_DEMO): made-up devices, cards and sessions */
+void app_demo_open(const char *target, const char *name);   /* a made-up session to it */
+void app_demo_frame(void);                     /* each frame: a demo session's connecting ends */
+const yr_device *app_demo_devices(int *n);     /* the account's computers in a demo (n 0 when not one) */
 void app_ask_answer(unsigned perms);          /* the prompt answered: perms (0 refused; A.ask_trust: remembered) */
 void app_platform_fetch(const char *addr);     /* the worker fetches the config at this address (A.W.fetch_err) */
 void app_platform_take(void);                  /* the UI thread: a fetched config saved and used (hosting again) */

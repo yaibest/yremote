@@ -11,6 +11,7 @@ cmake --build build -j8 >/dev/null
 cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build build-rel -j8 --target yremote-lab >/dev/null
 build/yremote_unit
+build/yremote_app_unit
 third_party/libyremote/tools/fuzz.sh replay   # (libyremote built on its own: the libraries beside it here)
 tools/lab/service-check.sh build
 tools/lab/reconnect-check.sh build-rel
