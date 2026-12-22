@@ -37,6 +37,12 @@
 #define THUMB_H 360
 #define THUMB_SHIFT 96              /* rows either way from the round's first picture (288 screen rows at 1080) */
 #define SCROLL_THUMB_US 2000000u    /* thumbnails taken while a wheel came this recently */
+#define SCENE_SLOTS 2               /* plans/10 X3: long-term slots for scenes seen before */
+#define SCENE_W 64                  /* their thumbnails */
+#define SCENE_H 36
+#define SCENE_SWITCH 24             /* mean difference (0..255) from the last picture: another scene */
+#define SCENE_MATCH 8               /* ... from a kept one: that scene back */
+#define SCENE_SETTLE 15             /* pictures alike in a row: the scene kept */
 
 typedef struct conn {
     bool used;                      /* the slot is taken (asked, being decided, live or dying) */
@@ -57,6 +63,11 @@ typedef struct conn {
     bool can_444;                   /* this viewer decodes the codec in 4:4:4 and an encoder here makes it */
     uint8_t neg_chroma, enc_chroma; /* the chroma negotiated at its start, and its encoder's */
     uint64_t since_us;              /* (the banner's) live since */
+    /* plans/10 X3 (YREMOTE_LAB_SCENE_LTR): the scenes kept in the encoder's long-term slots, their thumbnails */
+    uint8_t sc_slot[SCENE_SLOTS][SCENE_W * SCENE_H], sc_prev[SCENE_W * SCENE_H];
+    bool sc_valid[SCENE_SLOTS], sc_have_prev;
+    uint64_t sc_used[SCENE_SLOTS];
+    int sc_stable;
     uint32_t move_seq;              /* the newest input that placed the pointer (a move, a button with where): an older
                                      * move from the stream is stale and dropped */
     struct files_ctx *fctx;
@@ -285,6 +296,8 @@ static void enc_out(void *u, const yr_venc_out *o) {
     uv_mutex_unlock(&h->lock);
     if (!hl || !media) return;
     memcpy(c->out + hl, o->data, o->len);
+    if (getenv("YREMOTE_LAB_FRAME_LOG") && o->len > (size_t)atoi(getenv("YREMOTE_LAB_FRAME_LOG")))   /* (the lab: frames past N bytes) */
+        fprintf(stderr, "frame %u: %zu bytes%s\n", frame, o->len, o->key ? " (key)" : "");
     c->frame++;
     int rc = yr_node_send_frame(h->node, media, o->key, c->out, hl + o->len);
     uv_mutex_lock(&h->lock);
@@ -309,9 +322,44 @@ static bool disp_same(const yr_display *a, int na, const yr_display *b, int nb);
 
 /* ---- the source's pictures ---- */
 
+static int scene_diff(const uint8_t *a, const uint8_t *b) {   /* mean |a - b| of two thumbnails */
+    int sum = 0;
+    for (int i = 0; i < SCENE_W * SCENE_H; i++) sum += abs((int)a[i] - (int)b[i]);
+    return sum / (SCENE_W * SCENE_H);
+}
+
+/* plans/10 X3: before encoding for c, the scene the picture shows: back to one kept (the encoder refers to its slot
+ * only: a small frame where a whole new picture would be nearly a key frame), or settled and kept in a slot */
+static void scene_plan(conn *c, const uint8_t *cur, uint64_t now) {
+    int mark = -1, use = -1;
+    int d = c->sc_have_prev ? scene_diff(cur, c->sc_prev) : 0;
+    if (d > SCENE_SWITCH) {
+        int best = -1, bd = 256;
+        for (int k = 0; k < SCENE_SLOTS; k++)
+            if (c->sc_valid[k]) { int e = scene_diff(cur, c->sc_slot[k]); if (e < bd) { bd = e; best = k; } }
+        if (best >= 0 && bd <= SCENE_MATCH) { use = best; c->sc_used[best] = now; }
+        c->sc_stable = 0;
+        if (getenv("YREMOTE_LAB_FRAME_LOG")) fprintf(stderr, "scene: a switch (%d), %s\n", d, use >= 0 ? "a kept one back" : "new");
+    } else if (++c->sc_stable == SCENE_SETTLE) {
+        int k = -1;   /* (the slot of the same scene, else an empty one, else the longest unused) */
+        for (int i = 0; i < SCENE_SLOTS && k < 0; i++) if (c->sc_valid[i] && scene_diff(cur, c->sc_slot[i]) <= SCENE_MATCH) k = i;
+        for (int i = 0; i < SCENE_SLOTS && k < 0; i++) if (!c->sc_valid[i]) k = i;
+        if (k < 0) k = c->sc_used[0] <= c->sc_used[1] ? 0 : 1;
+        memcpy(c->sc_slot[k], cur, sizeof c->sc_slot[k]);
+        c->sc_valid[k] = true;
+        c->sc_used[k] = now;
+        mark = k;
+    }
+    memcpy(c->sc_prev, cur, sizeof c->sc_prev);
+    c->sc_have_prev = true;
+    if (mark >= 0 || use >= 0) yr_venc_scene(c->enc, mark, use);
+}
+
 static void on_picture(void *u, void *image, uint64_t t_capture) {
     yr_host *h = u;
     uint64_t now = yr_now_us();
+    static uint8_t scene_cur[SCENE_W * SCENE_H];   /* (the capture's thread) */
+    bool scene = getenv("YREMOTE_LAB_SCENE_LTR") && yr_image_luma(image, scene_cur, SCENE_W, SCENE_H);
     int iw = 0, ih = 0;   /* (a picture from before a resize, or after one before encoder_fit: not for that encoder) */
     bool sized = yr_image_size(image, &iw, &ih);
     /* what moved into this picture, after a wheel: how far a wheel scrolls; the newest hint to each viewer of this display
@@ -410,6 +458,7 @@ static void on_picture(void *u, void *image, uint64_t t_capture) {
         uint32_t seq = h->input_seq;
         uv_mutex_unlock(&h->lock);
         uv_mutex_lock(&c->enc_lock);
+        if (c->enc && scene && mode == YR_ENC_NORMAL) scene_plan(c, scene_cur, now);
         if (c->enc) yr_venc_encode(c->enc, image, t_capture, seq, mode);
         uv_mutex_unlock(&c->enc_lock);
     }
@@ -538,7 +587,10 @@ static bool conn_encoder(yr_host *h, conn *c, char *err, size_t cap) {
     /* (YREMOTE_NO_LTR: the lab's comparison, recovery by key frames only) */
     c->enc_mode = c->mode;
     c->enc_chroma = c->chroma;
-    yr_venc_cfg vc = { c->codec, c->chroma, w, hh, c->fps, c->kbps, c->frame_cap, qp_cap(c->mode), getenv("YREMOTE_NO_LTR") == NULL };
+    yr_venc_cfg vc = { c->codec, c->chroma, w, hh, c->fps, c->kbps, c->frame_cap, qp_cap(c->mode), getenv("YREMOTE_NO_LTR") == NULL,
+                       (uint8_t)(getenv("YREMOTE_LAB_SCENE_LTR") ? SCENE_SLOTS : 0) };
+    memset(c->sc_valid, 0, sizeof c->sc_valid);   /* (a new encoder: its slots empty) */
+    c->sc_have_prev = false;
     uv_once(&ctxs_once, ctxs_init);
     enc_ctx *x = NULL;
     uv_mutex_lock(&ctxs_lock);

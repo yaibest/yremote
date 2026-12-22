@@ -30,3 +30,4 @@ bool yr_image_write(void *image, const uint8_t *bgra, int stride) { (void)image;
 bool yr_image_luma(void *image, uint8_t *out, int tw, int th) { (void)image; (void)out; (void)tw; (void)th; return false; }
 
 void *yr_vpic_native(const yr_vpic *p) { (void)p; return NULL; }
+void yr_venc_scene(yr_venc *e, int mark, int use) { (void)e; (void)mark; (void)use; }

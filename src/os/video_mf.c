@@ -358,6 +358,8 @@ struct yr_venc {
     ID3D11Texture2D *nv12[4];
     int ni;
     int need;                       /* input requests not answered yet */
+    int scene_mark, scene_use;      /* plans/10 X3: the next frame's long-term slot to keep it in, and to refer to (-1 none) */
+    bool scene_on;                  /* the encoder took cfg.scene_ltr slots */
     struct { uint64_t t; uint32_t seq; } ring[ENC_RING];
     uint32_t n_in, n_out;
     split_ctx sp;
@@ -455,6 +457,11 @@ yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, s
         set_ui4(e->api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
         set_ui4(e->api, &CODECAPI_AVEncMPVGOPSize, (ULONG)(c->fps ? c->fps : 60) * 3600);   /* (key frames when asked) */
         if (c->max_qp > 0) set_ui4(e->api, &CODECAPI_AVEncVideoMaxQP, (ULONG)c->max_qp);   /* (not every encoder takes it) */
+        e->scene_mark = e->scene_use = -1;
+        if (c->scene_ltr) {   /* (plans/10 X3: slots for scenes seen before; trust mode 1, "trust until told") */
+            e->scene_on = set_ui4(e->api, &CODECAPI_AVEncVideoLTRBufferControl, (1u << 16) | c->scene_ltr);
+            if (!e->scene_on) mf_log("the encoder took no long-term slots");
+        }
         if (getenv("YREMOTE_MF_PROBE")) {   /* (what this encoder takes: plans/10 X2's slices, X3's long-term references) */
             static const struct { const GUID *g; const char *name; } pr[] = {
                 { &CODECAPI_AVEncSliceGenerationMode, "SliceGenerationMode" }, { &CODECAPI_AVEncSliceControlMode, "SliceControlMode" },
@@ -491,6 +498,12 @@ void yr_venc_rate(yr_venc *e, uint32_t kbps, uint32_t frame_cap, uint16_t fps) {
 }
 
 void yr_venc_ack(yr_venc *e, uint32_t token) { (void)e; (void)token; }
+
+void yr_venc_scene(yr_venc *e, int mark, int use) {   /* (the encoder's thread: the next yr_venc_encode takes them) */
+    if (!e || !e->scene_on) return;
+    e->scene_mark = mark;
+    e->scene_use = use;
+}
 
 /* one output of the encoder: split into the wire's form, to fn */
 static void enc_output(yr_venc *e) {
@@ -593,6 +606,11 @@ int yr_venc_encode(yr_venc *e, void *image, uint64_t t_capture, uint32_t input_s
     e->ring[t_capture % ENC_RING].t = t_capture;
     e->ring[t_capture % ENC_RING].seq = input_seq;
     if (mode != YR_ENC_NORMAL && e->api) set_ui4(e->api, &CODECAPI_AVEncVideoForceKeyFrame, 1);
+    else if (e->scene_on) {   /* (X3: this frame kept in a slot, or referring to one only: low word the slots, high 1 "only these") */
+        if (e->scene_use >= 0) set_ui4(e->api, &CODECAPI_AVEncVideoUseLTRFrame, (1u << 16) | (1u << e->scene_use));
+        if (e->scene_mark >= 0) set_ui4(e->api, &CODECAPI_AVEncVideoMarkLTRFrame, (ULONG)e->scene_mark);
+    }
+    e->scene_mark = e->scene_use = -1;
     HRESULT hr = IMFTransform_ProcessInput(e->mft, e->in_id, s, 0);
     IMFSample_Release(s);
     IMFMediaBuffer_Release(buf);

@@ -209,7 +209,10 @@ static void synth_run(void *arg) {
         int sc = lab_wheel_scroll;   /* (one read: painted at it, and its move said) */
         lab_paint_scroll = sc;
         if (page.px) page_paint(&page, px, s->w, s->h, pseq);
-        else synth_paint(px, s->w, s->h, s->w * 4, pseq, still ? 0 : s->motion);
+        else if (s->motion == 4) {   /* (two scenes a second each, as Alt+Tab between two windows: plans/10 X3) */
+            if (((yr_now_us() - s->born) / 1000000u) % 2) synth_paint(px, s->w, s->h, s->w * 4, 1234, 2);
+            else synth_paint(px, s->w, s->h, s->w * 4, pseq, 0);
+        } else synth_paint(px, s->w, s->h, s->w * 4, pseq, still ? 0 : s->motion);
         if (s->display > 0)   /* (another display: its title bar in its own color) */
             for (int y = 0; y < 40 && y < s->h; y++)
                 for (int x = 0; x < s->w; x++) put(px + (size_t)y * s->w * 4 + (size_t)x * 4, extra[s->display - 1].r, extra[s->display - 1].g, extra[s->display - 1].b);

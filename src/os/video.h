@@ -21,6 +21,7 @@ typedef struct {
     uint32_t frame_cap;        /* the largest frame in bytes (0: none) */
     int max_qp;                /* 0: the encoder's own; else text is never coarser than this */
     bool ltr;                  /* long-term references (when the encoder has them) */
+    uint8_t scene_ltr;         /* plans/10 X3: long-term slots kept for scenes seen before (yr_venc_scene); 0 none */
 } yr_venc_cfg;
 
 typedef struct {
@@ -48,6 +49,9 @@ bool yr_venc_has_ltr(const yr_venc *e);
  * 0, or -1 when the encoder refused the frame */
 int yr_venc_encode(yr_venc *e, void *image, uint64_t t_capture, uint32_t input_seq, int mode);
 void yr_venc_ack(yr_venc *e, uint32_t token);   /* the viewer has this LTR: may be referenced (any thread) */
+/* the next frame (plans/10 X3, with cfg.scene_ltr): kept in long-term slot mark (-1 none), and/or referring to slot use
+ * only (-1 as usual: a scene seen before comes back). Media Foundation; elsewhere nothing */
+void yr_venc_scene(yr_venc *e, int mark, int use);
 void yr_venc_rate(yr_venc *e, uint32_t kbps, uint32_t frame_cap, uint16_t fps);
 void yr_venc_flush(yr_venc *e);                 /* waits for the frames in flight */
 void yr_venc_close(yr_venc *e);

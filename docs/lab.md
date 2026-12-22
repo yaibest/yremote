@@ -348,7 +348,7 @@ Mac → 102windev（局域网直连，1080p，清晰档）：
 - **X2（分片编码、边编边发）**：卡住。102windev 的 Intel 编码器（Media Foundation）支持按片切（`SliceControlMode`、`SliceControlSize`），但**不支持按片输出**（`SliceGenerationMode`：`YREMOTE_MF_PROBE=1` 时编码器打出它支持哪些接口），一帧还是整个出来，边编边发做不了；计划里先做的 NVENC 要一台 NVIDIA 显卡的 Windows；VideoToolbox 的分片不是公开属性，按规矩不做。
 - **X4（截屏对准控制端的刷新）**：不做。计划说等分段延迟出来再定：第 9 批 S1 以后解码完 → 交给显示只剩 0.5 ms（Mac）/ 1.2 ms（Windows），剩下的是合成器等下一次刷新，窗口模式下量不到。而且我们的截屏是“画面变了才出帧”（ScreenCaptureKit、Desktop Duplication），没法提前截，只能推迟，推迟只会加延迟；只有固定节拍出帧（游戏串流那种）才能靠移相位省时间。
 - **X5（动时降分辨率）**：没做，计划里放在最后、“前四项有结果后再定”；列进 `docs/decisions.md`。
-- **X3（来回切换时参考旧帧）**：Intel 的编码器**支持** LTR 的三个接口（`LTRBufferControl`、`MarkLTRFrame`、`UseLTRFrame`，H.264 和 HEVC 都有），可以在 102windev 上做；还没做（要编码器侧的 LTR 标记和引用，加上被控端判断“新画面像不像之前的哪个桌面”）。
+- **X3（来回切换时参考旧帧）**：做了实验，达到条件，先留在开关后面（`YREMOTE_LAB_SCENE_LTR=1`），见下。
 
 ## 第 11 批：标签页和控制中心（2026-12-22，`docs/plans/11-tabs.md`）
 
@@ -378,3 +378,20 @@ Mac → 102windev（局域网直连，1080p，清晰档）：
 ### T1、T6：截图
 
 `YREMOTE_SHOT` 截的（实验台被控端在本机）：两台设备加一台的第二块屏共三个标签、侧栏“已连接 3”且不在前面的标“已暂停”；控制中心的画质页、工具页；安全卡；被控横幅展开（“lab viewer · 操作 · 断开后锁屏 · 已 5s”）。“断开所有远控”按下后，控制端收到 `BYE` 停下（状态“the host ended it”，不再重连），横幅马上消失。测试开关：`YREMOTE_TEST_ADD_DISPLAY=N`、`YREMOTE_TEST_CC=N`、`YREMOTE_TEST_SECURITY=1`、`YREMOTE_TEST_BANNER=1`、`YREMOTE_TEST_DROP_ALL=1`、`YREMOTE_CONNECT2`；没有屏幕权限的 Mac 上当被控端：`YREMOTE_TEST_SOURCE=1`（一张移动色带的测试画面，`host/source_test.c`）、`YREMOTE_TEST_NO_SCREEN_CHECK=1`、`YREMOTE_TEST_NO_ASK=1`（不弹辅助功能的授权框）。
+
+### X3：来回切换时参考旧帧（实验通过，留在开关后）
+
+做法：编码器多要 2 个长期参考的槽（Media Foundation 的 `LTRBufferControl`，信任模式 1；`yr_venc_cfg.scene_ltr`、`yr_venc_scene`）。被控端每帧取一张 64×36 的灰度缩略图：和上一帧平均差过 24（0–255）算换了场景，和某个槽存的缩略图差在 8 以内就让这一帧只参考那个槽（`UseLTRFrame`）；同一场景连续 15 帧没大变，就把当前帧标进一个槽（同一场景的槽，没有就空的，再没有就最久没用的；`MarkLTRFrame`）。VideoToolbox 的 LTR 由它自己挑、不能指定，Mac 上不做。
+
+102windev（Intel 核显，H.264），实验台合成画面 `--motion 4`（编辑器和一张花哨的页面每秒互换，像 Alt+Tab），回环，各跑 20 s：
+
+| | 不开 | 开着 |
+|---|---|---|
+| 切到那张页面的那一帧 | 60–101 KB | 约 6.2 KB（切回见过的） |
+| 切回编辑器的那一帧 | 37–41 KB | 11–18 KB |
+| 切换帧的中位数 | 41 KB | 8 KB |
+| 最大的 10 帧 | 60–101 KB | 16–67 KB（大的都在最开始，槽还没存好） |
+| 总字节 | 6.74 MB | 5.91 MB |
+| 解码失败、卡顿 | 0、0 | 0、0 |
+
+**还不能默认打开的两件事**：缩略图现在是把整张画面读回 CPU（`yr_image_luma`），每帧都读，送达帧率 55.7 → 52.5 fps，要改成先用 GPU 的视频处理器缩小再读；参考的槽现在是“标了就信”，那一帧要是在路上丢了，引用它的帧就解不出，要等关键帧，应该等控制端确认收到过那一帧再用（像 VideoToolbox 那条路的 LTR 确认）。实验台：`YREMOTE_LAB_FRAME_LOG=N` 打出大于 N 字节的帧和场景的判断。

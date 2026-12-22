@@ -475,3 +475,5 @@ bool yr_image_luma(void *image, uint8_t *out, int tw, int th) {
 }
 
 void *yr_vpic_native(const yr_vpic *p) { return p ? p->image : NULL; }
+
+void yr_venc_scene(yr_venc *e, int mark, int use) { (void)e; (void)mark; (void)use; }   /* (VideoToolbox: its LTRs are its own choice) */
