@@ -188,6 +188,15 @@ void test_proto_caps(void) {
     CHECK(!yr_view_parse("{\"display\":99}", 14, &v2));
     CHECK(yr_view_parse("{\"display\":0}", 13, &v2) && v2.mode == YR_Q_SHARP);   /* (an older viewer: sharp) */
     CHECK(yr_view_parse("{\"display\":0,\"mode\":9}", 22, &v2) && v2.mode == YR_Q_SHARP);   /* (out of range: the default) */
+    CHECK(v2.cap_kbps == 0 && v2.fps == 0 && v2.chroma == YR_VIEW_CH_ANY && !v2.mute && !v2.lock);   /* (an older viewer) */
+    yr_view q = { 0, 0, 0, YR_Q_SHARP, false, false, 8000, 30, YR_VIEW_CH_444, true, true }, q2;   /* (plans/11 T4, T5) */
+    CHECK(yr_view_json(&q, js, sizeof js) > 0 && yr_view_parse(js, strlen(js), &q2));
+    CHECK(q2.cap_kbps == 8000 && q2.fps == 30 && q2.chroma == YR_VIEW_CH_444 && q2.mute && q2.lock);
+    yr_welcome wf = { 0 }, wf2;
+    wf.v = 1;
+    wf.codec = YR_CODEC_HEVC;
+    wf.feat = YR_FEAT_MUTE | YR_FEAT_444;
+    CHECK(yr_welcome_json(&wf, js, sizeof js) > 0 && yr_welcome_parse(js, strlen(js), &wf2) && wf2.feat == (YR_FEAT_MUTE | YR_FEAT_444));
 }
 
 void test_proto_codec_pick(void) {

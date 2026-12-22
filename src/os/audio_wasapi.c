@@ -12,6 +12,7 @@
 #include <audioclient.h>
 #include <mmreg.h>
 #include <ksmedia.h>
+#include <endpointvolume.h>
 
 #include "os/audio.h"
 #include "os/audio_ring.h"
@@ -25,6 +26,7 @@ DEFINE_GUID(YR_CLSID_MMDeviceEnumerator, 0xbcde0395, 0xe52f, 0x467c, 0x8e, 0x3d,
 DEFINE_GUID(YR_IID_IMMDeviceEnumerator, 0xa95664d2, 0x9614, 0x4f35, 0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6);
 DEFINE_GUID(YR_IID_IAudioClient, 0x1cb9ad4c, 0xdbfa, 0x4c32, 0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2);
 DEFINE_GUID(YR_IID_IAudioCaptureClient, 0xc8adbd64, 0xe71e, 0x48a0, 0xa4, 0xde, 0x18, 0x5c, 0x39, 0x5c, 0xd3, 0x17);
+DEFINE_GUID(YR_IID_IAudioEndpointVolume, 0x5cdf2c82, 0x841e, 0x4546, 0x97, 0x22, 0x0c, 0xf7, 0x40, 0x78, 0x22, 0x9a);
 DEFINE_GUID(YR_IID_IAudioRenderClient, 0xf294acfc, 0x3146, 0x4483, 0xa7, 0xbf, 0xad, 0xdc, 0xa7, 0xc2, 0x60, 0xe2);
 DEFINE_GUID(YR_KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, 0x00000003, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
 
@@ -263,4 +265,38 @@ void yr_audio_play_close(yr_audio_out *o) {
     CloseHandle(o->ready);
     yr_aring_free(&o->ring);
     free(o);
+}
+
+/* the default render endpoint's volume control (the caller's thread: COM taken for the call) */
+static IAudioEndpointVolume *endpoint_volume(bool *co) {
+    *co = SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED));
+    IMMDeviceEnumerator *en = NULL;
+    IMMDevice *dev = NULL;
+    IAudioEndpointVolume *v = NULL;
+    HRESULT hr = CoCreateInstance(&YR_CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &YR_IID_IMMDeviceEnumerator, (void **)&en);
+    if (SUCCEEDED(hr)) hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(en, eRender, eConsole, &dev);
+    if (SUCCEEDED(hr)) hr = IMMDevice_Activate(dev, &YR_IID_IAudioEndpointVolume, CLSCTX_ALL, NULL, (void **)&v);
+    if (dev) IMMDevice_Release(dev);
+    if (en) IMMDeviceEnumerator_Release(en);
+    return SUCCEEDED(hr) ? v : NULL;
+}
+
+int yr_audio_mute_get(bool *muted) {
+    bool co;
+    IAudioEndpointVolume *v = endpoint_volume(&co);
+    BOOL m = FALSE;
+    int r = v && SUCCEEDED(IAudioEndpointVolume_GetMute(v, &m)) ? 0 : -1;
+    if (v) IAudioEndpointVolume_Release(v);
+    if (co) CoUninitialize();
+    if (!r) *muted = m != FALSE;
+    return r;
+}
+
+int yr_audio_mute_set(bool muted) {
+    bool co;
+    IAudioEndpointVolume *v = endpoint_volume(&co);
+    int r = v && SUCCEEDED(IAudioEndpointVolume_SetMute(v, muted ? TRUE : FALSE, NULL)) ? 0 : -1;
+    if (v) IAudioEndpointVolume_Release(v);
+    if (co) CoUninitialize();
+    return r;
 }

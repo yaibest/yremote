@@ -68,6 +68,8 @@ struct yr_viewer {
     bool paused;
     uint16_t want_w, want_h;        /* (under lock) the picture area asked for: yr_viewer_size */
     uint8_t mode;                   /* (under lock) the quality asked for: yr_viewer_mode (YR_Q_*) */
+    yr_view_ask ask;                /* (under lock) the control center's: yr_viewer_ask (plans/11 T4, T5) */
+    unsigned host_feat;             /* (under lock) the welcome's YR_FEAT_* */
     bool stalled;
     bool told;                       /* hooks.state has the state as it is */
     uint32_t files;                  /* the host's files channel (files granted) */
@@ -76,6 +78,7 @@ struct yr_viewer {
     uint32_t moves;
     bool moves_want;
     yr_scroll_hint hint;             /* how far a wheel scrolls there (the host's, plans/10 X1); per120 0: none */
+    float volume;                    /* (libnpf's thread reads it; a float, torn reads harmless) the sound's gain here */
     bool moved;                      /* a move went: buttons carry where it was (the host moves there first) */
     uint16_t mv_display, mv_x, mv_y;
     /* sound (media tag 12): decoded on libnpf's thread as it comes (Opus is cheap), played when cfg.play_audio */
@@ -275,6 +278,13 @@ static void hook_answered(void *u, uint32_t service, int rc, uint32_t channel, c
     uv_mutex_unlock(&v->lock);
     if (sized) view_send(v);   /* (the picture area said before the channel was there: the host fits to it now) */
     if (ok && v->xfer) yr_xfer_peer_feat(v->xfer, w.feat);   /* (the host takes compressed blocks: the welcome's feat) */
+    if (ok) {
+        uv_mutex_lock(&v->lock);
+        v->host_feat = w.feat;
+        bool asked = v->ask.cap_kbps || v->ask.fps || v->ask.chroma || v->ask.mute || v->ask.lock;
+        uv_mutex_unlock(&v->lock);
+        if (asked) view_send(v);   /* (asked before the channel was there, or a new service after a reconnect) */
+    }
     if (ok && v->cfg.hooks.welcome) v->cfg.hooks.welcome(v->cfg.hooks.u, &w);
     if (v->cfg.hooks.state) v->cfg.hooks.state(v->cfg.hooks.u, st, why2);
 }
@@ -425,7 +435,9 @@ static void audio_frame(yr_viewer *v, const void *buf, size_t len, uint64_t now)
     v->aseq_known = true;
     int n = opus_decode_float(v->opus, a.data, (opus_int32)a.len, pcm, 5760, 0);
     if (n <= 0) return;
-    if (v->out) yr_audio_play_write(v->out, pcm, n);
+    float g = v->volume;   /* (plans/11 T3's sound: 0 plays nothing, the packets still measured) */
+    if (g < 0.999f) for (int i = 0; i < n * 2; i++) pcm[i] *= g;
+    if (v->out && g > 0) yr_audio_play_write(v->out, pcm, n);
     double sum = 0;
     for (int i = 0; i < n * 2; i++) sum += (double)pcm[i] * pcm[i];
     uv_mutex_lock(&v->lock);
@@ -644,6 +656,7 @@ static void dec_run(void *arg) {
 yr_viewer *yr_viewer_open(const yr_viewer_cfg *c, char *err, size_t errcap) {
     yr_viewer *v = yb_calloc(1, sizeof *v);
     v->mode = YR_Q_SHARP;   /* (the toolbar's default: text sharp, the frame rate gives way first) */
+    v->volume = 1;
     v->cfg = *c;
     uv_mutex_init(&v->lock);
     uv_cond_init(&v->cv);
@@ -753,6 +766,17 @@ void yr_viewer_view(yr_viewer *v, const yr_view *view) {
     if (k && ch) yr_node_send(v->node, ch, buf, k);
 }
 
+void yr_viewer_sas(yr_viewer *v) {
+    uint8_t buf[16];
+    uv_mutex_lock(&v->lock);
+    uint32_t ch = v->chan;
+    uv_mutex_unlock(&v->lock);
+    size_t n = yr_msg_put(buf, sizeof buf, YR_MSG_SAS, 0, NULL, 0);
+    if (n && ch) yr_node_send(v->node, ch, buf, n);
+}
+
+void yr_viewer_volume(yr_viewer *v, float gain) { v->volume = gain < 0 ? 0 : gain > 1 ? 1 : gain; }
+
 bool yr_viewer_scroll_hint(yr_viewer *v, yr_scroll_hint *out) {
     uv_mutex_lock(&v->lock);
     *out = v->hint;
@@ -772,7 +796,8 @@ int yr_viewer_displays(yr_viewer *v, yr_display *out, int max, int *current) {
 
 static void view_send(yr_viewer *v) {
     uv_mutex_lock(&v->lock);
-    yr_view vw = { (uint8_t)v->disp_cur, v->want_w, v->want_h, v->mode, true, v->paused };
+    yr_view vw = { (uint8_t)v->disp_cur, v->want_w, v->want_h, v->mode, true, v->paused,
+                   v->ask.cap_kbps, v->ask.fps, v->ask.chroma, v->ask.mute, v->ask.lock };
     uv_mutex_unlock(&v->lock);
     yr_viewer_view(v, &vw);
 }
@@ -801,6 +826,21 @@ void yr_viewer_mode(yr_viewer *v, int mode) {
     v->mode = (uint8_t)mode;
     uv_mutex_unlock(&v->lock);
     if (!same) view_send(v);
+}
+
+void yr_viewer_ask(yr_viewer *v, const yr_view_ask *a) {
+    uv_mutex_lock(&v->lock);
+    bool same = !memcmp(&v->ask, a, sizeof *a);
+    v->ask = *a;
+    uv_mutex_unlock(&v->lock);
+    if (!same) view_send(v);
+}
+
+void yr_viewer_ask_get(yr_viewer *v, yr_view_ask *a, unsigned *host_feat) {
+    uv_mutex_lock(&v->lock);
+    *a = v->ask;
+    if (host_feat) *host_feat = v->host_feat;
+    uv_mutex_unlock(&v->lock);
 }
 
 int yr_viewer_mode_get(yr_viewer *v) {

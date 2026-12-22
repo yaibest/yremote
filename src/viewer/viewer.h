@@ -83,6 +83,10 @@ int yr_viewer_displays(yr_viewer *v, yr_display *out, int max, int *current);
 void yr_viewer_display(yr_viewer *v, int index);
 /* how far a wheel scrolls the part under it on the display shown, as the host learned (plans/10 X1): false none yet */
 bool yr_viewer_scroll_hint(yr_viewer *v, yr_scroll_hint *out);
+/* the sound's volume here (0..1; 0: none played), any thread */
+void yr_viewer_volume(yr_viewer *v, float gain);
+/* Ctrl+Alt+Del on the host (its welcome's YR_FEAT_SAS) */
+void yr_viewer_sas(yr_viewer *v);
 /* not in front: the host stops the picture, keeping this display (app.md "同时连多台") */
 void yr_viewer_pause(yr_viewer *v, bool pause);
 /* the picture area here in pixels (the window's points times its screen's scale): the host fits its capture into it,
@@ -92,6 +96,16 @@ void yr_viewer_size(yr_viewer *v, uint16_t w, uint16_t h);
 /* the picture's quality (proto/caps.h's YR_Q_*: smooth, sharp, original); sent when it changed */
 void yr_viewer_mode(yr_viewer *v, int mode);
 int yr_viewer_mode_get(yr_viewer *v);
+/* the control center's asks (plans/11 T4, T5), sent with the view when they changed; the host does what its welcome's
+ * YR_FEAT_* say it can (yr_viewer_ask_get gives them) */
+typedef struct {
+    uint32_t cap_kbps;               /* 0: as the path allows */
+    uint16_t fps;                    /* 0: the tier's */
+    uint8_t chroma;                  /* proto/caps.h YR_VIEW_CH_* */
+    bool mute, lock;                 /* the host's speakers muted while connected; its screen locked at the end */
+} yr_view_ask;
+void yr_viewer_ask(yr_viewer *v, const yr_view_ask *a);
+void yr_viewer_ask_get(yr_viewer *v, yr_view_ask *a, unsigned *host_feat);
 /* this side's clipboard text to the host (it takes it only with the clipboard granted) */
 void yr_viewer_clip(yr_viewer *v, const char *text, size_t len);
 

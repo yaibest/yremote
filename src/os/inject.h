@@ -29,5 +29,10 @@ bool yr_inject_allowed(bool ask);
 int yr_inject(const yr_inj *e);
 /* every key and button injected and still down: up (a viewer gone, input.md "卡键") */
 void yr_inject_release_all(void);
+/* Ctrl+Alt+Del (the secure attention sequence: the logon screen's menu). Windows: SendSAS from sas.dll, which only a
+ * service or a SYSTEM process may call (the service's session process), and only with the policy that allows software
+ * to send it (SoftwareSASGeneration); elsewhere none. can: this process is one that may try */
+bool yr_inject_sas_can(void);
+int yr_inject_sas(void);
 
 #endif

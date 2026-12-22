@@ -425,6 +425,18 @@ int lab_view(const lab_opts *o) {
         }
         static bool switched;
         static bool area_told;   /* (--area: the picture area, as a window would say it) */
+        static int ask_step;      /* (--ask K[,fps[,444]] at live, then --ask-at T:K at T s: the control center's, plans/11 T4) */
+        if (t_live && ask_step == 0 && (o->ask_kbps || o->ask_fps || o->ask_444 || o->ask_mute || o->ask_lock)) {
+            yr_view_ask a = { (uint32_t)o->ask_kbps, (uint16_t)o->ask_fps, o->ask_444 ? YR_VIEW_CH_444 : 0, o->ask_mute != 0, o->ask_lock != 0 };
+            yr_viewer_ask(v, &a);
+            ask_step = 1;
+        }
+        if (t_live && ask_step < 2 && o->ask_at > 0 && now - t_live > (uint64_t)(o->ask_at * 1e6)) {
+            yr_view_ask a = { (uint32_t)o->ask_at_kbps, (uint16_t)o->ask_fps, o->ask_444 ? YR_VIEW_CH_444 : 0, false, false };
+            yr_viewer_ask(v, &a);
+            printf("lab view: asking at most %d kbit/s now\n", o->ask_at_kbps);
+            ask_step = 2;
+        }
         if (o->area_w && t_live && !area_told) { area_told = true; yr_viewer_size(v, (uint16_t)o->area_w, (uint16_t)o->area_h); }
         if (o->display_at > 0 && t_live && !switched && now - t_live > (uint64_t)(o->display_at * 1e6)) {
             switched = true;
@@ -673,6 +685,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--moves")) o.moves = true;
         else if (!strcmp(a, "--wheel")) o.wheel = true;
         else if (!strcmp(a, "--inject")) o.inject = true;
+        else if (ARG("--ask")) { sscanf(v, "%d,%d,%d,%d,%d", &o.ask_kbps, &o.ask_fps, &o.ask_444, &o.ask_mute, &o.ask_lock); }
+        else if (ARG("--ask-at")) { sscanf(v, "%lf:%d", &o.ask_at, &o.ask_at_kbps); }
         else if (!strcmp(a, "--spawn")) o.spawn = true;
         else if (!strcmp(a, "--audio")) o.audio = true;
         else if (!strcmp(a, "--play")) o.play = true;
@@ -687,6 +701,14 @@ int main(int argc, char **argv) {
     if (!strcmp(o.mode, "oscheck")) return lab_oscheck();
     if (!strcmp(o.mode, "audiocheck")) return lab_audiocheck();
     if (!strcmp(o.mode, "capcheck")) return lab_capcheck(&o);
+    if (!strcmp(o.mode, "mute-on") || !strcmp(o.mode, "mute-off"))   /* (a test machine's output set: the checks' start) */
+        return yr_audio_mute_set(!strcmp(o.mode, "mute-on")) ? 1 : 0;
+    if (!strcmp(o.mode, "mute")) {   /* (yremote-lab mute: the default output's mute now, plans/11 T5's checks) */
+        bool m = false;
+        int r = yr_audio_mute_get(&m);
+        printf("mute: %s\n", r ? "none on this output" : m ? "muted" : "on");
+        return r ? 1 : 0;
+    }
     if (!strcmp(o.mode, "setpw")) {   /* the access password of the host whose folder is --dir */
         if (!o.password || strlen(o.password) < 8) { fprintf(stderr, "lab setpw: --password of 8 characters or more\n"); return 2; }
         yr_mkdir(o.dir);

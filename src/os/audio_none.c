@@ -12,3 +12,5 @@ yr_audio_out *yr_audio_play_open(char *err, size_t errcap) { yb_snprintf(err, er
 int yr_audio_play_write(yr_audio_out *o, const float *pcm, int frames) { (void)o; (void)pcm; (void)frames; return 0; }
 int yr_audio_play_queued_ms(yr_audio_out *o) { (void)o; return 0; }
 void yr_audio_play_close(yr_audio_out *o) { (void)o; }
+int yr_audio_mute_get(bool *muted) { (void)muted; return -1; }
+int yr_audio_mute_set(bool muted) { (void)muted; return -1; }

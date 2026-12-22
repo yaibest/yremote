@@ -25,7 +25,12 @@ enum { YR_AUTH_NONE = 0, YR_AUTH_CODE = 1, YR_AUTH_ACCOUNT = 2, YR_AUTH_PASSWORD
 /* what a side can do beyond version 1 ("feat" in the hello and the welcome; none from an older one) */
 enum {
     YR_FEAT_FILES_Z = 1,      /* takes file data compressed (files.h YR_FILE_DATA_Z: plans/09 B4) */
-    YR_FEAT_ALL = 1
+    /* a host's (plans/11 T4, T5): what its viewer's control center may ask */
+    YR_FEAT_MUTE = 2,         /* mutes its speakers while controlled (yr_view.mute) */
+    YR_FEAT_LOCK = 4,         /* locks its screen when the session ends (yr_view.lock) */
+    YR_FEAT_444 = 8,          /* can send this viewer 4:4:4 (yr_view.chroma) */
+    YR_FEAT_SAS = 16,         /* sends Ctrl+Alt+Del (YR_MSG_SAS) */
+    YR_FEAT_ALL = 31
 };
 
 typedef struct {
@@ -73,6 +78,7 @@ enum { YR_OS_UNKNOWN = 0, YR_OS_MAC = 1, YR_OS_WINDOWS = 2, YR_OS_LINUX = 3 };
 
 /* the picture's quality, as the viewer's toolbar asks (P1, research/yremote-画质优化分析.html) */
 enum { YR_Q_SMOOTH = 0, YR_Q_SHARP = 1, YR_Q_ORIGINAL = 2 };
+enum { YR_VIEW_CH_ANY = 0, YR_VIEW_CH_420 = 1, YR_VIEW_CH_444 = 2 };   /* yr_view.chroma */
 
 typedef struct {
     uint8_t display;
@@ -80,6 +86,12 @@ typedef struct {
     uint8_t mode;             /* YR_Q_*: no "mode" in the JSON (an older viewer) reads as YR_Q_SHARP */
     bool quality;             /* quality first (lower frame rate) rather than smoothness */
     bool pause;               /* not in front: no video, cursor, audio (app.md "同时连多台") */
+    /* the control center's (plans/11 T4, T5); none in the JSON (an older viewer): all 0, as before */
+    uint32_t cap_kbps;        /* the rate at most (0: the tier's); the path still gives way below it */
+    uint16_t fps;             /* the frame rate at most (0: the tier's) */
+    uint8_t chroma;           /* YR_VIEW_CH_*: 0 as negotiated, 4:2:0, or 4:4:4 (only with the welcome's YR_FEAT_444) */
+    bool mute;                /* the host's speakers muted while this viewer controls (its sound still sent) */
+    bool lock;                /* the host's screen locked when this session ends */
 } yr_view;
 
 /* the JSON text into out (NUL ended): its length, 0 when it does not fit */

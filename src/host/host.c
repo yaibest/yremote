@@ -6,6 +6,8 @@
 #include "os/time.h"
 #include "os/video.h"
 #include "os/audio.h"
+#include "os/lockscreen.h"
+#include "os/inject.h"
 #include "proto/audio.h"
 #include "proto/frame.h"
 #include "proto/msg.h"
@@ -46,6 +48,15 @@ typedef struct conn {
     uint32_t audio;                 /* the sound stream (granted sound) */
     uint32_t moves;                 /* the viewer's stream of pointer moves, in the slot the answer gave (plans/09 S2) */
     uint32_t hint_gen;              /* the scroll hint it was sent last (yr_host's hint_gen) */
+    /* its control center's asks (YR_MSG_VIEW, plans/11 T4, T5): the rate and frame rate at most, the colour, the host's
+     * speakers muted while it controls, the screen locked when it ends */
+    uint32_t want_kbps;
+    uint16_t want_fps;
+    uint8_t want_ch;                /* YR_VIEW_CH_* */
+    bool want_mute, want_lock;
+    bool can_444;                   /* this viewer decodes the codec in 4:4:4 and an encoder here makes it */
+    uint8_t neg_chroma, enc_chroma; /* the chroma negotiated at its start, and its encoder's */
+    uint64_t since_us;              /* (the banner's) live since */
     uint32_t move_seq;              /* the newest input that placed the pointer (a move, a button with where): an older
                                      * move from the stream is stale and dropped */
     struct files_ctx *fctx;
@@ -142,6 +153,9 @@ struct yr_host {
     uint32_t hint_gen;
     /* the scroll estimated where the source says no moves: the last picture's luma thumbnail, kept while wheels come
      * (SCROLL_THUMB_US after the last; the capture's thread's) */
+    /* the speakers muted for a viewer (plans/11 T5): how they were before, restored when no one asks any more (and at
+     * the next start when this process ended without: the mark file in the data folder) */
+    bool muted_by_us, mute_before;
     uint8_t *thumb_prev, *thumb_cur, *thumb_anchor;
     bool thumb_have, anchor_set;
     uint32_t anchor_round;          /* the learner's round the anchor is of */
@@ -252,7 +266,7 @@ static void enc_out(void *u, const yr_venc_out *o) {
     f.w = c->w;
     f.h = c->h;
     f.codec = c->codec;
-    f.chroma = c->chroma;
+    f.chroma = c->enc_chroma;   /* (the encoder's: a change of colour takes effect with its new encoder) */
     f.flags = (uint16_t)((o->key ? YR_FF_KEY | YR_FF_STANDALONE : 0) | (o->refresh ? YR_FF_STANDALONE : 0) |
                          (o->ltr ? YR_FF_LTR : 0) | (o->input_seq ? YR_FF_INPUT : 0) | (o->params_len ? YR_FF_PARAMS : 0));
     f.ltr_token = o->ltr_token;
@@ -523,6 +537,7 @@ static bool conn_encoder(yr_host *h, conn *c, char *err, size_t cap) {
     c->frame_cap = yr_frame_cap(c->kbps, c->fps, c->rtt_ms);
     /* (YREMOTE_NO_LTR: the lab's comparison, recovery by key frames only) */
     c->enc_mode = c->mode;
+    c->enc_chroma = c->chroma;
     yr_venc_cfg vc = { c->codec, c->chroma, w, hh, c->fps, c->kbps, c->frame_cap, qp_cap(c->mode), getenv("YREMOTE_NO_LTR") == NULL };
     uv_once(&ctxs_once, ctxs_init);
     enc_ctx *x = NULL;
@@ -588,6 +603,14 @@ static int on_main(void *u, const yr_msg *m) {
             c->want_w = v.w;   /* (the source follows at the next tick: pick_box) */
             c->mode = v.mode;  /* (its encoder made again at the next tick when the QP cap differs: encoder_fit) */
             c->want_h = v.h;
+            c->want_kbps = v.cap_kbps;   /* (the tick applies them: tick_conn, encoder_fit) */
+            c->want_fps = v.fps;
+            c->want_ch = v.chroma;
+            c->want_mute = v.mute && (c->grant & YR_PERM_CONTROL);   /* (only one who may control may quiet this computer) */
+            c->want_lock = v.lock && (c->grant & YR_PERM_CONTROL);
+            uint8_t ch = v.chroma == YR_VIEW_CH_444 && c->can_444 ? YR_CHROMA_444 : v.chroma == YR_VIEW_CH_420 ? YR_CHROMA_420 : c->neg_chroma;
+            if (ch == YR_CHROMA_444 && !c->can_444) ch = YR_CHROMA_420;
+            c->chroma = ch;
             if (v.display < h->ndisp && v.display != c->display) {   /* (another display: a refresh at its first picture) */
                 c->display = v.display;
                 c->display_id = h->disp[v.display].id;
@@ -604,6 +627,9 @@ static int on_main(void *u, const yr_msg *m) {
         break;
     }
     case YR_MSG_BYE: c->dead = true; c->why = "the viewer said bye"; break;
+    case YR_MSG_SAS:   /* (plans/11 T3's tools: only one who may control; the service's session process may send it) */
+        if (c->grant & YR_PERM_CONTROL) fprintf(stderr, "yremote host: Ctrl+Alt+Del %s\n", yr_inject_sas() == 0 ? "sent" : "not here");
+        break;
     case YR_MSG_CLIP_TEXT:
         if ((c->grant & YR_PERM_CLIP) && m->len && m->len <= YR_CLIP_INLINE && yb_utf8_valid((const char *)m->body, m->len) &&
             h->cfg.hooks.clip)
@@ -833,7 +859,13 @@ static void decide_run(void *arg) {
     c->hello = hello;
     c->grant = grant;
     c->codec = ec[pick].codec;
-    c->chroma = ec[pick].chroma;
+    c->chroma = c->neg_chroma = ec[pick].chroma;
+    c->can_444 = false;   /* (the control center's 真彩: an encoder here and the viewer's decoder, that codec in 4:4:4) */
+    for (int i = 0; i < h->nenc; i++)
+        if (h->enc_caps[i].codec == c->codec && h->enc_caps[i].chroma == YR_CHROMA_444)
+            for (int k = 0; k < hello.ndecode; k++)
+                c->can_444 |= hello.decode[k].codec == c->codec && hello.decode[k].chroma == YR_CHROMA_444;
+    c->since_us = yr_now_us();
     c->display = 0;   /* (the main one: see the welcome below) */
     if (have_si) { c->path = si.path; c->rtt_ms = si.rtt_ms; }
     c->live = true;   /* (so the source starts and gives its size) */
@@ -850,6 +882,11 @@ static void decide_run(void *arg) {
     wl.codec = c->codec;
     wl.os = YR_OS_HERE;
     wl.feat = getenv("YREMOTE_NO_FILES_Z") ? 0 : YR_FEAT_FILES_Z;   /* (YREMOTE_NO_FILES_Z: the lab's A/B) */
+    bool mu;
+    if (yr_audio_mute_get(&mu) == 0) wl.feat |= YR_FEAT_MUTE;
+    if (yr_lock_screen_can()) wl.feat |= YR_FEAT_LOCK;
+    if (c->can_444) wl.feat |= YR_FEAT_444;
+    if (yr_inject_sas_can()) wl.feat |= YR_FEAT_SAS;
     wl.chroma = c->chroma;
     wl.ndisplays = h->src->displays(h->src, wl.displays, YR_DISPLAYS_MAX);
     uv_mutex_lock(&h->lock);   /* (the list this viewer knows; its display: the main one) */
@@ -1070,6 +1107,10 @@ static void hook_channel_writable(void *u, uint32_t channel) {
 /* ---- the tick: tiers, rates, idle connections, teardown ---- */
 
 static void conn_free(yr_host *h, conn *c) {
+    if (c->live && c->want_lock && (c->grant & YR_PERM_CONTROL)) {   /* (plans/11 T5: its session over, the screen locked) */
+        int r = yr_lock_screen();
+        fprintf(stderr, "yremote host: the screen %s as the viewer asked\n", r == 0 ? "locked" : "could not be locked");
+    }
     if (c->live) {
         fprintf(stderr, "yremote host: %s gone: %s\n", c->peer[0] ? c->peer : "a viewer", c->why ? c->why : "closed");
         char pe[200];
@@ -1204,6 +1245,9 @@ static bool tick_conn(yr_host *h, conn *c, uint64_t now, const yr_session_info *
     bool short_now = ms.capacity_short || now < c->cong_until;
     if (!short_now) fps = t.max_fps;
     else if (fps < 30 && !ms.capacity_short) fps = t.max_fps < 30 ? t.max_fps : 30;
+    /* (the viewer's control center: at most this rate and this frame rate; the path still gives way below them) */
+    if (c->want_kbps && k > c->want_kbps) k = c->want_kbps < 150 ? 150 : c->want_kbps;
+    if (c->want_fps && fps > c->want_fps) fps = c->want_fps;
     uint32_t cap = yr_frame_cap(k, fps, c->rtt_ms);
     bool change = t.tier != c->tier.tier || fps != c->fps || (k > c->kbps ? k - c->kbps : c->kbps - k) * 10 > c->kbps ||
                   cap != c->frame_cap;
@@ -1281,7 +1325,7 @@ static void encoder_fit(yr_host *h, conn *c) {
     uv_mutex_unlock(&h->lock);
     if (!due) return;
     uv_mutex_lock(&c->enc_lock);
-    bool other = c->enc && (c->w != h->src_w || c->h != h->src_h || qp_cap(c->enc_mode) != qp_cap(c->mode));
+    bool other = c->enc && (c->w != h->src_w || c->h != h->src_h || qp_cap(c->enc_mode) != qp_cap(c->mode) || c->enc_chroma != c->chroma);
     yr_venc *old = other ? c->enc : NULL;
     if (other) c->enc = NULL;
     uv_mutex_unlock(&c->enc_lock);
@@ -1291,6 +1335,41 @@ static void encoder_fit(yr_host *h, conn *c) {
     if (!conn_encoder(h, c, err, sizeof err)) fprintf(stderr, "yremote host: the encoder for the new size: %s\n", err);
     else fprintf(stderr, "yremote host: the picture is %ux%u now (quality %d, QP at most %d)\n", h->src_w, h->src_h, c->mode,
                  qp_cap(c->mode));
+}
+
+/* the speakers muted while a viewer who controls asks (plans/11 T5), as they were once none does; off: as they were
+ * (closing). The state before is kept in a mark file of the data folder: a process ended without putting it back (a
+ * crash, a kill) puts it back at its next start (yr_host_open) */
+static void mute_mark_path(yr_host *h, char *out, size_t cap) {
+    yb_snprintf(out, cap, "%s/muted-by-yremote", h->cfg.node.data_dir ? h->cfg.node.data_dir : ".");
+}
+
+static void mute_apply(yr_host *h, bool off) {
+    uv_mutex_lock(&h->lock);
+    bool want = false;
+    for (int i = 0; i < YR_HOST_CONNS && !off; i++) want |= h->conns[i].live && !h->conns[i].dead && h->conns[i].want_mute;
+    bool was = h->muted_by_us, before = h->mute_before;
+    uv_mutex_unlock(&h->lock);
+    if (want == was) return;
+    char mark[1100];
+    mute_mark_path(h, mark, sizeof mark);
+    if (want) {
+        bool m = false;
+        if (yr_audio_mute_get(&m) != 0) return;
+        FILE *f = fopen(mark, "w");
+        if (f) { fputs(m ? "1" : "0", f); fclose(f); }
+        if (yr_audio_mute_set(true) != 0) { remove(mark); return; }
+        fprintf(stderr, "yremote host: the speakers muted for a viewer (they were %s)\n", m ? "muted" : "on");
+        before = m;
+    } else {
+        yr_audio_mute_set(before);
+        remove(mark);
+        fprintf(stderr, "yremote host: the speakers as they were (%s)\n", before ? "muted" : "on");
+    }
+    uv_mutex_lock(&h->lock);
+    h->muted_by_us = want;
+    h->mute_before = before;
+    uv_mutex_unlock(&h->lock);
 }
 
 static void tick_run(void *arg) {
@@ -1305,6 +1384,7 @@ static void tick_run(void *arg) {
         displays_check(h, now);
         source_apply(h);
         audio_apply(h);
+        mute_apply(h, false);
         for (int i = 0; i < YR_HOST_CONNS; i++) {
             conn *c = &h->conns[i];
             encoder_fit(h, c);
@@ -1361,6 +1441,17 @@ yr_host *yr_host_open(const yr_host_cfg *c, char *err, size_t errcap) {
     nc.u = h;
     h->node = yr_node_open(&nc, err, errcap);
     if (!h->node) { free(h); return NULL; }
+    {   /* (muted for a viewer by a process that ended without putting it back: as it was) */
+        char mark[1100], v[4] = "";
+        mute_mark_path(h, mark, sizeof mark);
+        FILE *f = fopen(mark, "r");
+        if (f) {
+            if (fgets(v, sizeof v, f)) yr_audio_mute_set(v[0] == '1');
+            fclose(f);
+            remove(mark);
+            fprintf(stderr, "yremote host: the speakers put back as they were before the last run muted them\n");
+        }
+    }
     uv_thread_create(&h->tick, tick_run, h);
     return h;
 }
@@ -1374,6 +1465,7 @@ void yr_host_close(yr_host *h) {
     uv_cond_signal(&h->stop_cv);
     uv_mutex_unlock(&h->stop_lock);
     uv_thread_join(&h->tick);
+    mute_apply(h, true);
     /* a bye to each viewer (transport.md): "update" asks them to come back, anything else ends it there */
     uint32_t chans[YR_HOST_CONNS];
     int nch = 0;
@@ -1507,4 +1599,41 @@ uint32_t yr_host_send_file(yr_host *h, const char *path) {
     uint32_t id = x ? yr_xfer_send(x, path) : 0;
     uv_mutex_unlock(&h->lock);
     return id;
+}
+
+int yr_host_viewers(yr_host *h, yr_host_viewer *out, int max) {
+    int n = 0;
+    uint64_t now = yr_now_us();
+    uv_mutex_lock(&h->lock);
+    for (int i = 0; i < YR_HOST_CONNS && n < max; i++) {
+        conn *c = &h->conns[i];
+        if (!c->live || c->dead) continue;
+        yr_host_viewer *v = &out[n++];
+        memset(v, 0, sizeof *v);
+        v->slot = i;
+        yb_snprintf(v->name, sizeof v->name, "%s", c->hello.name);
+        yb_snprintf(v->peer, sizeof v->peer, "%s", c->peer);
+        v->grant = c->grant;
+        v->mute = c->want_mute;
+        v->lock = c->want_lock;
+        v->seconds = c->since_us && now > c->since_us ? (int)((now - c->since_us) / 1000000u) : 0;
+    }
+    uv_mutex_unlock(&h->lock);
+    return n;
+}
+
+void yr_host_drop(yr_host *h, int slot) {
+    if (slot < 0 || slot >= YR_HOST_CONNS) return;
+    uv_mutex_lock(&h->lock);
+    conn *c = &h->conns[slot];
+    uint32_t chan = c->used && c->live && !c->dead ? c->chan : 0;
+    uv_mutex_unlock(&h->lock);
+    if (chan) {   /* (a bye first, off the lock: the viewer ends it there and does not come back on its own) */
+        uint8_t buf[16];
+        size_t n = yr_u8_put(buf, sizeof buf, YR_MSG_BYE, YR_BYE_HOST);
+        if (n) yr_node_send(h->node, chan, buf, n);
+    }
+    uv_mutex_lock(&h->lock);
+    if (c->used && c->live && !c->dead) { c->dead = true; c->why = "this computer's person ended it"; }
+    uv_mutex_unlock(&h->lock);
 }

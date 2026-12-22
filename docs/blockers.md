@@ -34,3 +34,7 @@
 | 6 / 安装包 | 签名、公证（macOS Developer ID）、Windows 安装程序、应用内更新（minisign 签的清单）、更新服务器 | 用户：签名身份和公证（会把包发给 Apple）、更新放在哪（照 ycode 的 code.yai.best？）、发版时间 | `tools/package.sh`：未签名的 `YRemote-0.1.0-macos.zip`（ad hoc 签名）和 `-windows.zip`（要 VC 运行库）可以拿去试 |
 | 6 / 发版 | 第一个公开版本 | 用户定时间和渠道 | — |
 | 9 / B1 | 干净的路上线上字节比载荷多约 21 %，而且和 FEC 开关无关（`docs/lab.md` 的“第 9 批”）：在 libnpf / AnLiu 里（包头、重传、带宽探测？），libnpf 没有按字节的统计 | 改 libnpf：`npf_media_stats` 交出发出的数据、重传、探测、校验各多少字节（照它的规矩一个提交，ycode 同步） | 量的是 netem 的 UDP 载荷 ÷ 被控端交给 libnpf 的字节 |
+| 10 / X2 | 分片编码、边编边发：102windev 的 Intel 编码器不按片输出（`SliceGenerationMode` 不支持），NVENC 没有机器 | 一台 NVIDIA 显卡的 Windows（同 4 / 3） | 整帧编、整帧发 |
+| 11 / T5 | 断开后锁屏：102windev 锁上以后要密码才能解开（同 5 / 3），没实测；macOS 没有公开的锁屏 | 用户在 102windev 前面（或一台可以随便锁的虚拟机） | 代码在（`LockWorkStation`），对方不能锁时那一项是灰的 |
+| 11 / T3 | Ctrl+Alt+Del（`SendSAS`）：只有服务的会话进程（SYSTEM）可以发，还要系统策略允许软件发（`SoftwareSASGeneration`），没实测 | 同 5 / 3 | 被控端不是 SYSTEM 时那一项是灰的 |
+| 11 / T1 | 经平台、没装服务时，“加一块屏”的新标签用一份复制的 libnpf 目录，被控端会不会再要临时码没测 | 真实网络和平台（同 1 / 7） | 直连、装了服务时都没有这个问题 |

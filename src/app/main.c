@@ -378,12 +378,12 @@ void app_hosting_set(bool on) {
         c.node.app_name = "yremote";
         yr_host_name(name, sizeof name);
         c.name = name;
-        if (!A.source) A.source = yr_source_screen();
+        if (!A.source) A.source = getenv("YREMOTE_TEST_SOURCE") ? yr_source_test() : yr_source_screen();   /* (tests: no screen) */
         c.source = A.source;
         c.hooks.decide = host_decide;
         c.hooks.trusted = host_trusted;
         c.trust_owner = true;
-        c.screen_check = true;
+        c.screen_check = !getenv("YREMOTE_TEST_NO_SCREEN_CHECK");   /* (tests: a viewer let in without the permission) */
         c.hooks.viewers = host_viewers;
         c.hooks.inject = host_inject;
         c.hooks.clip = clip_came;
@@ -392,7 +392,7 @@ void app_hosting_set(bool on) {
         memcpy(c.pw_salt, A.pw_salt, sizeof c.pw_salt);
         memcpy(c.pw_key, A.pw_key, sizeof c.pw_key);
         c.log_path = A.log_path;
-        yr_inject_allowed(true);   /* (macOS: Accessibility, asked once; viewing works without it) */
+        yr_inject_allowed(!getenv("YREMOTE_TEST_NO_ASK"));   /* (macOS: Accessibility, asked once; viewing works without it) */
         c.fec = 1;
         yr_host *h = yr_host_open(&c, A.host_err, sizeof A.host_err);
         uv_mutex_lock(&A.host_lock);
@@ -515,6 +515,9 @@ void app_front_set(int i) {
     A.front = i;
 }
 
+static char conn_dir[CONNS_MAX][1100], conn_host[CONNS_MAX][128], conn_access[CONNS_MAX][128];   /* (a slot's: its cfg points at them) */
+static uint8_t conn_psk[CONNS_MAX][32];
+
 void app_connect(void) {
     int slot = -1;
     for (int i = 0; i < CONNS_MAX && slot < 0; i++) if (!A.conns[i].used) slot = i;
@@ -529,23 +532,20 @@ void app_connect(void) {
     c->file_pct = -1;
     yr_viewer_cfg vc;
     memset(&vc, 0, sizeof vc);
-    static char vdir[CONNS_MAX][1100];
     char tname[128];   /* (the target as a folder's name: what is not a letter, a digit, '.' or '-' becomes '_') */
     yb_snprintf(tname, sizeof tname, "%s", A.target);
     for (char *q = tname; *q; q++) if (!((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || *q == '.' || *q == '-')) *q = '_';
-    yb_snprintf(vdir[slot], sizeof vdir[slot], "%s/view-%s", A.dir, tname);
-    vc.node.data_dir = vdir[slot];
+    yb_snprintf(conn_dir[slot], sizeof conn_dir[slot], "%s/view-%s", A.dir, tname);
+    vc.node.data_dir = conn_dir[slot];
     vc.node.relays_only = getenv("YREMOTE_RELAYS_ONLY") != NULL;   /* (tests: the relay's path, never punched) */
     vc.node.app_name = "yremote";
-    static char hostbuf[CONNS_MAX][128];
-    static uint8_t psk[CONNS_MAX][32];
     char *colon = strrchr(A.target, ':');
     if (colon) {   /* direct: address:port + key */
-        yb_snprintf(hostbuf[slot], sizeof hostbuf[slot], "%.*s", (int)(colon - A.target), A.target);
-        vc.direct_host = hostbuf[slot];
+        yb_snprintf(conn_host[slot], sizeof conn_host[slot], "%.*s", (int)(colon - A.target), A.target);
+        vc.direct_host = conn_host[slot];
         vc.direct_port = (uint16_t)atoi(colon + 1);
-        yr_node_psk_from(A.secret, psk[slot]);
-        vc.psk = psk[slot];
+        yr_node_psk_from(A.secret, conn_psk[slot]);
+        vc.psk = conn_psk[slot];
     } else {       /* the platform: a number + a code */
         vc.node.platform_json = A.platform;
         vc.node.platform_len = A.platform_len;
@@ -555,11 +555,10 @@ void app_connect(void) {
     static char me[128];
     yr_host_name(me, sizeof me);
     vc.name = me;
-    static char access[CONNS_MAX][128];
     const char *saved = A.access[0] ? NULL : app_saved_pw(A.target);
-    yb_snprintf(access[slot], sizeof access[slot], "%s", A.access[0] ? A.access : saved ? saved : "");
+    yb_snprintf(conn_access[slot], sizeof conn_access[slot], "%s", A.access[0] ? A.access : saved ? saved : "");
     if (A.remember && A.access[0]) yb_snprintf(c->save_pw, sizeof c->save_pw, "%s", A.access);
-    vc.access_password = access[slot][0] ? access[slot] : NULL;
+    vc.access_password = conn_access[slot][0] ? conn_access[slot] : NULL;
     vc.want = YR_PERM_VIEW | YR_PERM_CONTROL | YR_PERM_CLIP | YR_PERM_FILE | YR_PERM_AUDIO;
     vc.play_audio = true;
     vc.hooks.file = conn_file;
@@ -570,6 +569,9 @@ void app_connect(void) {
     vc.hooks.cursor = conn_cursor;
     vc.hooks.displays = conn_displays;
     vc.hooks.u = c;
+    c->vc = vc;   /* (its strings are this slot's statics: opened again with it) */
+    c->want_display = -1;
+    c->volume = 1;
     char err[256] = "";
     /* (the service installed: its one instance of this computer does the connecting, architecture.md; not reachable:
      * this window's own) */
@@ -600,6 +602,74 @@ void app_conn_close(int i) {
         for (int k = 0; k < CONNS_MAX; k++) if (A.conns[k].used) { app_front_set(k); break; }
         if (A.front < 0 && A.page == PAGE_CONN) A.page = PAGE_HOME;
     }
+}
+
+/* (the service installed: its one instance does the connecting; else this window's) */
+static yr_viewer *conn_open(yr_viewer_cfg *vc, char *err, size_t cap) {
+    static char upipe[1100];
+    yr_viewer *v = NULL;
+    if (A.by_service) {
+        yr_conf_ui_pipe(upipe, sizeof upipe);
+        vc->node.pipe = upipe;
+        v = yr_viewer_open(vc, err, cap);
+        vc->node.pipe = NULL;
+    }
+    return v ? v : yr_viewer_open(vc, err, cap);
+}
+
+void app_conn_reopen(int i, bool relay) {
+    conn_ui *c = &A.conns[i];
+    if (!c->used) return;
+    if (c->v) yr_viewer_close(c->v);
+    c->v = NULL;
+    c->view.v = NULL;
+    yr_viewer_cfg vc = c->vc;
+    vc.node.relays_only = relay || getenv("YREMOTE_RELAYS_ONLY");
+    vc.password = NULL;   /* (a code is used once: the keys are pinned now) */
+    c->relayed = relay;
+    c->state = YR_VS_CONNECTING;
+    c->why[0] = 0;
+    char err[256] = "";
+    c->v = conn_open(&vc, err, sizeof err);
+    c->view.v = c->v;
+    if (!c->v) { c->state = YR_VS_CLOSED; yb_snprintf(c->why, sizeof c->why, "%s", err); }
+}
+
+int app_conn_add_display(int i, int display) {
+    conn_ui *o = &A.conns[i];
+    int slot = -1;
+    for (int k = 0; k < CONNS_MAX && slot < 0; k++) if (!A.conns[k].used) slot = k;
+    if (!o->used || slot < 0) return -1;
+    conn_ui *c = &A.conns[slot];
+    memset(c, 0, sizeof *c);
+    yr_remote_view_init(&c->view);
+    c->view.keymap = &A.keymap;
+    c->used = true;
+    c->file_pct = -1;
+    c->volume = 0;   /* (the first tab plays the sound: one is enough) */
+    yb_snprintf(c->name, sizeof c->name, "%s", o->name);
+    yb_snprintf(c->target, sizeof c->target, "%s", o->target);
+    c->vc = o->vc;
+    /* (its own libnpf folder, a copy of the first's: the same keys pinned; direct keys need nothing more) */
+    yb_snprintf(conn_dir[slot], sizeof conn_dir[slot], "%s~%d", o->vc.node.data_dir ? o->vc.node.data_dir : A.dir, slot);
+    if (o->vc.node.data_dir && !yr_exists(conn_dir[slot])) yr_copy_tree(o->vc.node.data_dir, conn_dir[slot], 0);
+    c->vc.node.data_dir = conn_dir[slot];
+    memcpy(conn_psk[slot], conn_psk[i], sizeof conn_psk[slot]);
+    yb_snprintf(conn_host[slot], sizeof conn_host[slot], "%s", conn_host[i]);
+    yb_snprintf(conn_access[slot], sizeof conn_access[slot], "%s", conn_access[i]);
+    if (c->vc.psk) c->vc.psk = conn_psk[slot];
+    if (c->vc.direct_host) c->vc.direct_host = conn_host[slot];
+    if (c->vc.access_password) c->vc.access_password = conn_access[slot];
+    c->vc.password = NULL;
+    c->vc.hooks.u = c;
+    c->want_display = display;
+    char err[256] = "";
+    c->v = conn_open(&c->vc, err, sizeof err);
+    c->view.v = c->v;
+    if (!c->v) { c->state = YR_VS_CLOSED; yb_snprintf(c->why, sizeof c->why, "%s", err); }
+    app_front_set(slot);
+    A.page = PAGE_CONN;
+    return slot;
 }
 
 void app_conn_close_later(int i) {
@@ -1580,6 +1650,12 @@ int main(int argc, char **argv) {
             if (sp2) { *sp2 = 0; yb_snprintf(A.access, sizeof A.access, "%s", sp2 + 1); }
         }
         app_connect();
+        if (getenv("YREMOTE_CONNECT2")) {   /* (tests: a second computer, "address:port key") */
+            yb_snprintf(A.target, sizeof A.target, "%s", getenv("YREMOTE_CONNECT2"));
+            char *sp = strchr(A.target, ' ');
+            if (sp) { *sp = 0; yb_snprintf(A.secret, sizeof A.secret, "%s", sp + 1); }
+            app_connect();
+        }
     }
     app_tray_init();
     for (;;) {
@@ -1590,6 +1666,21 @@ int main(int argc, char **argv) {
         cui_ctx *ui = cui_app_ui(app);
         app_tray_frame();
         present_measure(app);
+        for (int i = 0; i < CONNS_MAX; i++) {   /* (plans/11 T1: a tab's display once live; T2: since when) */
+            conn_ui *c = &A.conns[i];
+            if (!c->used) continue;
+            bool live = c->state == YR_VS_LIVE;
+            if (live && c->live_since <= 0) c->live_since = cui_time(cui_app_ui(app));
+            if (!live && c->state != YR_VS_CONNECTING) c->live_since = 0;
+            yr_display ds[YR_DISPLAYS_MAX];
+            int cur = 0;
+            int nd = live && c->want_display >= 0 && c->v ? yr_viewer_displays(c->v, ds, YR_DISPLAYS_MAX, &cur) : 0;
+            if (nd > c->want_display) {
+                if (cur != c->want_display) yr_viewer_display(c->v, c->want_display);
+                c->want_display = -1;
+            } else if (nd > 0) c->want_display = -1;   /* (that display is not there now: the one shown, named as it is) */
+            if (c->v) yr_viewer_volume(c->v, c->volume);
+        }
         bool video = A.front >= 0 && A.conns[A.front].used && A.conns[A.front].state == YR_VS_LIVE;
         cui_app_set_low_latency(app, video && !getenv("YREMOTE_VSYNC"));   /* (a video in front: frames out as soon as drawn; YREMOTE_VSYNC: the A/B) */
         bool busy = A.host != NULL;

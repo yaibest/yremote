@@ -282,6 +282,11 @@ size_t yr_view_json(const yr_view *v, char *out, size_t cap) {
     yyjson_mut_obj_add_bool(d, o, "quality", v->quality);
     yyjson_mut_obj_add_bool(d, o, "pause", v->pause);
     yyjson_mut_obj_add_int(d, o, "mode", v->mode);
+    if (v->cap_kbps) yyjson_mut_obj_add_uint(d, o, "kbps", v->cap_kbps);
+    if (v->fps) yyjson_mut_obj_add_uint(d, o, "fps", v->fps);
+    if (v->chroma) yyjson_mut_obj_add_int(d, o, "ch", v->chroma == YR_VIEW_CH_444 ? 444 : 420);
+    if (v->mute) yyjson_mut_obj_add_bool(d, o, "mute", true);
+    if (v->lock) yyjson_mut_obj_add_bool(d, o, "lock", true);
     return finish(d, o, out, cap);
 }
 
@@ -300,6 +305,12 @@ bool yr_view_parse(const char *json, size_t len, yr_view *v) {
         v->quality = yyjson_get_bool(yyjson_obj_get(o, "quality"));
         v->pause = yyjson_get_bool(yyjson_obj_get(o, "pause"));
         v->mode = (uint8_t)int_get(o, "mode", YR_Q_SMOOTH, YR_Q_ORIGINAL, YR_Q_SHARP);
+        v->cap_kbps = (uint32_t)int_get(o, "kbps", 0, 1000000, 0);   /* (0: the tier's; above 1 Gbit/s: none) */
+        v->fps = (uint16_t)int_get(o, "fps", 0, 240, 0);
+        int64_t ch = int_get(o, "ch", 0, 1000, 0);
+        v->chroma = ch == 444 ? YR_VIEW_CH_444 : ch == 420 ? YR_VIEW_CH_420 : YR_VIEW_CH_ANY;
+        v->mute = yyjson_get_bool(yyjson_obj_get(o, "mute"));
+        v->lock = yyjson_get_bool(yyjson_obj_get(o, "lock"));
     }
     yyjson_doc_free(doc);
     return ok;

@@ -132,22 +132,22 @@ set(YR_SESSION src/session/node.c src/session/auth.c src/session/node_pipe.c src
 set(YR_SERVICE src/service/conf.c src/service/service.c src/service/agent.c)
 set(YR_HOST src/host/host.c)
 set(YR_VIEWER src/viewer/viewer.c)
-list(APPEND YR_HOST src/host/source_screen.c)
+list(APPEND YR_HOST src/host/source_screen.c src/host/source_test.c)
 
 if(APPLE)
     set(YR_OS src/os/files.c src/os/time_posix.c src/os/files_posix.c src/os/video_vt.m src/os/capture_sck.m src/os/desk_mac.m src/os/ask_mac.m src/os/fetch_mac.m src/os/net_posix.c
         src/os/font_mac.m src/os/inject_mac.c src/os/clipboard_mac.m src/os/cursor_mac.m src/os/ipc_posix.c src/os/spawn_posix.c
-        src/os/svc_posix.c src/os/admin_posix.c src/os/keygrab_mac.m src/os/audio_mac.m src/os/audio_ring.c)
+        src/os/svc_posix.c src/os/admin_posix.c src/os/keygrab_mac.m src/os/audio_mac.m src/os/audio_ring.c src/os/lockscreen_none.c)
     set(YR_OS_LIBS "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo" "-framework Accelerate"
-        "-framework Foundation" "-framework ScreenCaptureKit" "-framework CoreGraphics" "-framework CoreText" "-framework Cocoa" "-framework ApplicationServices" "-framework AudioToolbox")
+        "-framework Foundation" "-framework ScreenCaptureKit" "-framework CoreGraphics" "-framework CoreText" "-framework Cocoa" "-framework ApplicationServices" "-framework AudioToolbox" "-framework CoreAudio")
 elseif(WIN32)
     set(YR_OS src/os/files.c src/os/time_win.c src/os/files_win.c src/os/net_win.c src/os/desk_win.c src/os/ask_win.c src/os/fetch_win.c src/os/inject_win.c src/os/clipboard_win.c
         src/os/cursor_win.c src/os/font_win.c src/os/video_mf.c src/os/capture_dxgi.c src/os/ipc_win.c src/os/spawn_win.c
-        src/os/svc_win.c src/os/admin_win.c src/os/keygrab_win.c src/os/audio_wasapi.c src/os/audio_ring.c)
+        src/os/svc_win.c src/os/admin_win.c src/os/keygrab_win.c src/os/audio_wasapi.c src/os/audio_ring.c src/os/lockscreen_win.c)
     set(YR_OS_LIBS ws2_32 iphlpapi bcrypt user32 gdi32 ole32 oleaut32 mfplat mfuuid mf strmiids d3d11 dxgi dxguid winmm advapi32 wtsapi32 userenv windowscodecs shell32 winhttp)
 else()
     set(YR_OS src/os/files.c src/os/time_posix.c src/os/files_posix.c src/os/net_posix.c src/os/video_none.c src/os/capture_none.c src/os/ask_none.c src/os/fetch_none.c src/os/ipc_posix.c
-        src/os/spawn_posix.c src/os/svc_posix.c src/os/admin_posix.c src/os/keygrab_none.c src/os/audio_none.c)
+        src/os/spawn_posix.c src/os/svc_posix.c src/os/admin_posix.c src/os/keygrab_none.c src/os/audio_none.c src/os/lockscreen_none.c)
     set(YR_OS_LIBS)
 endif()
 

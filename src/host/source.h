@@ -5,6 +5,7 @@
 #include "host/host.h"
 
 yr_source *yr_source_screen(void);   /* the displays (os/capture.h) */
+yr_source *yr_source_test(void);     /* the window's tests: a moving bar, no screen (source_test.c) */
 void yr_source_free(yr_source *s);
 
 #endif

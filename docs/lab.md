@@ -349,3 +349,32 @@ Mac → 102windev（局域网直连，1080p，清晰档）：
 - **X4（截屏对准控制端的刷新）**：不做。计划说等分段延迟出来再定：第 9 批 S1 以后解码完 → 交给显示只剩 0.5 ms（Mac）/ 1.2 ms（Windows），剩下的是合成器等下一次刷新，窗口模式下量不到。而且我们的截屏是“画面变了才出帧”（ScreenCaptureKit、Desktop Duplication），没法提前截，只能推迟，推迟只会加延迟；只有固定节拍出帧（游戏串流那种）才能靠移相位省时间。
 - **X5（动时降分辨率）**：没做，计划里放在最后、“前四项有结果后再定”；列进 `docs/decisions.md`。
 - **X3（来回切换时参考旧帧）**：Intel 的编码器**支持** LTR 的三个接口（`LTRBufferControl`、`MarkLTRFrame`、`UseLTRFrame`，H.264 和 HEVC 都有），可以在 102windev 上做；还没做（要编码器侧的 LTR 标记和引用，加上被控端判断“新画面像不像之前的哪个桌面”）。
+
+## 第 11 批：标签页和控制中心（2026-12-22，`docs/plans/11-tabs.md`）
+
+### T4：画质的档
+
+实验台 `view --ask K[,fps[,444[,mute[,lock]]]]`（连上时）、`--ask-at T:K`（T 秒时改上限）。合成画面全屏都在动（`--motion 2`），netem 100 Mbit/s：
+
+| 要的上限 | 实际 | 帧率 |
+|---|---|---|
+| 不限（自动） | 25.7 Mbit/s | 60 |
+| 20 Mbit/s（超清） | 19.9 | 60 |
+| 8 Mbit/s（高清） | 8.07 | 60 |
+| 3 Mbit/s、30 fps | 3.07 | 19（码率太低，编码器自己丢帧） |
+| 连上 4 s 后从不限改成 5 Mbit/s | 24.5 → 4.8–4.9 | 60 → 32–33，**0 卡顿** |
+
+每档的画质（`yremote-lab bench`，HEVC，合成编辑器每帧滚动，1080p60）：35 Mbit/s 48.9 dB，20 Mbit/s 47.7 dB，8 Mbit/s 44.6 dB（3 Mbit/s 60 fps 只有 21 dB：第 1 批 E4 的悬崖）。切档不重建编码器；换色彩时重建一次（第一帧是关键帧），帧头里的色彩跟着编码器走，旧编码器剩下的帧不会被标错。
+
+### T5：被控端静音、断开后锁屏
+
+102windev（Windows），被控端是实验台，Mac 上的实验台控制端要求静音（`--ask 0,0,0,1,0`），`yremote-lab mute` 读默认输出的静音、`mute-on` / `mute-off` 设它：
+
+- 先设成不静音：连接期间是静音，断开后回到不静音（被控端日志 “the speakers muted for a viewer (they were on)”、“as they were (on)”）。
+- 原来就是静音：照旧静音，断开后还是静音。
+- 静音时把被控端强杀（`taskkill /f`）：还是静音；同一个数据目录再起一次被控端，开头就恢复成不静音（“put back as they were before the last run muted them”）。测完把这台机器设回原来的静音。
+- 锁屏没实测：102windev 锁上以后要那台机器的密码才能解开，后面的测试都会卡住（`blockers.md`）；macOS 没有公开的锁屏接口，被控端不报能锁，控制端那一项是灰的。
+
+### T1、T6：截图
+
+`YREMOTE_SHOT` 截的（实验台被控端在本机）：两台设备加一台的第二块屏共三个标签、侧栏“已连接 3”且不在前面的标“已暂停”；控制中心的画质页、工具页；安全卡；被控横幅展开（“lab viewer · 操作 · 断开后锁屏 · 已 5s”）。“断开所有远控”按下后，控制端收到 `BYE` 停下（状态“the host ended it”，不再重连），横幅马上消失。测试开关：`YREMOTE_TEST_ADD_DISPLAY=N`、`YREMOTE_TEST_CC=N`、`YREMOTE_TEST_SECURITY=1`、`YREMOTE_TEST_BANNER=1`、`YREMOTE_TEST_DROP_ALL=1`、`YREMOTE_CONNECT2`；没有屏幕权限的 Mac 上当被控端：`YREMOTE_TEST_SOURCE=1`（一张移动色带的测试画面，`host/source_test.c`）、`YREMOTE_TEST_NO_SCREEN_CHECK=1`、`YREMOTE_TEST_NO_ASK=1`（不弹辅助功能的授权框）。

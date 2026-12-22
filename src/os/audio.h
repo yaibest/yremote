@@ -26,4 +26,9 @@ int yr_audio_play_write(yr_audio_out *o, const float *pcm, int frames);
 int yr_audio_play_queued_ms(yr_audio_out *o);   /* waiting to be played */
 void yr_audio_play_close(yr_audio_out *o);
 
+/* the default output's mute (plans/11 T5: the host's speakers quiet while it is controlled, its sound still sent): 0,
+ * or -1 when this system or that device has none (HDMI outputs often do not) */
+int yr_audio_mute_get(bool *muted);
+int yr_audio_mute_set(bool muted);
+
 #endif

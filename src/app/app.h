@@ -42,6 +42,12 @@ typedef struct {
     double rate_t;
     float fps, mbps;
     uint8_t codec, chroma;        /* what the welcome said (the details: the status chip's card and the picture's corner) */
+    /* (plans/11) how it was opened: opened again with it (本次走中转), or another display of it in a tab of its own */
+    yr_viewer_cfg vc;
+    bool relayed;                 /* opened again through the relay only, this time */
+    int want_display;             /* that display once live (a tab added for it); -1 none */
+    double live_since;            /* (the UI thread's) the status's time connected */
+    float volume;                 /* its sound here, 0..1 (0: off) */
 } conn_ui;
 
 enum { PAGE_HOME = 0, PAGE_CONN, PAGE_ME };
@@ -156,6 +162,8 @@ void app_hosting_set(bool on);
 void app_connect(void);                       /* to A.target with A.secret, A.access */
 void app_conn_close(int i);
 void app_conn_close_later(int i);             /* from the window's build: closed after the frame (the frame uses it) */
+void app_conn_reopen(int i, bool relay);      /* the same computer again (relay: through the relay only, this time) */
+int app_conn_add_display(int i, int display); /* that computer's other display in a tab of its own: the new index, or -1 */
 void app_front_set(int i);                    /* -1: none in front */
 void app_password_set(const char *pw);        /* this computer's access password (A.pw_short when too short) */
 void app_password_clear(void);

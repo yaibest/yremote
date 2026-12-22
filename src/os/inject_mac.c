@@ -96,3 +96,6 @@ void yr_inject_release_all(void) {
     for (int b = 1; b <= 5; b++)
         if (buttons_down[b]) { yr_inj e = { YR_INJ_BUTTON, 0, 0, 0, b, false, 0, 0, false, 0, NULL, 0 }; yr_inject(&e); }
 }
+
+bool yr_inject_sas_can(void) { return false; }   /* (no such thing on a Mac) */
+int yr_inject_sas(void) { return -1; }

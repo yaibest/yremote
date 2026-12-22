@@ -28,6 +28,7 @@
 #include <ykit/look.h>
 #include <ykit/metrics.h>
 #include <ykit/split.h>
+#include <ykit/tabs.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -545,117 +546,339 @@ static void rates(conn_ui *c, const yr_viewer_stats *st) {
     c->rate_bytes = st->bytes_in;
 }
 
-static void toolbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w) {
-    bool narrow = w < 720;
-    cui_row(ui, .width = CUI_FILL, .height = CUI_PX(BAR_H), .align = CUI_ALIGN_CENTER, .pad_left = A.sidebar ? 12 : 8, .pad_right = 8, .gap = 6) {
+/* ---- the connection's strip (plans/11 T1-T5): its tabs, its state, its security card and its control center ---- */
+
+/* a tab's words: the computer's name and its display */
+static void tab_name(const conn_ui *c, char *out, size_t cap) {
+    char name[128];
+    uv_mutex_lock(&A.prompt_lock);
+    yb_snprintf(name, sizeof name, "%s", c->name);
+    uv_mutex_unlock(&A.prompt_lock);
+    yr_display ds[YR_DISPLAYS_MAX];
+    int cur = 0, nd = c->v && c->state == YR_VS_LIVE ? yr_viewer_displays(c->v, ds, YR_DISPLAYS_MAX, &cur) : 0;
+    if (nd > 0) yb_snprintf(out, cap, S(STR_TAB_NAME), name, (c->want_display >= 0 ? c->want_display : cur) + 1);
+    else yb_snprintf(out, cap, "%s", name);
+}
+
+typedef struct { kit_tab t; char name[160]; } tab_paint;
+static void paint_tab(cui_ctx *ui, cui_rect r, void *u) {
+    tab_paint *tp = u;
+    tp->t.name = tp->name;
+    kit_tab_paint(ui, r, &tp->t);
+}
+
+/* the signal: three bars by the round trip and the losses, lit as many as it is good */
+typedef struct { int bars; cui_color on, off; } signal_paint;
+static void paint_signal(cui_ctx *ui, cui_rect r, void *u) {
+    const signal_paint *s = u;
+    for (int i = 0; i < 3; i++) {
+        float h = 5 + 3.0f * (float)i, x = r.x + 2 + 5.0f * (float)i;
+        cui_draw_rect(ui, (cui_rect){ x, r.y + r.h / 2 + 6 - h, 3, h }, CUI_CORNERS(1), i < s->bars ? s->on : s->off);
+    }
+}
+static int signal_bars(const yr_viewer_stats *st) {
+    if (st->state != YR_VS_LIVE) return 0;
+    int rtt = st->rtt_ms > 0 ? st->rtt_ms : 0;
+    int bars = rtt < 60 ? 3 : rtt < 160 ? 2 : 1;
+    if (st->losses_told > 20 && bars > 1) bars--;   /* (losses told the host: frames that did not come) */
+    return bars;
+}
+
+/* the tiers of the quality menu (T4): the rate at most each, 0 the path's own */
+typedef struct { str_id name, desc; uint32_t kbps; int mode; } tier_row;
+static const tier_row TIERS[] = {
+    { STR_T_AUTO, STR_T_AUTO_D, 0, YR_Q_SHARP },
+    { STR_T_ORIGINAL, STR_T_ORIGINAL_D, 0, YR_Q_ORIGINAL },
+    { STR_T_ULTRA, STR_T_ULTRA_D, 20000, YR_Q_SHARP },
+    { STR_T_HD, STR_T_HD_D, 8000, YR_Q_SHARP },
+};
+static int tier_of(const yr_view_ask *a, int mode) {
+    if (mode == YR_Q_ORIGINAL && !a->cap_kbps) return 1;
+    for (int i = 0; i < (int)YR_COUNT(TIERS); i++) if (TIERS[i].mode == mode && TIERS[i].kbps == a->cap_kbps) return i;
+    return (int)YR_COUNT(TIERS);   /* (custom) */
+}
+
+/* the security card's state (T5): green when what the host can do is on, else "needs attention" */
+static bool secure_now(const yr_view_ask *a, unsigned feat) {
+    bool any = (feat & (YR_FEAT_MUTE | YR_FEAT_LOCK)) != 0;
+    return any && (!(feat & YR_FEAT_MUTE) || a->mute) && (!(feat & YR_FEAT_LOCK) || a->lock);
+}
+
+static void security_items(cui_ctx *ui, conn_ui *c) {
+    yr_view_ask a;
+    unsigned feat = 0;
+    yr_viewer_ask_get(c->v, &a, &feat);
+    yr_view_ask was = a;
+    kit_setting_begin_ex(ui, "sec-mute", S(STR_SEC_MUTE),
+                         &(kit_setting_opts){ .description = feat & YR_FEAT_MUTE ? S(STR_SEC_MUTE_D) : S(STR_SEC_CANNOT) });
+    if (feat & YR_FEAT_MUTE) { if (kit_switch(ui, "sec-mute-sw", a.mute)) a.mute = !a.mute; }
+    kit_setting_end(ui);
+    kit_setting_begin_ex(ui, "sec-lock", S(STR_SEC_LOCK),
+                         &(kit_setting_opts){ .description = feat & YR_FEAT_LOCK ? S(STR_SEC_LOCK_D) : S(STR_SEC_CANNOT) });
+    if (feat & YR_FEAT_LOCK) { if (kit_switch(ui, "sec-lock-sw", a.lock)) a.lock = !a.lock; }
+    kit_setting_end(ui);
+    kit_setting_begin_ex(ui, "sec-privacy", S(STR_SEC_PRIVACY), &(kit_setting_opts){ .description = S(STR_SEC_PRIVACY_D) });
+    kit_setting_end(ui);
+    if (memcmp(&a, &was, sizeof a)) yr_viewer_ask(c->v, &a);
+}
+
+enum { CC_DISPLAYS = 0, CC_QUALITY, CC_WINDOW, CC_SOUND, CC_SECURITY, CC_TOOLS, CC_COUNT };
+
+static void cc_displays(cui_ctx *ui, conn_ui *c) {
+    yr_display ds[YR_DISPLAYS_MAX];
+    int cur = 0, nd = c->v ? yr_viewer_displays(c->v, ds, YR_DISPLAYS_MAX, &cur) : 0;
+    for (int i = 0; i < nd; i++) {
+        char item[96];
+        yb_snprintf(item, sizeof item, S(STR_DISPLAY_ITEM), i + 1, (unsigned)ds[i].w, (unsigned)ds[i].h, ds[i].main ? S(STR_DISPLAY_MAIN) : "");
+        if (kit_menu_item(ui, item, .checked = i == cur, .icon = CUI_ICON_MONITOR) && i != cur) yr_viewer_display(c->v, i);
+    }
+    if (nd > 1 && kit_menu_item(ui, S(STR_CC_NEXT_DISPLAY), .shortcut = "⌥⌘N")) yr_viewer_display(c->v, (cur + 1) % nd);
+}
+
+static void cc_quality(cui_ctx *ui, int i) {
+    conn_ui *c = &A.conns[i];
+    yr_view_ask a;
+    unsigned feat = 0;
+    yr_viewer_ask_get(c->v, &a, &feat);
+    yr_view_ask was = a;
+    int mode = yr_viewer_mode_get(c->v), t = tier_of(&a, mode);
+    for (int k = 0; k < (int)YR_COUNT(TIERS); k++)
+        if (kit_menu_item(ui, S(TIERS[k].name), .checked = k == t, .shortcut = S(TIERS[k].desc))) {
+            a.cap_kbps = TIERS[k].kbps;
+            if (mode != TIERS[k].mode) yr_viewer_mode(c->v, TIERS[k].mode);
+        }
+    static float custom = 12;   /* (Mbit/s: the custom tier's) */
+    char cd[48];
+    yb_snprintf(cd, sizeof cd, S(STR_T_CUSTOM_D), (int)custom);
+    if (kit_menu_item(ui, S(STR_T_CUSTOM), .checked = t == (int)YR_COUNT(TIERS), .shortcut = cd)) a.cap_kbps = (uint32_t)custom * 1000;
+    if (t == (int)YR_COUNT(TIERS)) {   /* (custom: its rate on a slider, 1..50 Mbit/s) */
+        cui_row(ui, .width = CUI_FILL, .pad_x = 10) {
+            if (cui_slider_ex(ui, "custom-rate", &custom, 1, 50, &(cui_slider_opts){ .step = 1, .width = CUI_FILL }) && t == (int)YR_COUNT(TIERS))
+                a.cap_kbps = (uint32_t)custom * 1000;
+        }
+    }
+    kit_text(ui, S(STR_T_NOTE), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
+    kit_menu_separator(ui);
+    kit_text(ui, S(STR_CC_FPS), .tone = KIT_TONE_DIM, .small = true);
+    static const uint16_t fpss[2] = { 60, 30 };
+    for (int k = 0; k < 2; k++) {
+        char f[16];
+        yb_snprintf(f, sizeof f, "%u fps", fpss[k]);
+        if (kit_menu_item(ui, f, .checked = (a.fps ? a.fps : 60) == fpss[k])) a.fps = fpss[k] == 60 ? 0 : fpss[k];
+    }
+    kit_menu_separator(ui);
+    kit_text(ui, S(STR_CC_COLOR), .tone = KIT_TONE_DIM, .small = true);
+    bool can444 = (feat & YR_FEAT_444) != 0;
+    if (kit_menu_item(ui, S(STR_C_NORMAL), .checked = a.chroma != YR_VIEW_CH_444)) a.chroma = YR_VIEW_CH_420;
+    if (kit_menu_item(ui, S(STR_C_TRUE), .checked = a.chroma == YR_VIEW_CH_444, .disabled = !can444,
+                      .shortcut = can444 ? NULL : S(STR_C_TRUE_NO)))
+        a.chroma = YR_VIEW_CH_444;
+    kit_menu_separator(ui);
+    if (kit_menu_item(ui, S(STR_CC_RELAY), .checked = c->relayed, .shortcut = S(STR_CC_RELAY_D))) app_conn_reopen(i, !c->relayed);
+    if (c->v && memcmp(&a, &was, sizeof a)) yr_viewer_ask(c->v, &a);
+}
+
+static void cc_tools(cui_ctx *ui, conn_ui *c) {
+    unsigned feat = 0;
+    yr_view_ask a;
+    yr_viewer_ask_get(c->v, &a, &feat);
+    if (kit_menu_item(ui, S(STR_SAS), .icon = CUI_ICON_KEYBOARD, .disabled = !(feat & YR_FEAT_SAS) || !c->view.control)) yr_viewer_sas(c->v);
+    if (kit_menu_item(ui, S(STR_CLIP_SYNC), .icon = CUI_ICON_CLIPBOARD, .checked = A.clip_on)) A.clip_on = !A.clip_on;
+    if (kit_menu_item(ui, S(STR_SEND_FILE), .icon = CUI_ICON_UPLOAD)) {
+        char path[1100];
+        if (cui_app_file_dialog(A.app, &(cui_file_dialog_opts){ .kind = CUI_FILE_OPEN, .title = S(STR_CHOOSE_FILE) }, path, sizeof path))
+            yr_viewer_send_file(c->v, path);
+    }
+    if (c->view.control) {
+        if (kit_menu_item(ui, S(STR_VIEW_ONLY), .checked = c->view.view_only)) c->view.view_only = true;
+        if (kit_menu_item(ui, S(STR_CONTROL), .checked = !c->view.view_only)) c->view.view_only = false;
+        static const str_id kn[YR_KM_PRESETS] = { STR_KM_PHYSICAL, STR_KM_AUTO, STR_KM_CTRL_CMD, STR_KM_ALT_CMD };
+        static const str_id kd[YR_KM_PRESETS] = { STR_KM_PHYSICAL_D, STR_KM_AUTO_D, STR_KM_CTRL_CMD_D, STR_KM_ALT_CMD_D };
+        int p = A.keymap.preset < YR_KM_PRESETS ? A.keymap.preset : 0;
+        kit_menu_separator(ui);
+        for (int i = 0; i < YR_KM_PRESETS; i++)
+            if (kit_menu_item(ui, S(kn[i]), .checked = i == p, .shortcut = S(kd[i]), .icon = i == 0 ? CUI_ICON_KEYBOARD : NULL) && i != p) {
+                A.keymap.preset = (uint8_t)i;
+                app_keymap_save();
+            }
+    }
+}
+
+/* the control center: its kinds at the left, the chosen kind's items at the right, Disconnect at the bottom (T3) */
+static void control_center(cui_ctx *ui, int i, cui_rect anchor) {
+    conn_ui *c = &A.conns[i];
+    static int kind = CC_QUALITY;
+    static const str_id kn[CC_COUNT] = { STR_CC_DISPLAYS, STR_CC_QUALITY, STR_CC_WINDOW, STR_CC_SOUND, STR_CC_SECURITY, STR_CC_TOOLS };
+    static const char *const ki[CC_COUNT] = { CUI_ICON_MONITOR, CUI_ICON_SPARKLES, CUI_ICON_MAXIMIZE_2, CUI_ICON_VOLUME_2, CUI_ICON_SHIELD, CUI_ICON_SETTINGS };
+    kit_popover(ui, "cc", .anchor = anchor, .width = 520, .pad = 8, .max_height = 560) {
+        cui_row(ui, .width = CUI_FILL, .gap = 8, .align = CUI_ALIGN_START) {
+            cui_column(ui, .width = CUI_PX(150), .gap = 2) {
+                for (int k = 0; k < CC_COUNT; k++) {
+                    char id[16];
+                    yb_snprintf(id, sizeof id, "cc-k%d", k);
+                    if (kit_nav_item(ui, id, S(kn[k]), ki[k], k == kind)) kind = k;
+                }
+                cui_gap(ui, 8);
+                static int test_cc;   /* (tests: YREMOTE_TEST_CC=N: that kind shown, for its screenshot) */
+                if (getenv("YREMOTE_TEST_CC") && !test_cc++) kind = atoi(getenv("YREMOTE_TEST_CC"));
+                if (kit_button(ui, "cc-disconnect", S(STR_DISCONNECT), KIT_BUTTON_DANGER, true)) {
+                    cui_popover_close(ui, "cc");
+                    app_conn_close_later(i);
+                }
+            }
+            cui_column(ui, .width = CUI_FILL, .gap = 2) {
+                kit_text(ui, S(kn[kind]), .medium = true);
+                cui_gap(ui, 4);
+                if (!c->v || c->state != YR_VS_LIVE) kit_text(ui, state_text(c), .tone = KIT_TONE_MUTED);
+                else if (kind == CC_DISPLAYS) cc_displays(ui, c);
+                else if (kind == CC_QUALITY) cc_quality(ui, i);
+                else if (kind == CC_WINDOW) {
+                    if (kit_menu_item(ui, S(STR_FIT), .checked = c->view.fit)) c->view.fit = true;
+                    if (kit_menu_item(ui, S(STR_ACTUAL), .checked = !c->view.fit)) c->view.fit = false;
+                    if (kit_menu_item(ui, S(STR_FULLSCREEN), .checked = cui_app_is_fullscreen(A.app), .icon = CUI_ICON_MAXIMIZE_2))
+                        cui_app_toggle_fullscreen(A.app);
+                } else if (kind == CC_SOUND) {
+                    bool on = c->volume > 0;
+                    if (kit_menu_item(ui, S(STR_SOUND_ON), .checked = on, .icon = CUI_ICON_VOLUME_2)) c->volume = on ? 0 : 1;
+                    if (c->volume > 0) {
+                        kit_text(ui, S(STR_VOLUME), .tone = KIT_TONE_DIM, .small = true);
+                        float vol = c->volume * 100;
+                        cui_row(ui, .width = CUI_FILL, .pad_x = 10)
+                            if (cui_slider_ex(ui, "volume", &vol, 0, 100, &(cui_slider_opts){ .step = 1, .width = CUI_FILL })) c->volume = vol / 100;
+                    }
+                } else if (kind == CC_SECURITY) security_items(ui, c);
+                else cc_tools(ui, c);
+            }
+        }
+    }
+}
+
+/* the strip over the picture: the tabs (one a computer's display), +, the state, the security card, the control center */
+static void tabbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w) {
+    const kit_palette *p = kit_pal();
+    bool keys_remote = c->view.focused;   /* (the keys go to the other computer: its shortcuts are not ours) */
+    if (!keys_remote) {   /* ⌘1..9 a tab, ⌘W closes the one in front, ⌥⌘N the next display */
+        int order[CONNS_MAX], n = 0;
+        for (int i = 0; i < CONNS_MAX; i++) if (A.conns[i].used) order[n++] = i;
+        for (int k = 0; k < n && k < 9; k++)
+            if (cui_shortcut(ui, CUI_MOD_PRIMARY, (cui_key)(CUI_KEY_1 + k))) app_front_set(order[k]);
+        if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_W)) app_conn_close_later(A.front);
+        yr_display ds[YR_DISPLAYS_MAX];
+        int cur = 0, nd = c->v && c->state == YR_VS_LIVE ? yr_viewer_displays(c->v, ds, YR_DISPLAYS_MAX, &cur) : 0;
+        if (nd > 1 && cui_shortcut(ui, CUI_MOD_PRIMARY | CUI_MOD_ALT, CUI_KEY_N)) yr_viewer_display(c->v, (cur + 1) % nd);
+    }
+    cui_row(ui, .width = CUI_FILL, .height = CUI_PX(BAR_H), .align = CUI_ALIGN_CENTER, .pad_left = A.sidebar ? 8 : 8, .pad_right = 8, .gap = 2) {
         if (!A.sidebar) {
 #ifdef __APPLE__
             cui_gap(ui, 68);   /* (the window's buttons, over this card while the sidebar is away) */
 #endif
             if (kit_icon_button(ui, CUI_ICON_PANEL_LEFT, S(STR_SHOW_SIDEBAR))) A.sidebar = true;
         }
-        char name[128];
-        uv_mutex_lock(&A.prompt_lock);
-        yb_snprintf(name, sizeof name, "%s", c->name);
-        uv_mutex_unlock(&A.prompt_lock);
-        cui_box(ui, .max_width = narrow ? 140 : 260, .clip = true) kit_text(ui, name, .medium = true, .nowrap = true);
-        char line[160];
-        int t = 0;
-        if (c->state == YR_VS_LIVE) {
-            t = st->path == YR_PATH_P2P ? 1 : 2;
-            if (narrow) yb_snprintf(line, sizeof line, "%d ms", st->rtt_ms > 0 ? st->rtt_ms : 0);
-            else yb_snprintf(line, sizeof line, "%s %d ms · %.0f fps · %.1f Mbit/s", path_text(st->path), st->rtt_ms > 0 ? st->rtt_ms : 0,
-                             c->fps, c->mbps);
-        } else {
-            t = c->state == YR_VS_CLOSED || c->state == YR_VS_REFUSED ? 3 : 2;
-            yb_snprintf(line, sizeof line, "%s", state_text(c));
+        float room = w - 260, used = 0;
+        cui_vec2 m = cui_mouse_pos(ui);
+        for (int i = 0; i < CONNS_MAX; i++) {
+            if (!A.conns[i].used) continue;
+            tab_paint tp;
+            memset(&tp, 0, sizeof tp);
+            tab_name(&A.conns[i], tp.name, sizeof tp.name);
+            float tw = kit_tab_width(ui, tp.name);
+            if (used + tw > room && used > 0) tw = KIT_TAB_MIN + KIT_TAB_GAP;   /* (no room: narrow, the name cut) */
+            used += tw;
+            tp.t.active = i == A.front;
+            tp.t.trail = KIT_TAB_GAP;
+            tp.t.busy = A.conns[i].state == YR_VS_CONNECTING || A.conns[i].state == YR_VS_ASKING;
+            char id[24];
+            yb_snprintf(id, sizeof id, "tab-%d", i);
+            /* (its rectangle from the last frame: the hover and its close button's) */
+            static cui_rect last[CONNS_MAX];
+            cui_rect cr = kit_tab_close_rect(last[i], tp.t.trail);
+            bool in = m.x >= last[i].x && m.y >= last[i].y && m.x < last[i].x + last[i].w && m.y < last[i].y + last[i].h;
+            bool on_close = in && m.x >= cr.x && m.y >= cr.y && m.x < cr.x + cr.w && m.y < cr.y + cr.h;
+            tp.t.hovered = in;
+            tp.t.close_hovered = on_close;
+            cui_canvas_result r = cui_canvas(ui, id, CUI_PX(tw), CUI_PX(KIT_TAB_HEIGHT), paint_tab, &tp, sizeof tp);
+            last[i] = r.rect;
+            if (r.clicked && on_close) app_conn_close_later(i);
+            else if (r.clicked) { app_front_set(i); A.page = PAGE_CONN; }
+            if (in) kit_tooltip(ui, S(STR_TAB_CLOSE), 0);
         }
-        cui_canvas_result ccr = chip(ui, "conn-chip", line, t, narrow ? 120 : 360);
-        static int test_hover;   /* (tests: YREMOTE_TEST_DETAILS: the pointer rests on the chip, for its card's screenshot) */
-        if (getenv("YREMOTE_TEST_DETAILS") && c->state == YR_VS_LIVE && ++test_hover > 40)
-            cui_input_mouse_move(ui, ccr.rect.x + ccr.rect.w / 2, ccr.rect.y + ccr.rect.h / 2);
-        if (c->state == YR_VS_LIVE) {   /* (the details on hover; a click puts them in the picture's corner, or takes them out) */
-            if (ccr.clicked) A.stats_corner = !A.stats_corner;
-            detail_row rows[DETAIL_ROWS];
-            int n = details(c, st, rows);
-            kit_hover_card_rect(ui, "conn-details", ccr.rect, 260) {
-                for (int i = 0; i < n; i++)
-                    cui_row(ui, .width = CUI_FILL, .gap = 10) {
-                        cui_box(ui, .width = CUI_FILL) kit_text(ui, rows[i].k, .tone = KIT_TONE_DIM, .small = true, .nowrap = true);
-                        kit_text(ui, rows[i].v, .mono = true, .small = true, .nowrap = true);
-                    }
-                cui_gap(ui, 4);
-                kit_text(ui, A.stats_corner ? S(STR_D_HINT_OFF) : S(STR_D_HINT_ON), .tone = KIT_TONE_MUTED, .small = true);
+        /* +: the other displays of the one in front, each in a tab of its own, or another computer */
+        kit_dropdown(ui, "tab-add", .icon = CUI_ICON_PLUS, .tip = S(STR_TAB_ADD), .width = 280) {
+            yr_display ds[YR_DISPLAYS_MAX];
+            int cur = 0, nd = c->v && c->state == YR_VS_LIVE ? yr_viewer_displays(c->v, ds, YR_DISPLAYS_MAX, &cur) : 0;
+            for (int d = 0; d < nd; d++) {
+                if (d == cur) continue;
+                char item[96];
+                yb_snprintf(item, sizeof item, S(STR_TAB_ADD_DISPLAY), d + 1, (unsigned)ds[d].w, (unsigned)ds[d].h);
+                if (kit_menu_item(ui, item, .icon = CUI_ICON_MONITOR)) app_conn_add_display(A.front, d);
+            }
+            if (nd > 1) kit_menu_separator(ui);
+            if (kit_menu_item(ui, S(STR_TAB_ADD_DEVICE), .icon = CUI_ICON_PLUS)) {
+                A.page = PAGE_HOME;
+                cui_request_component_focus(ui, cui_make_id(ui, "target"));
             }
         }
+        static int test_add;   /* (tests: YREMOTE_TEST_ADD_DISPLAY=N: that display in a tab of its own once live) */
+        if (getenv("YREMOTE_TEST_ADD_DISPLAY") && c->state == YR_VS_LIVE && ++test_add == 60)
+            app_conn_add_display(A.front, atoi(getenv("YREMOTE_TEST_ADD_DISPLAY")) - 1);
         cui_canvas_result dr = cui_canvas(ui, "bar-drag", CUI_FILL, CUI_FILL, NULL, NULL, 0);   /* (the empty part moves the window) */
         if (dr.pressed) cui_app_drag_window(NULL);
-        if (c->state == YR_VS_LIVE && c->view.control) {
-            const char *vc[2] = { S(STR_VIEW_ONLY), S(STR_CONTROL) };
-            int i = c->view.view_only ? 0 : 1;
-            if (kit_segmented(ui, "view-control", vc, 2, &i)) c->view.view_only = i == 0;
-        }
-        /* the other computer's displays: a menu when it has more than one (the picture's input follows the one shown) */
-        yr_display ds[YR_DISPLAYS_MAX];
-        int cur = 0, nd = c->v && c->state == YR_VS_LIVE ? yr_viewer_displays(c->v, ds, YR_DISPLAYS_MAX, &cur) : 0;
-        c->view.display = (uint8_t)(cur >= 0 ? cur : 0);
-        static bool test_switched;   /* (tests: YREMOTE_TEST_DISPLAY=N: that display once live, as the menu does) */
-        if (!test_switched && nd > 1 && getenv("YREMOTE_TEST_DISPLAY")) { test_switched = true; yr_viewer_display(c->v, atoi(getenv("YREMOTE_TEST_DISPLAY")) - 1); }
-        if (nd > 1) {
-            static int test_open;   /* (tests: YREMOTE_TEST_MENU: the menu open, for its screenshot) */
-            if (getenv("YREMOTE_TEST_MENU") && test_open++ == 30) cui_popover_open(ui, "displays-menu");
-            char label[48];
-            yb_snprintf(label, sizeof label, S(STR_DISPLAY_N), cur + 1);
-            kit_dropdown(ui, "displays", .label = label, .tip = S(STR_DISPLAYS_TIP), .width = 240) {
-                for (int i = 0; i < nd; i++) {
-                    char item[96];
-                    yb_snprintf(item, sizeof item, S(STR_DISPLAY_ITEM), i + 1, (unsigned)ds[i].w, (unsigned)ds[i].h, ds[i].main ? S(STR_DISPLAY_MAIN) : "");
-                    if (kit_menu_item(ui, item, .checked = i == cur, .icon = CUI_ICON_MONITOR) && i != cur) yr_viewer_display(c->v, i);
+        /* the state (T2): the signal, the time connected; its details on hover, a click puts them in the picture's corner */
+        cui_row(ui, .align = CUI_ALIGN_CENTER, .gap = 6) {
+            signal_paint sp = { signal_bars(st), tone(st->path == YR_PATH_P2P ? 1 : 2), kit_c(p->border) };
+            if (c->state != YR_VS_LIVE) sp.on = kit_c(p->text_muted);
+            cui_canvas_result sr = cui_canvas(ui, "signal", CUI_PX(18), CUI_PX(24), paint_signal, &sp, sizeof sp);
+            char line[96] = "";
+            if (c->state == YR_VS_LIVE && c->live_since > 0) {
+                char d[32];
+                kit_duration_text(d, sizeof d, (int)(cui_time(ui) - c->live_since));
+                yb_snprintf(line, sizeof line, "%s · %d ms", d, st->rtt_ms > 0 ? st->rtt_ms : 0);
+                cui_request_wakeup(ui, 1.0f);
+            } else yb_snprintf(line, sizeof line, "%s", state_text(c));
+            kit_text(ui, line, .tone = KIT_TONE_MUTED, .small = true, .nowrap = true);
+            static int test_hover;   /* (tests: YREMOTE_TEST_DETAILS: the pointer rests on the signal, for its card's screenshot) */
+            if (getenv("YREMOTE_TEST_DETAILS") && c->state == YR_VS_LIVE && ++test_hover > 40)
+                cui_input_mouse_move(ui, sr.rect.x + sr.rect.w / 2, sr.rect.y + sr.rect.h / 2);
+            if (c->state == YR_VS_LIVE) {
+                if (sr.clicked) A.stats_corner = !A.stats_corner;
+                detail_row rows[DETAIL_ROWS];
+                int n = details(c, st, rows);
+                kit_hover_card_rect(ui, "conn-details", sr.rect, 260) {
+                    for (int k = 0; k < n; k++)
+                        cui_row(ui, .width = CUI_FILL, .gap = 10) {
+                            cui_box(ui, .width = CUI_FILL) kit_text(ui, rows[k].k, .tone = KIT_TONE_DIM, .small = true, .nowrap = true);
+                            kit_text(ui, rows[k].v, .mono = true, .small = true, .nowrap = true);
+                        }
+                    cui_gap(ui, 4);
+                    kit_text(ui, A.stats_corner ? S(STR_D_HINT_OFF) : S(STR_D_HINT_ON), .tone = KIT_TONE_MUTED, .small = true);
                 }
             }
         }
-        if (c->state == YR_VS_LIVE && c->v && c->view.control && !narrow) {   /* (the key mapping's preset; its own keys: the page) */
-            static const str_id kn[YR_KM_PRESETS] = { STR_KM_PHYSICAL, STR_KM_AUTO, STR_KM_CTRL_CMD, STR_KM_ALT_CMD };
-            static const str_id kd[YR_KM_PRESETS] = { STR_KM_PHYSICAL_D, STR_KM_AUTO_D, STR_KM_CTRL_CMD_D, STR_KM_ALT_CMD_D };
-            int p = A.keymap.preset < YR_KM_PRESETS ? A.keymap.preset : 0;
-            kit_dropdown(ui, "keymap", .label = S(kn[p]), .icon = CUI_ICON_KEYBOARD, .tip = S(STR_KM_TIP), .width = 300) {
-                for (int i = 0; i < YR_KM_PRESETS; i++)
-                    if (kit_menu_item(ui, S(kn[i]), .checked = i == p, .shortcut = S(kd[i])) && i != p) {
-                        A.keymap.preset = (uint8_t)i;
-                        app_keymap_save();
-                    }
-                kit_menu_separator(ui);
-                if (kit_menu_item(ui, S(STR_KM_CUSTOM), .icon = CUI_ICON_SETTINGS)) A.page = PAGE_ME;
+        /* the security card (T5): green when what that computer can do is on */
+        if (c->state == YR_VS_LIVE && c->v) {
+            yr_view_ask a;
+            unsigned feat = 0;
+            yr_viewer_ask_get(c->v, &a, &feat);
+            bool ok = secure_now(&a, feat);
+            cui_canvas_result sh = chip(ui, "sec-chip", ok ? S(STR_SEC_OK) : S(STR_SEC_ATTN), ok ? 1 : 2, 140);
+            if (sh.clicked) cui_popover_toggle(ui, "sec-card");
+            static int test_sec;   /* (tests: YREMOTE_TEST_SECURITY: the card open, for its screenshot) */
+            if (getenv("YREMOTE_TEST_SECURITY") && test_sec++ == 40) cui_popover_open(ui, "sec-card");
+            kit_popover(ui, "sec-card", .anchor = sh.rect, .width = 360, .pad = 12) {
+                kit_text(ui, S(STR_CC_SECURITY), .medium = true);
+                cui_gap(ui, 6);
+                security_items(ui, c);
             }
         }
-        if (c->state == YR_VS_LIVE && c->v && !narrow) {   /* (P1: what gives way when the network is short) */
-            static const str_id qn[3] = { STR_Q_SMOOTH, STR_Q_SHARP, STR_Q_ORIGINAL };
-            static const str_id qd[3] = { STR_Q_SMOOTH_D, STR_Q_SHARP_D, STR_Q_ORIGINAL_D };
-            int q = yr_viewer_mode_get(c->v);
-            if (q < 0 || q > 2) q = 1;
-            kit_dropdown(ui, "quality", .label = S(qn[q]), .tip = S(STR_Q_TIP), .width = 200) {
-                for (int i = 0; i < 3; i++)
-                    if (kit_menu_item(ui, S(qn[i]), .checked = i == q, .shortcut = S(qd[i])) && i != q) yr_viewer_mode(c->v, i);
-            }
-        }
-        if (c->state == YR_VS_LIVE) {
-            if (cui_icon_button(ui, CUI_ICON_CLIPBOARD, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM, .selected = A.clip_on,
-                                .tooltip = S(STR_CLIP_SYNC)))
-                A.clip_on = !A.clip_on;
-            if (kit_icon_button(ui, CUI_ICON_UPLOAD, S(STR_SEND_FILE))) {
-                char path[1100];
-                if (cui_app_file_dialog(A.app, &(cui_file_dialog_opts){ .kind = CUI_FILE_OPEN, .title = S(STR_CHOOSE_FILE) }, path, sizeof path))
-                    yr_viewer_send_file(c->v, path);
-            }
-            if (!narrow) {
-                const char *fa[2] = { S(STR_FIT), S(STR_ACTUAL) };
-                int i = c->view.fit ? 0 : 1;
-                if (kit_segmented(ui, "fit", fa, 2, &i)) c->view.fit = i == 0;
-            }
-        }
-        static int test_live;   /* (tests: YREMOTE_TEST_DISCONNECT: the button pressed a while after it went live) */
-        bool test_press = getenv("YREMOTE_TEST_DISCONNECT") && c->state == YR_VS_LIVE && ++test_live == 60;
-        if (kit_button(ui, "disconnect", S(STR_DISCONNECT), KIT_BUTTON_DANGER, true) || test_press) app_conn_close_later(A.front);
+        /* the control center (T3): every function of the connection */
+        cui_canvas_result ccr = { 0 };
+        if (kit_icon_button(ui, CUI_ICON_MENU, S(STR_CC))) cui_popover_toggle(ui, "cc");
+        ccr.rect = cui_last_rect(ui);
+        static int test_cc_open;   /* (tests: YREMOTE_TEST_CC=N: the control center open on that kind) */
+        if (getenv("YREMOTE_TEST_CC") && c->state == YR_VS_LIVE && test_cc_open++ == 50) cui_popover_open(ui, "cc");
+        control_center(ui, A.front, ccr.rect);
+        static int test_live;   /* (tests: YREMOTE_TEST_DISCONNECT: the control center's Disconnect a while after live) */
+        if (getenv("YREMOTE_TEST_DISCONNECT") && c->state == YR_VS_LIVE && ++test_live == 60) app_conn_close_later(A.front);
     }
 }
 
@@ -680,7 +903,7 @@ static void conn_page(cui_ctx *ui, float w, float h) {
     memset(&st, 0, sizeof st);
     if (c->v) yr_viewer_stats_get(c->v, &st);
     rates(c, &st);
-    toolbar(ui, c, &st, w);
+    tabbar(ui, c, &st, w);
     kit_separator(ui);
     float sh = h - BAR_H - 1;
     c->view.dim = c->state != YR_VS_LIVE;
@@ -1160,6 +1383,60 @@ static void recent_note(void) {   /* (a connection first live: into the recent l
     }
 }
 
+/* while this computer is controlled (plans/11 T6, security.md "被控时一直有标志"): a band over the window, how many, and
+ * Disconnect all; open, each one: who, what it may do, what it asked of this computer, for how long, its own Disconnect.
+ * Its height (0 none) */
+#define BANNER_H 34.0f
+static float banner(cui_ctx *ui, float w) {
+    uv_mutex_lock(&A.prompt_lock);
+    int n = A.viewers;
+    uv_mutex_unlock(&A.prompt_lock);
+    static yr_host_viewer vs[8];
+    int nv = A.host ? yr_host_viewers(A.host, vs, 8) : 0;
+    if (A.host) n = nv;
+    if (n <= 0) return 0;
+    static bool open;
+    static bool test_open;   /* (tests: YREMOTE_TEST_BANNER: the list open, for its screenshot) */
+    if (getenv("YREMOTE_TEST_BANNER") && !test_open) open = test_open = true;
+    const kit_palette *p = kit_pal();
+    float hh = BANNER_H + (open ? (float)nv * 30 + 6 : 0);
+    cui_column(ui, .width = CUI_PX(w), .height = CUI_PX(hh), .bg = kit_c(p->warning), .pad_x = 12) {
+        cui_row(ui, .width = CUI_FILL, .height = CUI_PX(BANNER_H), .align = CUI_ALIGN_CENTER, .gap = 8) {
+            icon(ui, "banner-eye", CUI_ICON_EYE);
+            char t[120];
+            yb_snprintf(t, sizeof t, S(STR_BANNER), n);
+            cui_text(ui, t, .color = CUI_RGBA(0x1b1d22ff), .size = KIT_FONT);
+            if (nv && kit_icon_button(ui, open ? CUI_ICON_CHEVRON_UP : CUI_ICON_CHEVRON_DOWN, S(STR_VIEWERS))) open = !open;
+            cui_box(ui, .width = CUI_FILL) {}
+            static double test_drop;   /* (tests: YREMOTE_TEST_DROP_ALL: the button pressed 3 s after the band showed) */
+            if (!test_drop) test_drop = cui_time(ui);
+            bool press = getenv("YREMOTE_TEST_DROP_ALL") && test_drop > 0 && cui_time(ui) - test_drop > 3;
+            if (press) test_drop = -1;
+            if (kit_button(ui, "banner-all", S(STR_BANNER_ALL), KIT_BUTTON_DANGER, A.host != NULL) || press)
+                for (int i = 0; i < nv; i++) yr_host_drop(A.host, vs[i].slot);
+        }
+        if (open)
+            for (int i = 0; i < nv; i++) {
+                cui_row(ui, .width = CUI_FILL, .height = CUI_PX(30), .align = CUI_ALIGN_CENTER, .gap = 8) {
+                    char line[300], d[32], f[48];
+                    kit_duration_text(d, sizeof d, vs[i].seconds);
+                    yb_snprintf(f, sizeof f, S(STR_BANNER_FOR), d);
+                    yb_snprintf(line, sizeof line, "%s · %s%s%s%s%s · %s", vs[i].name[0] ? vs[i].name : vs[i].peer,
+                                vs[i].grant & YR_PERM_CONTROL ? S(STR_BANNER_CTRL) : S(STR_BANNER_SEE),
+                                vs[i].mute ? " · " : "", vs[i].mute ? S(STR_BANNER_MUTED) : "", vs[i].lock ? " · " : "",
+                                vs[i].lock ? S(STR_BANNER_LOCK) : "", f);
+                    cui_text(ui, line, .color = CUI_RGBA(0x1b1d22ff), .size = KIT_FONT_SMALL);
+                    cui_box(ui, .width = CUI_FILL) {}
+                    char id[24];
+                    yb_snprintf(id, sizeof id, "banner-drop-%d", vs[i].slot);
+                    if (kit_button(ui, id, S(STR_DISCONNECT), KIT_BUTTON_DANGER, true)) yr_host_drop(A.host, vs[i].slot);
+                }
+            }
+    }
+    cui_request_wakeup(ui, 1.0f);   /* (its times; and gone when the last goes) */
+    return hh;
+}
+
 void app_window(cui_ctx *ui, float w, float h) {
     const kit_palette *p = kit_pal();
     recent_note();
@@ -1180,6 +1457,9 @@ void app_window(cui_ctx *ui, float w, float h) {
     if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_N)) { A.page = PAGE_HOME; cui_request_component_focus(ui, cui_make_id(ui, "target")); }
     float k = kit_fold_progress(ui, "sidebar", A.sidebar);
     float total = w - 2 * KIT_MARGIN;
+    cui_column(ui, .width = CUI_PX(w), .height = CUI_PX(h)) {
+    float bh = banner(ui, w);
+    h -= bh;
     cui_box(ui, .width = CUI_PX(w), .height = CUI_PX(h), .bg = kit_c(p->frame_bg), .pad = KIT_MARGIN) {
         kit_split_begin(ui, &(kit_split_opts){ .box = { .id = "frame", .width = CUI_FILL, .height = CUI_FILL }, .sized_first = true, .total = total,
                                              .size = SIDE_W, .k = k, .div = KIT_DIV_GAP, .gap = KIT_GAP,
@@ -1209,6 +1489,7 @@ void app_window(cui_ctx *ui, float w, float h) {
             kit_split_part_end(ui);
         }
         kit_split_end(ui);
+    }
     }
     prompt(ui);
 }

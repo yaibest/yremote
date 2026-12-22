@@ -2,6 +2,7 @@
  * what the Mac plays needs ScreenCaptureKit's audio (capturesAudio) and the Screen Recording permission: not yet
  * (docs/blockers.md). */
 #import <AudioToolbox/AudioToolbox.h>
+#import <CoreAudio/CoreAudio.h>
 
 #include "os/audio.h"
 #include "os/audio_ring.h"
@@ -72,3 +73,34 @@ yr_audio_cap *yr_audio_capture_start(yr_audio_fn fn, void *u, char *err, size_t 
     return NULL;
 }
 void yr_audio_capture_stop(yr_audio_cap *c) { (void)c; }
+
+/* the default output device's mute (scope output, the main element): -1 when it has none (HDMI, some interfaces) */
+static AudioObjectID default_output(void) {
+    AudioObjectID dev = kAudioObjectUnknown;
+    UInt32 sz = sizeof dev;
+    AudioObjectPropertyAddress a = { kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal,
+                                     kAudioObjectPropertyElementMain };
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &sz, &dev) != noErr) return kAudioObjectUnknown;
+    return dev;
+}
+
+int yr_audio_mute_get(bool *muted) {
+    AudioObjectID dev = default_output();
+    AudioObjectPropertyAddress a = { kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput, kAudioObjectPropertyElementMain };
+    UInt32 m = 0, sz = sizeof m;
+    if (dev == kAudioObjectUnknown || !AudioObjectHasProperty(dev, &a) || AudioObjectGetPropertyData(dev, &a, 0, NULL, &sz, &m) != noErr)
+        return -1;
+    *muted = m != 0;
+    return 0;
+}
+
+int yr_audio_mute_set(bool muted) {
+    AudioObjectID dev = default_output();
+    AudioObjectPropertyAddress a = { kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput, kAudioObjectPropertyElementMain };
+    Boolean settable = false;
+    if (dev == kAudioObjectUnknown || !AudioObjectHasProperty(dev, &a) || AudioObjectIsPropertySettable(dev, &a, &settable) != noErr ||
+        !settable)
+        return -1;
+    UInt32 m = muted ? 1 : 0;
+    return AudioObjectSetPropertyData(dev, &a, 0, NULL, sizeof m, &m) == noErr ? 0 : -1;
+}

@@ -101,6 +101,18 @@ typedef struct {
     uint64_t audio_bytes, cursor_bytes, audio_skipped, video_bytes;
 } yr_host_stats;
 void yr_host_stats_get(yr_host *h, yr_host_stats *s);
+
+/* the viewers now (plans/11 T6: the window's banner): who, what each was given, what each asked, for how long */
+typedef struct {
+    int slot;                        /* for yr_host_drop */
+    char name[64];                   /* its device's name (its hello's) */
+    char peer[96];                   /* libnpf's name for it */
+    unsigned grant;                  /* YR_PERM_* */
+    bool mute, lock;                 /* it asked this computer's speakers muted, its screen locked at the end */
+    int seconds;
+} yr_host_viewer;
+int yr_host_viewers(yr_host *h, yr_host_viewer *out, int max);
+void yr_host_drop(yr_host *h, int slot);   /* that viewer's connection ended (at the next tick) */
 /* a file to the first viewer with files granted: its id, or 0 (none, the queue full) */
 uint32_t yr_host_send_file(yr_host *h, const char *path);
 /* a clipboard image or copied file (flags YR_FILE_CLIP_*) to every viewer with the clipboard granted: how many took it */

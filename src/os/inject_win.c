@@ -126,3 +126,29 @@ void yr_inject_release_all(void) {
     for (int b = 1; b <= 5; b++)
         if (buttons_down[b]) { yr_inj e = { YR_INJ_BUTTON, 0, 0, 0, b, false, 0, 0, false, 0, NULL, 0 }; yr_inject(&e); }
 }
+
+/* (a SYSTEM process: the service's session process) */
+bool yr_inject_sas_can(void) {
+    HANDLE t = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &t)) return false;
+    BYTE buf[256];
+    DWORD n = 0;
+    bool sys = false;
+    if (GetTokenInformation(t, TokenUser, buf, sizeof buf, &n)) {
+        BYTE a[SECURITY_MAX_SID_SIZE];
+        DWORD al = sizeof a;
+        sys = CreateWellKnownSid(WinLocalSystemSid, NULL, a, &al) && EqualSid(((TOKEN_USER *)buf)->User.Sid, a);
+    }
+    CloseHandle(t);
+    return sys;
+}
+
+int yr_inject_sas(void) {
+    HMODULE m = LoadLibraryW(L"sas.dll");
+    if (!m) return -1;
+    typedef void(WINAPI * send_sas_fn)(BOOL);
+    send_sas_fn f = (send_sas_fn)(void *)GetProcAddress(m, "SendSAS");
+    if (f) f(FALSE);   /* (no answer: it either shows the menu or is refused by the policy) */
+    FreeLibrary(m);
+    return f ? 0 : -1;
+}
