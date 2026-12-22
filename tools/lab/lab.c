@@ -423,9 +423,11 @@ int lab_view(const lab_opts *o) {
     yr_viewer_stats_get(v, &s);
     yr_viewer_close(v);
     uv_mutex_lock(&VS.lock);
-    printf("\n=== view summary: %s, %llu frames in, %llu decoded, %llu failed, %llu skipped, %llu losses told ===\n",
+    printf("\n=== view summary: %s, %llu frames in, %llu decoded, %llu failed, %llu skipped, %llu losses told, %llu decoded "
+           "behind (not shown) ===\n",
            path_name(s.path), (unsigned long long)s.frames_in, (unsigned long long)s.decoded,
-           (unsigned long long)s.decode_failed, (unsigned long long)s.skipped, (unsigned long long)s.losses_told);
+           (unsigned long long)s.decode_failed, (unsigned long long)s.skipped, (unsigned long long)s.losses_told,
+           (unsigned long long)s.caught_up);
     if (o->input)
         printf("  %-20s n=%-6llu p50 %7.2f  max %7.2f ms (the last 128)\n", "input->decoded", (unsigned long long)s.inputs_seen,
                s.input_p50, s.input_max);
@@ -635,6 +637,7 @@ int main(int argc, char **argv) {
     if (!strcmp(o.mode, "bench")) return lab_bench(&o);
     if (!strcmp(o.mode, "oscheck")) return lab_oscheck();
     if (!strcmp(o.mode, "audiocheck")) return lab_audiocheck();
+    if (!strcmp(o.mode, "capcheck")) return lab_capcheck(&o);
     if (!strcmp(o.mode, "setpw")) {   /* the access password of the host whose folder is --dir */
         if (!o.password || strlen(o.password) < 8) { fprintf(stderr, "lab setpw: --password of 8 characters or more\n"); return 2; }
         yr_mkdir(o.dir);

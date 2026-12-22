@@ -31,7 +31,10 @@ echo "win-build: $(wc -l < "$T.list" | tr -d ' ') files to $HOST:$DIR"
 ssh "$HOST" "if not exist %USERPROFILE%\\$WDIR mkdir %USERPROFILE%\\$WDIR" >/dev/null
 scp -q "$T" "$HOST:yremote-src.tgz"
 rm -f "$T" "$T.list"
-ssh "$HOST" "cd /d %USERPROFILE%\\$WDIR && tar -xzf %USERPROFILE%\\yremote-src.tgz && del %USERPROFILE%\\yremote-src.tgz && \
+# (the sources' folders emptied first: a file removed here, or moved into a submodule, must not stay there and shadow
+# the new one: ybase's base/util.h behind an old src/base/util.h, 2026-12-22; the build folder is kept)
+ssh "$HOST" "cd /d %USERPROFILE%\\$WDIR && (for %d in (src tests tools third_party) do @if exist %d rmdir /s /q %d) && \
+  tar -xzf %USERPROFILE%\\yremote-src.tgz && del %USERPROFILE%\\yremote-src.tgz && \
   (if not exist build\\CMakeCache.txt cmake -S . -B build -G \"Visual Studio 17 2022\" -A x64 > cfg.log 2>&1) && \
   cmake --build build --config Release --target YRemote yremote_unit -- /m /v:minimal > build.log 2>&1 & \
   findstr /r /c:\"error C\" /c:\"error LNK\" /c:\"fatal error\" build.log & build\\Release\\yremote_unit.exe | findstr /c:\"tests,\""

@@ -5,6 +5,7 @@
 #include "base/yrutil.h"
 #include "os/files.h"
 #include "os/time.h"
+#include "proto/caps.h"
 #include "proto/files.h"
 #include "session/xfer.h"
 
@@ -137,6 +138,46 @@ void test_session_xfer(void) {
     CHECK(st.sent_bytes < 3u * 1024 * 1024 + 777 - 1000000);   /* (resumed: about 1.2 MB not sent again) */
     CHECK(same_file(src, b.last_path));
     CHECK(strstr(b.last_path, "report 2026 (2).bin") != NULL);   /* (the first one is there: a new name) */
+    unpair(&a, &b);
+
+    /* 2b. compressed blocks (plans/09 B4): a text-like file goes in far fewer bytes, the random one as it is; a cut
+     * and resumed text file still matches */
+    char txt[600];
+    yb_snprintf(txt, sizeof txt, "%s/notes.log", root);
+    f = yr_fopen(txt, "wb");
+    CHECK(f != NULL);
+    if (f) {
+        for (int i = 0; i < 40000; i++) fprintf(f, "2026-12-22 01:%02d:%02d host: frame %d sent, %d bytes\n", i / 60 % 60, i % 60, i, 1000 + i % 977);
+        fclose(f);
+    }
+    uint64_t tsz = yr_file_size(txt);
+    pair(&a, &b, dir);
+    yr_xfer_peer_feat(a.x, YR_FEAT_FILES_Z);
+    yr_xfer_send(a.x, txt);
+    CHECK(wait_for(&b, &b.received, 1, 10000));
+    yr_xfer_stats_get(a.x, &st);
+    CHECK(same_file(txt, b.last_path));
+    CHECK(st.sent_bytes == tsz && st.sent_wire * 3 < tsz);       /* (a log: well under a third) */
+    unpair(&a, &b);
+    pair(&a, &b, dir);
+    yr_xfer_peer_feat(a.x, YR_FEAT_FILES_Z);
+    yr_xfer_send(a.x, src);                                       /* (random: the first block gives nothing) */
+    CHECK(wait_for(&b, &b.received, 1, 10000));
+    yr_xfer_stats_get(a.x, &st);
+    CHECK(same_file(src, b.last_path) && st.sent_wire == st.sent_bytes);
+    unpair(&a, &b);
+    pair(&a, &b, dir);
+    yr_xfer_peer_feat(a.x, YR_FEAT_FILES_Z);
+    a.cut_after = 40000;                                          /* (compressed: cut a few blocks in) */
+    yr_xfer_send(a.x, txt);
+    CHECK(wait_for(&a, &a.failed, 1, 5000));
+    unpair(&a, &b);
+    pair(&a, &b, dir);
+    yr_xfer_peer_feat(a.x, YR_FEAT_FILES_Z);
+    yr_xfer_send(a.x, txt);
+    CHECK(wait_for(&b, &b.received, 1, 10000));
+    yr_xfer_stats_get(a.x, &st);
+    CHECK(same_file(txt, b.last_path) && st.sent_bytes < tsz);   /* (resumed) */
     unpair(&a, &b);
 
     /* 3. a clipboard image: refused where only files are taken, put in clip_dir where the clipboard is */

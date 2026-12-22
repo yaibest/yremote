@@ -91,6 +91,7 @@ size_t yr_hello_json(const yr_hello *h, char *out, size_t cap) {
     yyjson_mut_obj_add_str(d, o, "app", h->app);
     yyjson_mut_obj_add_str(d, o, "name", h->name);
     yyjson_mut_obj_add_val(d, o, "want", perms_arr(d, h->want));
+    if (h->feat) yyjson_mut_obj_add_uint(d, o, "feat", h->feat & YR_FEAT_ALL);
     yyjson_mut_val *dec = yyjson_mut_arr(d);
     for (int i = 0; i < h->ndecode && i < YR_DECODE_MAX; i++) {
         const yr_codec_cap *c = &h->decode[i];
@@ -131,6 +132,7 @@ bool yr_hello_parse(const char *json, size_t len, yr_hello *h) {
         str_get(o, "app", h->app, sizeof h->app);
         str_get(o, "name", h->name, sizeof h->name);
         h->want = perms_get(yyjson_obj_get(o, "want"));
+        h->feat = (unsigned)int_get(o, "feat", 0, 0xffff, 0) & YR_FEAT_ALL;   /* (an older viewer: none) */
         yyjson_val *dec = yyjson_obj_get(o, "decode"), *e;
         size_t i, n;
         if (yyjson_is_arr(dec)) yyjson_arr_foreach(dec, i, n, e) {
@@ -235,6 +237,7 @@ size_t yr_welcome_json(const yr_welcome *w, char *out, size_t cap) {
     yyjson_mut_obj_add_str(d, o, "app", w->app);
     yyjson_mut_obj_add_str(d, o, "name", w->name);
     yyjson_mut_obj_add_val(d, o, "grant", perms_arr(d, w->grant));
+    if (w->feat) yyjson_mut_obj_add_uint(d, o, "feat", w->feat & YR_FEAT_ALL);
     yyjson_mut_obj_add_str(d, o, "codec", codec_names[w->codec]);
     yyjson_mut_obj_add_int(d, o, "ch", w->chroma == YR_CHROMA_444 ? 444 : 420);
     yyjson_mut_obj_add_val(d, o, "displays", displays_arr(d, w->displays, w->ndisplays));
@@ -257,6 +260,7 @@ bool yr_welcome_parse(const char *json, size_t len, yr_welcome *w) {
         str_get(o, "os", os, sizeof os);   /* (an older host: none, unknown) */
         w->os = !strcmp(os, "mac") ? YR_OS_MAC : !strcmp(os, "windows") ? YR_OS_WINDOWS : !strcmp(os, "linux") ? YR_OS_LINUX : YR_OS_UNKNOWN;
         w->grant = perms_get(yyjson_obj_get(o, "grant"));
+        w->feat = (unsigned)int_get(o, "feat", 0, 0xffff, 0) & YR_FEAT_ALL;   /* (an older host: none) */
         w->codec = (uint8_t)codec_id(yyjson_get_str(yyjson_obj_get(o, "codec")));
         int ch = (int)int_get(o, "ch", 0, 1000, 420);
         w->chroma = ch == 444 ? YR_CHROMA_444 : YR_CHROMA_420;

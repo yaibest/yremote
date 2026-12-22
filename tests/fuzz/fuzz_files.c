@@ -20,7 +20,8 @@ static int each(void *u, const yr_msg *m) {
     uint64_t off;
     uint8_t sha[32], reason;
     if (yr_file_offer_get(m, &o)) check_name(o.name, strlen(o.name));
-    yr_file_data_get(m, &d);
+    static uint8_t unz[YR_FILE_CHUNK];
+    if (yr_file_data_get(m, &d) && d.z && yr_file_unz(d.data, d.len, unz) > YR_FILE_CHUNK) abort();
     yr_file_accept_get(m, &id, &off);
     yr_file_done_get(m, &id, sha);
     yr_file_cancel_get(m, &id, &reason);
@@ -29,6 +30,8 @@ static int each(void *u, const yr_msg *m) {
 
 int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) {
     check_name((const char *)d, n > 600 ? 600 : n);
+    static uint8_t out[YR_FILE_CHUNK];   /* (the bytes as one compressed block: never past a block) */
+    if (yr_file_unz(d, n, out) > YR_FILE_CHUNK) abort();
     yr_msg_reader r;
     yr_msg_reader_init(&r);
     yr_msg_feed(&r, d, n, each, NULL);

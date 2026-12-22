@@ -20,6 +20,7 @@ Apache-2.0, see [`LICENSE`](LICENSE).
 ## Third-party code
 
 - Opus 1.5.2 (BSD 3-clause), vendored in `third_party/opus` (see its `README.yremote.md` and `COPYING`).
+- zstd 1.5.6 (BSD; dual BSD or GPLv2, taken under BSD), the library only, vendored in `third_party/zstd` (see its `README.yremote.md` and `LICENSE`).
 - From the ycode checkout: CUI, libnpf, libuv (MIT), yyjson (MIT), Monocypher (BSD-2-Clause / CC0); ybase (strings, UTF-8, SHA-256, files, waking the UI thread: third_party/ybase, shared with ycode).
 
 ## Acknowledgements

@@ -1,5 +1,7 @@
 #include "proto/files.h"
 #include "base/bytes.h"
+
+#include <zstd.h>
 #include "base/yrutil.h"
 
 #include <ctype.h>
@@ -48,12 +50,12 @@ bool yr_file_accept_get(const yr_msg *m, uint32_t *id, uint64_t *offset) {
     return r.ok && !yr_rd_left(&r);
 }
 
-size_t yr_file_data_head(uint8_t *out, size_t cap, uint32_t id, uint64_t offset, size_t len) {
+size_t yr_file_data_head(uint8_t *out, size_t cap, uint32_t id, uint64_t offset, size_t len, uint16_t flags) {
     if (len > YR_FILE_CHUNK || cap < YR_FILE_DATA_HEAD) return 0;
     yr_wr w = yr_wr_make(out, cap);
     yr_wr_u32(&w, (uint32_t)(4 + 12 + len));   /* (the message's length: type, flags, id, offset, data) */
     yr_wr_u16(&w, YR_MSG_FILE_DATA);
-    yr_wr_u16(&w, 0);
+    yr_wr_u16(&w, flags);
     yr_wr_u32(&w, id);
     yr_wr_u64(&w, offset);
     return w.ok ? w.at : 0;
@@ -66,7 +68,24 @@ bool yr_file_data_get(const yr_msg *m, yr_file_data *d) {
     d->offset = yr_rd_u64(&r);
     d->len = yr_rd_left(&r);
     d->data = d->len ? m->body + r.at : NULL;
-    return r.ok && d->len <= YR_FILE_CHUNK && d->offset <= UINT64_MAX - d->len;
+    d->z = (m->flags & YR_FILE_DATA_Z) != 0;
+    return r.ok && d->len <= YR_FILE_CHUNK && d->offset <= UINT64_MAX - (d->z ? YR_FILE_CHUNK : d->len);
+}
+
+size_t yr_file_z(const uint8_t *in, size_t len, uint8_t *out, size_t cap) {
+    if (!len || len > YR_FILE_CHUNK) return 0;
+    size_t n = ZSTD_compress(out, cap, in, len, 3);
+    return ZSTD_isError(n) || n >= len ? 0 : n;
+}
+
+size_t yr_file_unz(const uint8_t *in, size_t len, uint8_t *out) {
+    if (!len || len > YR_FILE_CHUNK) return 0;
+    /* (the frame says its size: more than a block, or not said, is refused before anything is written) */
+    unsigned long long sz = ZSTD_getFrameContentSize(in, len);
+    if (sz == ZSTD_CONTENTSIZE_UNKNOWN || sz == ZSTD_CONTENTSIZE_ERROR || sz == 0 || sz > YR_FILE_CHUNK) return 0;
+    if (ZSTD_findFrameCompressedSize(in, len) != len) return 0;   /* (one frame, exactly) */
+    size_t n = ZSTD_decompress(out, YR_FILE_CHUNK, in, len);
+    return ZSTD_isError(n) || n != sz ? 0 : n;
 }
 
 size_t yr_file_done_put(uint8_t *out, size_t cap, uint32_t id, const uint8_t sha[32]) {

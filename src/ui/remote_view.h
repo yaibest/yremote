@@ -32,6 +32,9 @@ typedef struct {
     bool dim;                 /* reconnecting: the last picture kept, dimmed (app.md: never a blank frame) */
     uint64_t shown;
     double last_total_ms;     /* the newest shown: host capture -> decoded (same clock only) */
+    uint64_t drawn_take_us;   /* and when this thread took it */
+    uint64_t drawn_dec_us;    /* a new picture drawn this frame: when it was decoded (this computer's clock), for the
+                               * present's measure (the frame's present comes with the next cui_app_frame); 0 none */
     /* input (docs/design/input.md): sent to v when it may control */
     yr_viewer *v;
     bool control;             /* the host granted control */

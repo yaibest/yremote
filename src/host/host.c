@@ -764,6 +764,7 @@ static void decide_run(void *arg) {
     wl.grant = grant;
     wl.codec = c->codec;
     wl.os = YR_OS_HERE;
+    wl.feat = getenv("YREMOTE_NO_FILES_Z") ? 0 : YR_FEAT_FILES_Z;   /* (YREMOTE_NO_FILES_Z: the lab's A/B) */
     wl.chroma = c->chroma;
     wl.ndisplays = h->src->displays(h->src, wl.displays, YR_DISPLAYS_MAX);
     uv_mutex_lock(&h->lock);   /* (the list this viewer knows; its display: the main one) */
@@ -811,6 +812,7 @@ static void decide_run(void *arg) {
                                    .accept = ((grant & YR_PERM_FILE) ? YR_XFER_ACCEPT_FILES : 0u) |
                                              ((grant & YR_PERM_CLIP) ? YR_XFER_ACCEPT_CLIP : 0u) };
                 yr_xfer *xf = yr_xfer_open(&xc);
+                if (xf) yr_xfer_peer_feat(xf, c->hello.feat);   /* (the viewer takes compressed blocks: hello's feat) */
                 uv_mutex_lock(&h->lock);
                 c->files = fch;
                 c->fctx = fc;

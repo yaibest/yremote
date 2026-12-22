@@ -66,6 +66,7 @@ int lab_host(const lab_opts *o);
 int lab_view(const lab_opts *o);
 int lab_netem(const lab_opts *o);
 int lab_bench(const lab_opts *o);
+int lab_capcheck(const lab_opts *o);   /* capcheck.c */
 yr_audio_source *lab_tone_source(void);
 yr_source *lab_synth_source(int w, int h, int motion);
 

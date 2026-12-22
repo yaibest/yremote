@@ -1457,6 +1457,49 @@ static void console_for_commands(int argc, char **argv) {
 }
 #endif
 
+/* decoded -> handed to the display, for the picture drawn in the last frame (plans/09 S1): its present comes with this
+ * cui_app_frame. Kept for the details card's line; YREMOTE_PRESENT_LOG: p50 / p95 on stderr every 2 s */
+#define PRESENT_N 256
+static float present_ms[PRESENT_N], take_ms[PRESENT_N], render_ms[PRESENT_N];
+static uint64_t frame_built_us;
+static int npresent;
+static double present_logged;
+double app_present_p50, app_present_p95;
+static int cmp_present(const void *a, const void *b) {
+    float x = *(const float *)a, y = *(const float *)b;
+    return x < y ? -1 : x > y;
+}
+static void present_measure(cui_app *app) {
+    if (A.front < 0 || !A.conns[A.front].used) return;
+    yr_remote_view *rv = &A.conns[A.front].view;
+    if (!rv->drawn_dec_us) return;
+    double at = cui_app_last_present(app) * 1e6;
+    if (at > (double)rv->drawn_dec_us) {
+        take_ms[npresent % PRESENT_N] = (float)((double)(rv->drawn_take_us - rv->drawn_dec_us) / 1000.0);
+        render_ms[npresent % PRESENT_N] = frame_built_us && at > (double)frame_built_us ? (float)((at - (double)frame_built_us) / 1000.0) : 0;
+        present_ms[npresent++ % PRESENT_N] = (float)((at - (double)rv->drawn_dec_us) / 1000.0);
+    }
+    rv->drawn_dec_us = 0;
+    double now = cui_app_last_present(app);
+    if (now - present_logged < 2 || npresent < 8) return;
+    present_logged = now;
+    int n = npresent < PRESENT_N ? npresent : PRESENT_N;
+    float t[PRESENT_N];
+    memcpy(t, present_ms, sizeof(float) * (size_t)n);
+    qsort(t, (size_t)n, sizeof t[0], cmp_present);
+    app_present_p50 = t[n / 2];
+    app_present_p95 = t[(int)(n * 0.95)];
+    memcpy(t, take_ms, sizeof(float) * (size_t)n);
+    qsort(t, (size_t)n, sizeof t[0], cmp_present);
+    float r[PRESENT_N];
+    memcpy(r, render_ms, sizeof(float) * (size_t)n);
+    qsort(r, (size_t)n, sizeof r[0], cmp_present);
+    if (getenv("YREMOTE_PRESENT_LOG"))
+        fprintf(stderr, "yremote: decoded -> presented p50 %.1f p95 %.1f ms; decoded -> taken p50 %.1f p95 %.1f; built -> "
+                "presented p50 %.1f p95 %.1f (the last %d)\n",
+                app_present_p50, app_present_p95, t[n / 2], t[(int)(n * 0.95)], r[n / 2], r[(int)(n * 0.95)], n);
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     console_for_commands(argc, argv);
@@ -1546,8 +1589,9 @@ int main(int argc, char **argv) {
         }
         cui_ctx *ui = cui_app_ui(app);
         app_tray_frame();
+        present_measure(app);
         bool video = A.front >= 0 && A.conns[A.front].used && A.conns[A.front].state == YR_VS_LIVE;
-        cui_app_set_low_latency(app, video);   /* (a video in front: frames out as soon as drawn) */
+        cui_app_set_low_latency(app, video && !getenv("YREMOTE_VSYNC"));   /* (a video in front: frames out as soon as drawn; YREMOTE_VSYNC: the A/B) */
         bool busy = A.host != NULL;
         for (int i = 0; i < CONNS_MAX; i++) busy |= A.conns[i].used;
         yr_keep_awake(busy);   /* (no App Nap while connected or hosting: the other side would drop us) */
@@ -1627,6 +1671,7 @@ int main(int argc, char **argv) {
             free(px);
             cui_app_quit(app);
         }
+        frame_built_us = yr_now_us();   /* (the frame built: its present follows in cui_app_frame) */
     }
     for (int i = 0; i < CONNS_MAX; i++) app_conn_close(i);
     if (WK.started) {   /* (the worker ends within a second; an HTTP fetch at most its timeout) */

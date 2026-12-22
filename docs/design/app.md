@@ -99,7 +99,7 @@ CUI 是 submodule（`third_party/cui`，`yaibest/CUI` 的 `yaibest` 分支，和
 | 改动 | 为什么 | 状态 |
 |---|---|---|
 | 纹理更新只等读过它的那一帧 | `cui_image_update` 原来总等上一帧画完；1080p 上传 p95 3.6 → 1.5 ms | Metal 已在 ycode 的 `ycode/desk-p0` 分支改过（P0），要合进 ycode 的 master；D3D12、Vulkan 照做 |
-| 低延迟 present | 视频在屏上时新帧来了立即画，不在 drawable 队列里排队；P0 实测关 vsync 后画面延迟 42 → 20 ms | 待做：drawable 最多 2 个，或者视频在屏上时不按显示器节奏排队 |
+| 低延迟 present | 视频在屏上时新帧来了立即画，不在 drawable 队列里排队；P0 实测关 vsync 后画面延迟 42 → 20 ms | 做了（`cui_app_set_low_latency`）：Metal 3 个 drawable、另一个线程的唤醒直接开始新的一帧，D3D12 关 vsync；解码完 → 交给显示 p50 Mac 0.5 ms、Windows 1.2 ms（2026-12-22，`docs/lab.md` 的“第 9 批”）；Vulkan 没做 |
 | `cui_app_last_present` | 量“什么时候真正上屏” | P0 已加（同上分支） |
 | 导入外部纹理（零拷贝） | 解码出的 IOSurface（`CVMetalTextureCache`）/ D3D11 纹理直接渲染，不在 CPU 上转 BGRA → RGBA、不上传 8 MB | 待做 |
 | NV12、BGRA 纹理格式 | 软件解码时至少不转格式 | 待做 |

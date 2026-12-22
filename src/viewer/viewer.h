@@ -21,6 +21,9 @@
  * come at once when it is sent again: at 125 ms round trip a burst passed 16 and the drop cost another refresh
  * (2026-12-19). 64 frames at most (32 MB): decoding a burst takes tens of ms */
 #define YR_DECODE_QUEUE 64
+/* a burst (the frames behind a lost packet come at once): a picture with this many still queued behind it is decoded
+ * (the next ones refer to it) and acknowledged but not handed to the screen; the newest is (plans/09 S3) */
+#define YR_CATCHUP_BEHIND 2
 
 enum { YR_VS_CONNECTING = 0, YR_VS_ASKING, YR_VS_LIVE, YR_VS_REFUSED, YR_VS_CLOSED };
 
@@ -92,6 +95,7 @@ void yr_viewer_clip(yr_viewer *v, const char *text, size_t len);
 typedef struct {
     int state, path, rtt_ms;
     uint64_t frames_in, bytes_in, decoded, decode_failed, skipped, losses_told, queue_dropped, ltr_acks;
+    uint64_t caught_up;              /* decoded in a burst, not shown (YR_CATCHUP_BEHIND) */
     double decode_p50;               /* received -> decoded, ms */
     double input_p50, input_max;     /* input sent -> the first picture showing it decoded, ms */
     uint64_t inputs_seen;

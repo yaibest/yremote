@@ -52,6 +52,8 @@ uint32_t yr_xfer_send(yr_xfer *x, const char *path);
 uint32_t yr_xfer_send_flags(yr_xfer *x, const char *path, uint16_t flags);
 /* what this side takes from now on (the host: by what was granted) */
 void yr_xfer_accept(yr_xfer *x, unsigned accept);
+/* what the other side can do (proto/caps.h YR_FEAT_*): with YR_FEAT_FILES_Z its blocks go compressed when that helps */
+void yr_xfer_peer_feat(yr_xfer *x, unsigned feat);
 void yr_xfer_cancel(yr_xfer *x, uint32_t id);
 /* a message of the files channel (libnpf's thread): copied; false when it is not one of ours */
 bool yr_xfer_msg(yr_xfer *x, const yr_msg *m);
@@ -66,6 +68,7 @@ void yr_xfer_rtt(yr_xfer *x, int rtt_ms);
 
 typedef struct {
     uint64_t sent_bytes, recv_bytes, files_sent, files_received, failed, in_dropped;
+    uint64_t sent_wire;              /* the data's bytes on the channel (compressed blocks smaller: plans/09 B4) */
     int queued;
     uint32_t rate;                   /* bytes a second the sender allows itself now (0: no limit yet) */
 } yr_xfer_stats;

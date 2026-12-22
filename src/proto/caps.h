@@ -22,6 +22,11 @@ enum {
     YR_PERM_ALL = 63
 };
 enum { YR_AUTH_NONE = 0, YR_AUTH_CODE = 1, YR_AUTH_ACCOUNT = 2, YR_AUTH_PASSWORD = 3 };
+/* what a side can do beyond version 1 ("feat" in the hello and the welcome; none from an older one) */
+enum {
+    YR_FEAT_FILES_Z = 1,      /* takes file data compressed (files.h YR_FILE_DATA_Z: plans/09 B4) */
+    YR_FEAT_ALL = 1
+};
 
 typedef struct {
     int v;
@@ -34,6 +39,7 @@ typedef struct {
     float scale;
     int auth;                 /* YR_AUTH_* */
     char proof[YR_PROOF_MAX]; /* base64url: the password challenge's answer (security.md) */
+    unsigned feat;            /* YR_FEAT_* */
 } yr_hello;
 
 typedef struct {
@@ -53,6 +59,7 @@ typedef struct {
     yr_display displays[YR_DISPLAYS_MAX];
     int ndisplays;
     uint8_t os;               /* the host's system (YR_OS_*): the key mapping's "auto" (Ctrl and Command across systems) */
+    unsigned feat;            /* YR_FEAT_* */
 } yr_welcome;
 
 enum { YR_OS_UNKNOWN = 0, YR_OS_MAC = 1, YR_OS_WINDOWS = 2, YR_OS_LINUX = 3 };

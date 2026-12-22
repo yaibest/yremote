@@ -3,6 +3,7 @@
 #include "base/yrutil.h"
 #include "os/files.h"
 #include "os/time.h"
+#include "proto/caps.h"
 
 #include <uv.h>
 
@@ -42,6 +43,7 @@ struct yr_xfer {
     uint32_t cancel_id;              /* asked to stop (yr_xfer_cancel) */
     bool reset;                      /* the channel went (yr_xfer_reset) */
     uint32_t rate;                   /* the sender's limit (0: none); under lock */
+    bool peer_z;                     /* the other side takes compressed blocks (YR_FEAT_FILES_Z); under lock */
     int base_rtt, next_base_rtt;     /* the lowest RTT of the window, and of the window being gathered */
     uint64_t base_since;
     double tokens;                   /* the worker's */
@@ -60,6 +62,8 @@ struct yr_xfer {
         uint64_t told_us;
         uint8_t pending[YR_FILE_DATA_HEAD + YR_FILE_CHUNK];   /* a message the channel was too full for */
         size_t pending_len;
+        uint8_t raw[YR_FILE_CHUNK];  /* a block read, before it is compressed */
+        bool z_tried, z_off;         /* this file's first block tried: compressing it gave little, the rest goes as it is */
     } tx;
     struct {
         bool on;
@@ -71,6 +75,7 @@ struct yr_xfer {
         uint64_t size, got;
         yb_sha256 sha;
         uint64_t told_us;
+        uint8_t unz[YR_FILE_CHUNK];  /* a compressed block, back */
     } rx;
 };
 
@@ -157,6 +162,7 @@ static void tx_accepted(yr_xfer *x, uint32_t id, uint64_t offset) {
         left -= k;
     }
     x->tx.at = offset;
+    x->tx.z_tried = x->tx.z_off = false;
     x->tx.state = TX_SENDING;
 }
 
@@ -188,14 +194,27 @@ static bool tx_pump(yr_xfer *x) {
                 x->tokens -= (double)(k + YR_FILE_DATA_HEAD);
             }
             uint8_t *b = x->tx.pending;
-            size_t h = yr_file_data_head(b, sizeof x->tx.pending, x->tx.id, x->tx.at, k);
-            if (!h || fread(b + h, 1, k, x->tx.f) != k) { tx_end(x, false, "cannot read"); return false; }
-            yb_sha256_add(&x->tx.sha, b + h, k);
+            if (fread(x->tx.raw, 1, k, x->tx.f) != k) { tx_end(x, false, "cannot read"); return false; }
+            yb_sha256_add(&x->tx.sha, x->tx.raw, k);
+            uv_mutex_lock(&x->lock);
+            bool z = x->peer_z && !x->tx.z_off;
+            uv_mutex_unlock(&x->lock);
+            /* (each block on its own: its offset and the hash are the file's bytes; a file whose first block does not
+             * come to 90 % goes as it is: a zip, a picture, a video) */
+            size_t zn = z ? yr_file_z(x->tx.raw, k, b + YR_FILE_DATA_HEAD, YR_FILE_CHUNK) : 0;
+            if (z && !x->tx.z_tried) {
+                x->tx.z_tried = true;
+                if (!zn || zn * 10 > k * 9) { x->tx.z_off = true; zn = 0; }
+            }
+            size_t h = yr_file_data_head(b, sizeof x->tx.pending, x->tx.id, x->tx.at, zn ? zn : k, zn ? YR_FILE_DATA_Z : 0);
+            if (!h) { tx_end(x, false, "cannot read"); return false; }
+            if (!zn) memcpy(b + h, x->tx.raw, k);
             x->tx.at += k;
             uv_mutex_lock(&x->lock);
             x->st.sent_bytes += k;
+            x->st.sent_wire += zn ? zn : k;
             uv_mutex_unlock(&x->lock);
-            int r = put(x, b, h + k);
+            int r = put(x, b, h + (zn ? zn : k));
             if (r < 0) { tx_end(x, false, "gone"); return false; }
             uint64_t now = yr_now_us();
             if (now - x->tx.told_us >= PROGRESS_US) {
@@ -278,8 +297,15 @@ static void rx_offer(yr_xfer *x, const yr_file_offer *o) {
     event(x, YR_XFER_RECEIVING, false, x->rx.id, x->rx.name, NULL, x->rx.got, x->rx.size, NULL);
 }
 
-static void rx_data(yr_xfer *x, const yr_file_data *d) {
-    if (!x->rx.on || d->id != x->rx.id) return;
+static void rx_data(yr_xfer *x, const yr_file_data *in) {
+    if (!x->rx.on || in->id != x->rx.id) return;
+    yr_file_data dz = *in;   /* (a compressed block: its bytes back, at most a block; anything else is bad data) */
+    if (in->z) {
+        dz.len = yr_file_unz(in->data, in->len, x->rx.unz);
+        dz.data = x->rx.unz;
+        if (!dz.len) { rx_cancel(x, YR_FILE_CANCEL_BAD, false, "bad data"); return; }
+    }
+    const yr_file_data *d = &dz;
     if (d->offset != x->rx.got || x->rx.got + d->len > x->rx.size) { rx_cancel(x, YR_FILE_CANCEL_BAD, false, "bad data"); return; }
     if (d->len && fwrite(d->data, 1, d->len, x->rx.f) != d->len) { rx_cancel(x, YR_FILE_CANCEL_DISK, true, "disk"); return; }
     yb_sha256_add(&x->rx.sha, d->data, d->len);
@@ -408,6 +434,12 @@ void yr_xfer_close(yr_xfer *x) {
 }
 
 uint32_t yr_xfer_send(yr_xfer *x, const char *path) { return yr_xfer_send_flags(x, path, 0); }
+
+void yr_xfer_peer_feat(yr_xfer *x, unsigned feat) {
+    uv_mutex_lock(&x->lock);
+    x->peer_z = (feat & YR_FEAT_FILES_Z) != 0;
+    uv_mutex_unlock(&x->lock);
+}
 
 void yr_xfer_accept(yr_xfer *x, unsigned accept) {
     uv_mutex_lock(&x->lock);

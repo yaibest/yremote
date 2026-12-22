@@ -84,6 +84,7 @@ struct yr_viewer {
     bool aseq_known;
     uint64_t audio_packets, audio_lost;
     double audio_rms, audio_latency_ms;
+    uint64_t caught_up;              /* (lock) decoded in a burst, not shown */
     yr_msg_reader files_rd;
     yr_xfer *xfer;                   /* for the viewer's life: reset when the channel goes (closing joins its worker,
                                       * which may wait on libnpf's thread: never from a hook) */
@@ -133,6 +134,7 @@ static size_t hello_json(yr_viewer *v, char *out, size_t cap, const char *proof_
     yb_snprintf(h.app, sizeof h.app, "yremote");
     yb_snprintf(h.name, sizeof h.name, "%s", v->cfg.name ? v->cfg.name : "");
     h.want = v->cfg.want ? v->cfg.want : YR_PERM_VIEW;
+    h.feat = getenv("YREMOTE_NO_FILES_Z") ? 0 : YR_FEAT_FILES_Z;   /* (YREMOTE_NO_FILES_Z: the lab's A/B) */
     h.ndecode = yr_vdec_caps(h.decode, YR_DECODE_MAX);
     h.screen_w = v->cfg.screen_w;
     h.screen_h = v->cfg.screen_h;
@@ -269,6 +271,7 @@ static void hook_answered(void *u, uint32_t service, int rc, uint32_t channel, c
     bool sized = ok && service == v->service && v->want_w && v->want_h;
     uv_mutex_unlock(&v->lock);
     if (sized) view_send(v);   /* (the picture area said before the channel was there: the host fits to it now) */
+    if (ok && v->xfer) yr_xfer_peer_feat(v->xfer, w.feat);   /* (the host takes compressed blocks: the welcome's feat) */
     if (ok && v->cfg.hooks.welcome) v->cfg.hooks.welcome(v->cfg.hooks.u, &w);
     if (v->cfg.hooks.state) v->cfg.hooks.state(v->cfg.hooks.u, st, why2);
 }
@@ -582,6 +585,8 @@ static void dec_run(void *arg) {
                     f.params_len);
         uv_mutex_lock(&v->lock);
         ob.chan = v->chan;
+        bool behind = v->queue.n >= YR_CATCHUP_BEHIND && !getenv("YREMOTE_LAB_SHOW_ALL");   /* (the lab's A/B) */
+        if (r == 0 && behind) v->caught_up++;
         bool tell = yr_vstate_decoded(&v->vs, f.frame, r >= 0, now);
         if (r >= 0) {
             v->decoded++;
@@ -618,7 +623,8 @@ static void dec_run(void *arg) {
             }
             uv_mutex_unlock(&v->lock);
         }
-        if (r == 0) {
+        if (r == 0 && behind) yr_vdec_release(&pic);   /* (newer ones queued: this one is old already) */
+        else if (r == 0) {
             yr_pic_meta m = { f.frame, f.t_capture, f.t_encoded, b.tag, now, f.input_seq, input_ms };
             if (v->cfg.hooks.picture) v->cfg.hooks.picture(v->cfg.hooks.u, &pic, &m);
             else yr_vdec_release(&pic);
@@ -826,6 +832,7 @@ void yr_viewer_stats_get(yr_viewer *v, yr_viewer_stats *s) {
     s->skipped = v->vs.skipped;
     s->losses_told = v->losses_told;
     s->queue_dropped = v->queue.dropped + v->queue_cleared;
+    s->caught_up = v->caught_up;
     s->ltr_acks = v->ltr_acks;
     s->sent = v->sent_msgs;
     s->send_failed = v->send_failed;

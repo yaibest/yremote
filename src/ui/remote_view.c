@@ -1,4 +1,5 @@
 #include "ui/remote_view.h"
+#include "os/time.h"
 #include "base/keys.h"
 #include "os/desk.h"
 
@@ -69,6 +70,9 @@ static void take(cui_ctx *ui, yr_remote_view *v) {
         v->w = pic.w;
         v->h = pic.h;
         v->shown++;
+        v->drawn_dec_us = m.t_decoded;
+        v->drawn_take_us = yr_now_us();
+    v->drawn_take_us = yr_now_us();
         v->last_total_ms = m.t_decoded > m.t_capture_host ? (double)(m.t_decoded - m.t_capture_host) / 1000.0 : 0;
         return;
     }
@@ -79,6 +83,8 @@ static void take(cui_ctx *ui, yr_remote_view *v) {
     v->w = w;
     v->h = h;
     v->shown++;
+    v->drawn_dec_us = m.t_decoded;
+    v->drawn_take_us = yr_now_us();
     v->last_total_ms = m.t_decoded > m.t_capture_host ? (double)(m.t_decoded - m.t_capture_host) / 1000.0 : 0;
 }
 
