@@ -34,11 +34,13 @@ typedef struct {
     double last_total_ms;     /* the newest shown: host capture -> decoded (same clock only) */
     uint64_t drawn_take_us;   /* and when this thread took it */
     /* the scroll predicted (plans/10 X1): the part of the picture the host said a wheel moves, drawn shifted by pred_off
-     * pixels (down +) from the wheel until the host's second picture with that wheel's effect comes (or PREDICT_S) */
+     * pixels (down +): the sum of the wheels the pictures do not show yet. Each wheel's share stays until the host's
+     * second picture with it comes (or PREDICT_S): one sum undone only by the last wheel's picture shifted the pictures
+     * that already showed the earlier wheels again, a page scrolled on and on torn in two (2026-12-22) */
+#define YR_PRED_MAX 16        /* wheels not shown yet; at the limit the oldest is dropped (shown by now, most likely) */
+    struct { uint32_t seq; double off, t; int after; } pred[YR_PRED_MAX];
+    int npred;
     double pred_off;
-    uint32_t pred_seq;
-    int pred_after;
-    double pred_t;
     yr_scroll_hint pred_hint;
     uint64_t predicted;       /* wheels predicted, for the details */
     uint64_t drawn_dec_us;    /* a new picture drawn this frame: when it was decoded (this computer's clock), for the

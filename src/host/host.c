@@ -414,11 +414,14 @@ static void on_picture(void *u, void *image, uint64_t t_capture) {
         fprintf(stderr, "yremote host: a round: wheel %d, moved %lld -> %s\n", was_wheel, (long long)was_moved, learned_now ? "new hint" : "no change");
     if (learned_now) {
         h->hint_gen++;
-        fprintf(stderr, "yremote host: a notch scrolls %.1f%% of the display (%u rounds)\n", h->scroll.hint.per120 / 16.0 * 100 / 65535,
-                h->scroll.rounds);
+        if (h->scroll.hint.per120)
+            fprintf(stderr, "yremote host: a notch scrolls %.1f%% of the display (%u rounds)\n", h->scroll.hint.per120 / 16.0 * 100 / 65535,
+                    h->scroll.rounds);
+        else fprintf(stderr, "yremote host: the scroll hint taken back: a round learned %.1f%% (%u rounds)\n",
+                     h->scroll.cand.per120 / 16.0 * 100 / 65535, h->scroll.rounds);
     }
     hint = h->scroll.hint;
-    for (int i = 0; i < YR_HOST_CONNS && hint.per120; i++) {
+    for (int i = 0; i < YR_HOST_CONNS && h->hint_gen; i++) {   /* (a hint taken back, per120 0, is told too) */
         conn *c = &h->conns[i];
         if (c->live && !c->dead && c->chan && (c->grant & YR_PERM_CONTROL) && c->display == h->src_display && c->hint_gen != h->hint_gen) {
             c->hint_gen = h->hint_gen;

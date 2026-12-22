@@ -34,7 +34,8 @@ typedef struct {
     uint64_t last_wheel_us;
     uint16_t x, y, w, h;     /* the largest part that moved in the round */
     uint32_t area;
-    yr_scroll_hint hint;     /* the last learned (per120 0: none yet) */
+    yr_scroll_hint hint;     /* the one said (per120 0: none, or taken back) */
+    yr_scroll_hint cand;     /* the last round's, waiting for the next to agree (per120 0: none) */
     bool fresh;              /* learned or changed since yr_scroll_moves last gave it */
     uint8_t display;         /* the moves' display (the last yr_scroll_moves') */
     uint32_t rounds;
@@ -43,8 +44,9 @@ typedef struct {
 
 /* a wheel injected; a round over (its window passed, or the wheel the other way) is ended here first */
 void yr_scroll_wheel(yr_scroll_learn *l, int32_t dy, uint64_t now);
-/* a picture's moves (n of them; those against the wheel's way not counted): its display. Ends a round YR_SCROLL_WINDOW_US after its last wheel: true when the
- * hint is new or changed by more than a tenth (or its part moved): then *out is it, to send */
+/* a picture's moves (n of them; those against the wheel's way not counted): its display. Ends a round YR_SCROLL_WINDOW_US
+ * after its last wheel: true when the hint is new (two rounds in a row agreed, within a quarter) or taken back (a round
+ * that did not agree: per120 0): then *out is it, to send */
 bool yr_scroll_moves(yr_scroll_learn *l, uint8_t display, const yr_move *m, int n, uint64_t now, yr_scroll_hint *out);
 /* the round's whole move so far, measured from its first picture (yr_scroll_estimate against that picture): replaces
  * what the moves added up to (a sum of picture-to-picture estimates gathers their errors). Against the wheel's way: not

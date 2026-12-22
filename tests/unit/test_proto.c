@@ -300,7 +300,8 @@ void test_proto_scroll(void) {
     h.x = 60000; h.w = 10000;                                      /* past the display: refused */
     n = yr_scroll_hint_put(buf, sizeof buf, &h);
     CHECK(one(buf, n, &m) && !yr_scroll_hint_get(&m, &g));
-    /* learned: two notches down (+240) move a part 1200 units down over three pictures, then quiet */
+    /* learned: two notches down (+240) move a part 1200 units down over three pictures, then quiet; said once a second
+     * round agrees */
     yr_scroll_learn l;
     memset(&l, 0, sizeof l);
     yr_move mv[2] = { { 0, 3000, 50000, 60000, 400 }, { 100, 100, 200, 200, 50 } };   /* (the larger one counts) */
@@ -309,21 +310,28 @@ void test_proto_scroll(void) {
     CHECK(!yr_scroll_moves(&l, 0, mv, 2, 1050000, &out));
     CHECK(!yr_scroll_moves(&l, 0, mv, 1, 1100000, &out));
     CHECK(!yr_scroll_moves(&l, 0, mv, 1, 1150000, &out));
-    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 1500000, &out));         /* (the round's end) */
-    CHECK_EQ(out.per120, 1200 * 16 * 120 / 240);                   /* 600 units a notch */
-    CHECK(out.y == 3000 && out.h == 60000);
-    yr_scroll_wheel(&l, 120, 2000000);                             /* the same again (600 a notch): nothing new to say */
+    CHECK(!yr_scroll_moves(&l, 0, NULL, 0, 1500000, &out));        /* (the round's end: one round, not said yet) */
+    CHECK_EQ(l.cand.per120, 1200 * 16 * 120 / 240);                /* 600 units a notch */
+    yr_scroll_wheel(&l, 120, 2000000);                             /* the same again (600 a notch): said */
     yr_move third = { 0, 3000, 50000, 60000, 200 };
     for (int i = 0; i < 3; i++) yr_scroll_moves(&l, 0, &third, 1, 2050000 + i * 20000, &out);
-    CHECK(!yr_scroll_moves(&l, 0, NULL, 0, 2600000, &out));
-    yr_scroll_wheel(&l, 120, 2700000);                             /* half as far: said again */
-    yr_scroll_moves(&l, 0, &third, 1, 2750000, &out);
-    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 3200000, &out) && out.per120 == 200 * 16);
-    yr_scroll_wheel(&l, 120, 3300000);                             /* back to 600 a notch */
-    for (int i = 0; i < 3; i++) yr_scroll_moves(&l, 0, &third, 1, 3350000 + i * 20000, &out);
-    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 3800000, &out) && out.per120 == 600 * 16);
-    yr_scroll_wheel(&l, 120, 4000000);                             /* nothing moved: nothing learned */
-    CHECK(!yr_scroll_moves(&l, 0, NULL, 0, 4500000, &out));
+    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 2600000, &out) && out.per120 == 600 * 16);
+    CHECK(out.y == 3000 && out.h == 60000);
+    yr_scroll_wheel(&l, 120, 2700000);                             /* nearly so (550): nothing new to say */
+    yr_move most = { 0, 3000, 50000, 60000, 550 };
+    yr_scroll_moves(&l, 0, &most, 1, 2750000, &out);
+    CHECK(!yr_scroll_moves(&l, 0, NULL, 0, 3200000, &out));
+    yr_scroll_wheel(&l, 120, 3300000);                             /* a third as far: taken back */
+    yr_scroll_moves(&l, 0, &third, 1, 3350000, &out);
+    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 3800000, &out) && out.per120 == 0);
+    yr_scroll_wheel(&l, 120, 3900000);                             /* 600 again: not the last round's, not said */
+    for (int i = 0; i < 3; i++) yr_scroll_moves(&l, 0, &third, 1, 3950000 + i * 20000, &out);
+    CHECK(!yr_scroll_moves(&l, 0, NULL, 0, 4400000, &out));
+    yr_scroll_wheel(&l, 120, 4500000);                             /* and again: two in a row, said */
+    for (int i = 0; i < 3; i++) yr_scroll_moves(&l, 0, &third, 1, 4550000 + i * 20000, &out);
+    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 5000000, &out) && out.per120 == 600 * 16);
+    yr_scroll_wheel(&l, 120, 5100000);                             /* nothing moved: nothing learned */
+    CHECK(!yr_scroll_moves(&l, 0, NULL, 0, 5600000, &out));
     /* the viewer: a notch down over the part, a 1000-pixel picture */
     double px = yr_scroll_predict(&l.hint, 30000, 30000, 120, 1000);
     CHECK(px > 9.1 && px < 9.2);                                   /* 600 / 65535 x 1000 */
@@ -344,6 +352,13 @@ void test_proto_scroll_estimate(void) {
     static uint8_t c[W * H];
     for (int i = 0; i < W * H; i++) { r = r * 1103515245u + 12345u; c[i] = (uint8_t)(r >> 24); }
     CHECK(!yr_scroll_estimate(a, c, W, H, 20, &m));               /* all new: no shift explains it */
+    /* a header that stays (rows 0..29) over a part that scrolls: the part starts at it (2026-12-22: the tab bar was
+     * shifted with the page) */
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) b[y * W + x] = y < 30 ? a[y * W + x] : a[(y - 5) * W + x];
+    CHECK(yr_scroll_estimate(a, b, W, H, 20, &m) && m.dy == 5 * 65535 / H);
+    int top = m.y * H / 65535;
+    CHECK(top >= 26 && top <= 30 && (m.y + m.h) * H / 65535 >= 100);
 }
 
 void test_proto_scroll_noise(void) {   /* (a move against the wheel's way is not counted) */
@@ -355,7 +370,7 @@ void test_proto_scroll_noise(void) {   /* (a move against the wheel's way is not
     yr_scroll_moves(&l, 0, &up, 1, 1020000, &out);
     yr_scroll_moves(&l, 0, &down, 1, 1040000, &out);
     yr_scroll_moves(&l, 0, &down, 1, 1060000, &out);
-    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 1500000, &out) && out.per120 == 600 * 16);
+    CHECK(!yr_scroll_moves(&l, 0, NULL, 0, 1500000, &out) && l.cand.per120 == 600 * 16);
 }
 
 void test_proto_scroll_total(void) {   /* (the round's total replaces, not adds) */
@@ -370,7 +385,7 @@ void test_proto_scroll_total(void) {   /* (the round's total replaces, not adds)
     yr_move against = { 0, 3000, 50000, 60000, 400 };
     yr_scroll_total(&l, &against);
     yr_scroll_moves(&l, 0, NULL, 0, 1100000, &out);
-    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 1500000, &out) && out.per120 == 600 * 16);
+    CHECK(!yr_scroll_moves(&l, 0, NULL, 0, 1500000, &out) && l.cand.per120 == 600 * 16);
 }
 
 void test_proto_scroll_strips(void) {   /* (the left half scrolls, the right half stays: found, its part the left) */

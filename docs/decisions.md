@@ -166,7 +166,9 @@
 
 ## E. 102windev 现在的状态
 
-- 装着 YRemote 服务（自动启动），目录 `C:\ProgramData\yremote`，访问密码 `d5zuh9cpgj`，密钥 `D9MMPV78AN6F`，端口 7300。
+- 装着 YRemote 服务（自动启动），目录 `C:\ProgramData\yremote`，访问密码 `9FWXYT9QAr`（2026-12-21 用 `--set-password` 换的，旧的 `d5zuh9cpgj` 不能用了），密钥 `D9MMPV78AN6F`，端口 7300，平台编号 161762477（临时码用 `YRemote.exe --status` 看，`--new-code` 换）。
+- 按“地址:端口”连要填**密钥**，不是临时码；填错了窗口一直停在“正在找到对方”，日志只有 `no answer ... (wrong key, or the port is not reachable)`。界面该直接说“密钥不对或端口不通”（待做）。
+- 装着的 `C:\Program Files\YRemote\YRemote.exe` 要和构建目录的一样新才测得到新改动（`tools/win-build.sh` 之后重装服务）；12-22 10:32 装过一次。
 - 防火墙：删了自动生成的阻止规则，加了一条“YRemote”入站允许规则（按程序路径）。
 - 要定：留着继续用，还是测完卸载、删目录、删规则（说一声我就清）。
 - 决定（2026-12-19）：留着。

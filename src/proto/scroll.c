@@ -37,7 +37,16 @@ static void round_reset(yr_scroll_learn *l) {
     l->area = 0;
 }
 
-/* a round over: what it moved over what was wheeled; fresh when that is new or changed by more than a tenth */
+/* two rounds' hints the same: the same display and way, within a quarter, the part about the same */
+static bool hint_agrees(const yr_scroll_hint *a, const yr_scroll_hint *b) {
+    return a->per120 && b->per120 && a->display == b->display && (a->per120 > 0) == (b->per120 > 0) &&
+           llabs((long long)a->per120 - b->per120) * 4 <= llabs((long long)b->per120) && abs((int)a->x - b->x) <= 4000 &&
+           abs((int)a->y - b->y) <= 4000 && abs((int)a->w - b->w) <= 4000 && abs((int)a->h - b->h) <= 4000;
+}
+
+/* a round over: what it moved over what was wheeled. A hint is said only once two rounds in a row agree, and taken back
+ * (per120 0) by a round that does not: a page where each round learned something else (0.1 to 2.3 % of the display
+ * a notch, a web app's panes) had its picture torn by predictions from the last one (2026-12-22) */
 static void round_end(yr_scroll_learn *l) {
     bool learned = l->wheel && l->moved && l->area && (l->moved > 0) == (l->wheel > 0);
     yr_scroll_hint h = { l->display, l->x, l->y, l->w, l->h, 0 };
@@ -48,13 +57,18 @@ static void round_end(yr_scroll_learn *l) {
     round_reset(l);
     if (!learned) return;
     l->rounds++;
-    const yr_scroll_hint *o = &l->hint;
-    bool changed = !o->per120 || o->display != h.display || llabs((long long)h.per120 - o->per120) * 10 > llabs((long long)o->per120) ||
-                   abs((int)h.x - o->x) > 2000 || abs((int)h.y - o->y) > 2000 || abs((int)h.w - o->w) > 2000 ||
-                   abs((int)h.h - o->h) > 2000;
-    if (!changed) return;
-    l->hint = h;
-    l->fresh = true;
+    if (l->hint.per120) {
+        if (hint_agrees(&h, &l->hint)) return;
+        l->hint.per120 = 0;   /* (taken back: the viewers stop predicting) */
+        l->fresh = true;
+        l->cand = h;
+        return;
+    }
+    if (hint_agrees(&h, &l->cand)) {
+        l->hint = h;
+        l->fresh = true;
+        l->cand.per120 = 0;
+    } else l->cand = h;
 }
 
 void yr_scroll_wheel(yr_scroll_learn *l, int32_t dy, uint64_t now) {
@@ -142,6 +156,37 @@ static int strip_shift(const uint8_t *prev, const uint8_t *cur, int w, int x0, i
 }
 
 #define EST_STRIPS 6
+#define EST_BAND 8   /* rows of a thumbnail a band, for the part's top and bottom (8 of 360: 24 screen rows at 1080) */
+
+/* the rows s moved, over columns x0..x1 of rows y0..y1: the longest run of bands the shift explains (or blank ones
+ * inside it), not counting the blank ends; false when under two bands moved */
+static bool rows_moved(const uint8_t *prev, const uint8_t *cur, int w, int h, int x0, int x1, int y0, int y1, int s,
+                       int *top, int *bottom) {
+    enum { MOVED = 1, BLANK = 2, STAYED = 0 };
+    uint8_t kind[256];
+    int nb = 0, sy0 = y0;
+    for (int by = y0; by + EST_BAND <= y1 && nb < (int)sizeof kind; by += EST_BAND, nb++) {
+        int a = by, b = by + EST_BAND;
+        if (a - s < 0 || b - s > h) { kind[nb] = STAYED; continue; }   /* (rows the shift cannot compare: not counted in) */
+        uint64_t still = band_sad(prev, cur, w, x0, x1, a, b, 0), moved = band_sad(prev, cur, w, x0, x1, a, b, s);
+        uint64_t px = (uint64_t)(b - a) * (uint64_t)((x1 - x0 + 1) / 2);
+        if (still < px * 2 && moved < px * 2) kind[nb] = BLANK;          /* (both hold: one colour) */
+        else kind[nb] = moved * 2 < still ? MOVED : STAYED;
+    }
+    int best_a = -1, best_b = -1, best_n = 0;
+    for (int i = 0; i < nb;) {
+        if (kind[i] == STAYED) { i++; continue; }
+        int j = i, n = 0, fm = -1, lm = -1;
+        for (; j < nb && kind[j] != STAYED; j++)
+            if (kind[j] == MOVED) { n++; if (fm < 0) fm = j; lm = j; }
+        if (n > best_n) { best_n = n; best_a = fm; best_b = lm; }
+        i = j;
+    }
+    if (best_n < 2) return false;
+    *top = sy0 + best_a * EST_BAND;
+    *bottom = sy0 + (best_b + 1) * EST_BAND;
+    return true;
+}
 
 bool yr_scroll_estimate(const uint8_t *prev, const uint8_t *cur, int w, int h, int max_shift, yr_move *out) {
     if (!prev || !cur || w < 32 || h < 32 || max_shift < 1) return false;
@@ -169,7 +214,11 @@ bool yr_scroll_estimate(const uint8_t *prev, const uint8_t *cur, int w, int h, i
     while (first > 0 && sh[first - 1] == STRIP_BLANK) first--;
     while (last < EST_STRIPS - 1 && sh[last + 1] == STRIP_BLANK) last++;
     int px0 = x0 + (x1 - x0) * first / EST_STRIPS, px1 = x0 + (x1 - x0) * (last + 1) / EST_STRIPS;
-    *out = (yr_move){ (uint16_t)(px0 * 65535 / w), (uint16_t)(y0 * 65535 / h), (uint16_t)((px1 - px0) * 65535 / w),
-                      (uint16_t)((y1 - y0) * 65535 / h), (int32_t)((int64_t)pick * 65535 / h) };
+    /* (how far down it goes: a page's tab bar or header above its scrolling part stays, and moving it with the rest
+     * tore the viewer's prediction: 2026-12-22) */
+    int py0, py1;
+    if (!rows_moved(prev, cur, w, h, px0, px1, y0, y1, pick, &py0, &py1)) return false;
+    *out = (yr_move){ (uint16_t)(px0 * 65535 / w), (uint16_t)(py0 * 65535 / h), (uint16_t)((px1 - px0) * 65535 / w),
+                      (uint16_t)((py1 - py0) * 65535 / h), (int32_t)((int64_t)pick * 65535 / h) };
     return true;
 }

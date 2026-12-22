@@ -40,22 +40,36 @@ void yr_remote_view_put(yr_remote_view *v, yr_vpic *pic, const yr_pic_meta *m) {
 
 #define PREDICT_S 0.6   /* a predicted scroll undone this long after its wheel at the latest (the host's picture lost) */
 
+/* the shift drawn: the wheels not shown yet, at most the part's height either way */
+static void pred_sum(yr_remote_view *v) {
+    double off = 0, lim = (double)v->pred_hint.h * v->h / 65535.0;
+    for (int i = 0; i < v->npred; i++) off += v->pred[i].off;
+    v->pred_off = off > lim ? lim : off < -lim ? -lim : off;
+}
+
 static void take(cui_ctx *ui, yr_remote_view *v) {
     uv_mutex_lock(&v->lock);
     yr_vpic pic = v->pic;
     yr_pic_meta m = v->meta;
     v->pic.image = NULL;
     uv_mutex_unlock(&v->lock);
-    if (v->pred_off != 0 && cui_time(ui) - v->pred_t > PREDICT_S) v->pred_off = 0;
-    if (!pic.image) return;
-    /* (the host's second picture since it injected the wheel shows the scroll as the app drew it: the first may have
-     * been taken before the app redrew) */
-    if (v->pred_off != 0 && (int32_t)(m.input_seq - v->pred_seq) >= 0) {
-        if (++v->pred_after == 1 && getenv("YREMOTE_PREDICT_LOG"))   /* (how much sooner the prediction moved it) */
-            fprintf(stderr, "yremote view: scroll predicted %.1f px, the host's picture with it %.1f ms later\n", v->pred_off,
-                    (cui_time(ui) - v->pred_t) * 1000);
-        if (v->pred_after >= 2) v->pred_off = 0;
+    /* (the host's second picture since it injected a wheel shows the scroll as the app drew it: the first may have
+     * been taken before the app redrew; a wheel whose pictures were lost, undone after PREDICT_S) */
+    double now = cui_time(ui);
+    int k = 0;
+    for (int i = 0; i < v->npred; i++) {
+        bool gone = now - v->pred[i].t > PREDICT_S;
+        if (!gone && pic.image && (int32_t)(m.input_seq - v->pred[i].seq) >= 0 && ++v->pred[i].after >= 2) {
+            if (getenv("YREMOTE_PREDICT_LOG"))   /* (how much sooner the prediction moved it) */
+                fprintf(stderr, "yremote view: scroll predicted %.1f px, the host's picture with it %.1f ms later\n",
+                        v->pred[i].off, (now - v->pred[i].t) * 1000);
+            gone = true;
+        }
+        if (!gone) v->pred[k++] = v->pred[i];
     }
+    v->npred = k;
+    pred_sum(v);
+    if (!pic.image) return;
     int w = 0, h = 0;
     void *native = yr_vpic_native(&pic);
     cui_texture t = native ? cui_image_wrap(ui, native, &w, &h) : 0;
@@ -234,14 +248,14 @@ void yr_remote_view_build(cui_ctx *ui, yr_remote_view *v, float width, float hei
             fprintf(stderr, "yremote view: wheel %d at %u,%u: hint %d (part %u..%u), %.1f px\n", e.dy, v->last_x, v->last_y,
                     sh.per120, sh.y, sh.y + sh.h, off);
         if (off != 0) {
-            if (v->pred_off == 0) v->pred_hint = sh;
-            v->pred_off += off;
-            double lim = (double)sh.h * v->h / 65535.0;
-            if (v->pred_off > lim) v->pred_off = lim;
-            if (v->pred_off < -lim) v->pred_off = -lim;
-            v->pred_seq = e.seq;
-            v->pred_after = 0;
-            v->pred_t = cui_time(ui);
+            if (!v->npred) v->pred_hint = sh;
+            if (v->npred == YR_PRED_MAX) { memmove(v->pred, v->pred + 1, sizeof v->pred[0] * (YR_PRED_MAX - 1)); v->npred--; }
+            v->pred[v->npred].seq = e.seq;
+            v->pred[v->npred].off = off;
+            v->pred[v->npred].t = cui_time(ui);
+            v->pred[v->npred].after = 0;
+            v->npred++;
+            pred_sum(v);
             v->predicted++;
             cui_request_wakeup(ui, (float)PREDICT_S);
         }
