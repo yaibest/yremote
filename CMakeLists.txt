@@ -58,7 +58,7 @@ if(YREMOTE_UI AND (APPLE OR WIN32))
         configure_file(${PROJECT_SOURCE_DIR}/packaging/windows/yremote.rc.in ${CMAKE_CURRENT_BINARY_DIR}/yremote.rc @ONLY)
         set(YR_APP_RES ${CMAKE_CURRENT_BINARY_DIR}/yremote.rc)
     endif()
-    add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/app/cards.c src/app/demo.c src/app/secrets.c src/app/tray.c src/app/tray_icon.c src/app/strings.c src/app/tr_table.c
+    add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/app/record_page.c src/app/cards.c src/app/demo.c src/app/secrets.c src/app/tray.c src/app/tray_icon.c src/app/strings.c src/app/tr_table.c
         ${YR_APP_RES})
     yr_program(yremote)
     target_link_libraries(yremote PRIVATE yremote_ident yremote_core yremote_ui cui ykit)

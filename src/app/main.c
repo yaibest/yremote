@@ -31,6 +31,7 @@
 #include "yremote/os/capture.h"
 #include "yremote/os/fetch.h"
 #include "yremote/proto/lists.h"
+#include "yremote/proto/npipe.h"
 #include "yremote/proto/platform.h"
 #include "yremote/proto/recent.h"
 #include "yremote/ui/remote_view.h"
@@ -128,7 +129,8 @@ static void data_dir(void) {
         A.key[n] = 0;
         fclose(f);
     }
-    yb_snprintf(A.log_path, sizeof A.log_path, "%s/sessions.log", A.dir);
+    yb_snprintf(p, sizeof p, "%s/records.jsonl", A.dir);
+    A.records = yr_records_open(p);
     yr_conf_access_load(A.dir, &A.acc, &A.pw_old);
     if (strlen(A.key) < 12) key_make();
     plat_meta();
@@ -258,7 +260,8 @@ void app_hosting_set(bool on) {
         c.hooks.clip = clip_came;
         c.hooks.file = host_file;
         c.access = A.acc;
-        c.log_path = A.log_path;
+        c.records = A.records;
+        c.mark = !getenv("YREMOTE_TEST_SOURCE");   /* (tests: nothing over the person's screen) */
         static char limits[1100];
         yb_snprintf(limits, sizeof limits, "%s/access-limits", A.dir);
         c.limits_path = limits;
@@ -996,7 +999,7 @@ static void admin_work(void) {
     int job = want & ADMIN_INSTALL ? ADMIN_INSTALL : want & ADMIN_UNINSTALL ? ADMIN_UNINSTALL
             : want & ADMIN_PASSWORD ? ADMIN_PASSWORD : want & ADMIN_PLATFORM ? ADMIN_PLATFORM
             : want & ADMIN_OWNER_FREE ? ADMIN_OWNER_FREE : want & ADMIN_OWNER_PW ? ADMIN_OWNER_PW
-            : want & ADMIN_TOOLS ? ADMIN_TOOLS : 0;
+            : want & ADMIN_TOOLS ? ADMIN_TOOLS : want & ADMIN_RECORDS ? ADMIN_RECORDS : 0;
     A.W.admin_want &= ~(unsigned)job;
     A.W.admin_running = job;
     char tools[YR_TOOLS_TEXT];
@@ -1016,6 +1019,7 @@ static void admin_work(void) {
         if (job == ADMIN_PLATFORM) { args[n++] = "--take-platform"; args[n++] = A.dir; take_hash("platform.json", hash); args[n++] = hash; }
         if (job == ADMIN_OWNER_FREE || job == ADMIN_OWNER_PW) { args[n++] = "--owner-password"; args[n++] = job == ADMIN_OWNER_PW ? "on" : "off"; }
         if (job == ADMIN_TOOLS) { args[n++] = "--remote-tools"; args[n++] = tools[0] ? tools : "none"; }
+        if (job == ADMIN_RECORDS) args[n++] = "--clear-records";
         if (yr_self_path(self, sizeof self)) code = yr_run_admin(self, args, n, err, sizeof err);
         else yb_snprintf(err, sizeof err, "this program's path");
         uv_mutex_lock(&A.prompt_lock);
@@ -1047,6 +1051,71 @@ static void admin_work(void) {
     A.W.svc_installed = inst;
     uv_mutex_unlock(&A.prompt_lock);
     if (changed) yb_wake_ui();
+}
+
+/* the viewers of this computer and its record, from the service when it hosts (the worker's; A.host under host_lock) */
+static void viewers_work(void) {
+    static yr_rec recs[RECS_SHOWN];
+    yr_who w[YR_WHO_MAX];
+    int nw = 0, nr = 0;
+    uint64_t now = yr_now_us();
+    uv_mutex_lock(&A.prompt_lock);
+    bool want = A.W.recs_want && now - A.W.recs_want < 3000000u, clear = A.W.recs_clear;
+    int nend = A.W.nend, slot[8];
+    unsigned perms[8];
+    for (int i = 0; i < nend; i++) { slot[i] = A.W.end[i].slot; perms[i] = A.W.end[i].perms; }
+    A.W.nend = 0;
+    A.W.recs_clear = false;
+    uv_mutex_unlock(&A.prompt_lock);
+    if (clear) yr_records_clear(A.records);
+    uv_mutex_lock(&A.host_lock);
+    if (A.svc) {
+        char *js = NULL;
+        size_t len = 0;
+        for (int i = 0; i < nend; i++) yr_node_pipe_host(A.svc, perms[i] ? YR_NP_HOST_TAKE : YR_NP_HOST_DROP, (uint32_t)slot[i], perms[i], NULL, NULL);
+        if (yr_node_pipe_host(A.svc, YR_NP_HOST_WHO, 0, 0, &js, &len) == 0) nw = yr_who_parse(js, len, (int64_t)time(NULL), w, YR_WHO_MAX);
+        free(js);
+        js = NULL;
+        if (want && yr_node_pipe_host(A.svc, YR_NP_HOST_RECORDS, 0, RECS_SHOWN, &js, &len) == 0)
+            for (char *s = js; s && *s && nr < RECS_SHOWN;) {
+                char *e = strchr(s, '\n');
+                size_t k = e ? (size_t)(e - s) : strlen(s);
+                if (yr_rec_parse(s, k, &recs[nr])) nr++;
+                s = e ? e + 1 : NULL;
+            }
+        free(js);
+    } else if (A.host) {
+        for (int i = 0; i < nend; i++) { if (perms[i]) yr_host_revoke(A.host, slot[i], perms[i]); else yr_host_drop(A.host, slot[i]); }
+        nw = yr_host_viewers(A.host, w, YR_WHO_MAX);
+    }
+    bool svc = A.svc != NULL;
+    uv_mutex_unlock(&A.host_lock);
+    if (want && !svc) nr = yr_records_read(A.records, 0, RECS_SHOWN, recs);
+    if (nw < 0) nw = 0;
+    uv_mutex_lock(&A.prompt_lock);
+    bool changed = nw != A.W.nwho || (want && (nr != A.W.nrecs || (nr && memcmp(&recs[0], &A.W.recs[0], sizeof recs[0]))));
+    for (int i = 0; i < nw; i++) changed |= w[i].slot != A.W.who[i].slot || w[i].grant != A.W.who[i].grant;
+    memcpy(A.W.who, w, (size_t)nw * sizeof w[0]);
+    A.W.nwho = nw;
+    if (svc) A.viewers = nw;
+    if (want) { memcpy(A.W.recs, recs, (size_t)nr * sizeof recs[0]); A.W.nrecs = nr; }
+    uv_mutex_unlock(&A.prompt_lock);
+    if (changed) yb_wake_ui();
+}
+
+void app_viewer_end(int slot, unsigned perms) {
+    uv_mutex_lock(&A.prompt_lock);
+    if (A.W.nend < (int)(sizeof A.W.end / sizeof A.W.end[0])) { A.W.end[A.W.nend].slot = slot; A.W.end[A.W.nend++].perms = perms; }
+    work_poke();
+    uv_mutex_unlock(&A.prompt_lock);
+}
+
+void app_records_clear(void) {
+    if (A.by_service) { app_admin(ADMIN_RECORDS); return; }
+    uv_mutex_lock(&A.prompt_lock);
+    A.W.recs_clear = true;
+    work_poke();
+    uv_mutex_unlock(&A.prompt_lock);
 }
 
 void app_admin(unsigned what) {
@@ -1095,6 +1164,7 @@ static void work_run(void *arg) {
             yb_wake_ui();
         }
         admin_work();
+        viewers_work();
         /* this computer on the platform: the service's instance, or the window's host */
         uint64_t num = 0, acct = 0;
         bool online = false;
@@ -1127,7 +1197,7 @@ static void work_run(void *arg) {
         A.W.account = acct;
         yb_snprintf(A.W.code, sizeof A.W.code, "%s", code);
         if (changed) yb_wake_ui();
-        if (!WK.stop && !A.W.fetch && !A.W.renew && !A.W.login && !A.W.logout && !A.W.list_now && !A.W.page_next[0] && !A.W.link && !A.W.admin_want) uv_cond_timedwait(&WK.cv, &A.prompt_lock, (uint64_t)WORK_EVERY_MS * 1000000u);
+        if (!WK.stop && !A.W.fetch && !A.W.renew && !A.W.login && !A.W.logout && !A.W.list_now && !A.W.page_next[0] && !A.W.link && !A.W.admin_want && !A.W.nend && !A.W.recs_clear) uv_cond_timedwait(&WK.cv, &A.prompt_lock, (uint64_t)WORK_EVERY_MS * 1000000u);
     }
     uv_mutex_unlock(&A.prompt_lock);
     if (ACCT) { yr_node_close(ACCT); ACCT = NULL; }
@@ -1427,6 +1497,16 @@ static int service_command(int argc, char **argv) {
         yr_node_close(n);
         return 0;
     }
+    if (!strcmp(cmd, "--clear-records")) {   /* (the service's record of who connected: an administrator) */
+        static const yr_node_hooks none;
+        char upipe[1100], e2[200] = "";
+        yr_conf_ui_pipe(upipe, sizeof upipe);
+        yr_node *n = yr_node_open(&(yr_node_cfg){ .pipe = upipe, .hooks = &none }, e2, sizeof e2);
+        int rc = n ? yr_node_pipe_host(n, YR_NP_HOST_CLEAR, 0, 0, NULL, NULL) : -1;
+        if (rc) fprintf(stderr, "yremote: the record was not cleared: %s\n", n ? "not with an administrator's rights, or an older service" : e2);
+        if (n) yr_node_close(n);
+        return rc ? 1 : 0;
+    }
     if (!strcmp(cmd, "--set-password") && argc > 2) {   /* (the access password: the service's, an administrator; else this user's) */
         const char *pw = argv[2];
         int weak = yr_pw_weak(pw, strlen(pw));
@@ -1697,6 +1777,12 @@ int main(int argc, char **argv) {
             if (test_step == 80) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
             if (test_step == 84) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
         }
+        static int scroll_step;   /* (tests: YREMOTE_TEST_SCROLL=n: the page scrolled down n notches, for a screenshot of what is below) */
+        if (getenv("YREMOTE_TEST_SCROLL") && ++scroll_step > 20 && scroll_step <= 20 + atoi(getenv("YREMOTE_TEST_SCROLL"))) {
+            cui_input_mouse_move(ui, win_w * 0.6f, win_h * 0.5f);
+            cui_input_scroll(ui, 0, -1.0f);
+        }
+        if (getenv("YREMOTE_TEST_SCROLL")) cui_request_wakeup(ui, 0.016f);
         static int wheel_step;   /* (tests: YREMOTE_TEST_WHEEL: the pointer in the middle, a notch every 30 frames, 2 down 2 up) */
         if (getenv("YREMOTE_TEST_WHEEL") && video && A.desk.conns[A.desk.front].view.last_rect.w > 0) {
             cui_rect pr = A.desk.conns[A.desk.front].view.last_rect;
@@ -1755,6 +1841,7 @@ int main(int argc, char **argv) {
         uv_thread_join(&WK.t);
     }
     app_hosting_set(false);
+    yr_records_close(A.records);
     if (A.svc) yr_node_close(A.svc);
     app_tray_close();
     cui_app_destroy(app);

@@ -20,6 +20,8 @@ part=$(ls -la "$S/recv" | awk '/\.part/ { print $5 }')
 fps=$(awk '/^view/ { f=$6 } END { print f+0 }' "$S/v2.log")
 if cmp -s "$S/big file.bin" "$S/recv/big file.bin" && [ -n "$part" ]; then
     echo "files-check ok (cut at ${part} bytes, resumed; the picture at ${fps} fps at the end)"
+    # the record: the file, where it is and how long (security.md "记录")
+    grep -q '"k":"file".*"bytes":20000000,.*"what":"[^"]*/recv/big file.bin"' "$S/h/records.jsonl" || { echo "files-check FAILED: not in the record"; cat "$S/h/records.jsonl"; exit 1; }
 else
     echo "files-check FAILED (part: ${part:-none})"; grep file "$S/v1.log" "$S/v2.log" "$S/h.log"; exit 1
 fi

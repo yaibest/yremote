@@ -22,6 +22,7 @@
 #include "yremote/service/service.h"
 #include "yremote/service/conf.h"
 #include "yremote/os/inject.h"
+#include "yremote/os/mark.h"
 #include "yremote/os/audio.h"
 #include <math.h>
 #include "yremote/os/clipboard.h"
@@ -160,8 +161,10 @@ int lab_host(const lab_opts *o) {
     if (o->audio && !(o->src && !strcmp(o->src, "screen"))) c.audio = lab_tone_source();   /* (the screen: the system's sound) */
     c.files_dir = o->files_dir;
     static char logp[1100];
-    yb_snprintf(logp, sizeof logp, "%s/sessions.log", o->dir);
-    c.log_path = logp;
+    yb_snprintf(logp, sizeof logp, "%s/records.jsonl", o->dir);
+    yr_records *rec = yr_records_open(logp);
+    c.records = rec;
+    c.mark = o->mark;
     if (o->password) {
         c.access.has_password = true;
         yr_random(c.access.pw_salt, sizeof c.access.pw_salt);
@@ -213,7 +216,7 @@ int lab_host(const lab_opts *o) {
     signal(SIGTERM, host_on_term);
 #endif
     for (;;) {
-        yr_sleep_us(250000);
+        yr_mark_pump(250);
 #ifndef _WIN32
         bool stopping = host_stop;
 #else
@@ -227,7 +230,9 @@ int lab_host(const lab_opts *o) {
         double at;
         unsigned mask;
         if (revoke && *revoke && sscanf(revoke, "%lf:%u", &at, &mask) == 2 && now - t0 >= (uint64_t)(at * 1e6)) {
-            for (int i = 0; i < YR_HOST_CONNS; i++) yr_host_revoke(h, i, mask);
+            yr_host_viewer vs[YR_HOST_CONNS];
+            int nv = yr_host_viewers(h, vs, YR_HOST_CONNS);
+            for (int i = 0; i < nv; i++) yr_host_revoke(h, vs[i].slot, mask);
             printf("lab host: took back %#x at %llu inputs\n", mask, (unsigned long long)inputs_got);
             fflush(stdout);
             revoke = strchr(revoke, ',');
@@ -268,6 +273,7 @@ int lab_host(const lab_opts *o) {
         fflush(stdout);
     }
     yr_host_close(h);
+    yr_records_close(rec);
     if (o->log_input) fprintf(stderr, "lab host: %llu inputs\n", (unsigned long long)inputs_got);
     free(platform);
     return 0;
@@ -720,6 +726,7 @@ int main(int argc, char **argv) {
         else if (ARG("--password")) o.password = v;
         else if (ARG("--grant")) o.grant = v;
         else if (ARG("--psk")) o.psk = v;
+        else if (!strcmp(a, "--mark")) o.mark = true;
         else if (!strcmp(a, "--grant-only")) o.grant_only = true;
         else if (ARG("--src")) o.src = v;
         else if (ARG("--size")) { if (sscanf(v, "%dx%d", &o.w, &o.h) != 2) usage(); }

@@ -25,6 +25,6 @@ kill $HP; wait $HP 2>/dev/null
 host
 view "wrong password 5"; grep -q "state 3 locked" "$S/v.log" || bad "the fifth wrong one did not lock (counted over the restart)"
 view "right password 1"; grep -q "state 3 locked" "$S/v.log" || bad "the right one got in while locked"
-[ "$(grep -c 'wrong password' "$S/h/sessions.log")" = 9 ] || bad "the record has $(grep -c 'wrong password' "$S/h/sessions.log") wrong passwords, not 9"
+[ "$(grep -c '"k":"locked"' "$S/h/records.jsonl")" = 9 ] || bad "the record has $(grep -c '"k":"locked"' "$S/h/records.jsonl") wrong passwords, not 9"
 [ $status = 0 ] && echo "password-check ok"
 exit $status

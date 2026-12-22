@@ -167,7 +167,7 @@ static void paint_row(cui_ctx *ui, cui_rect r, void *u) {
 }
 
 /* when, as a person says it: the time today, "Yesterday", else the day */
-static void when_text(int64_t t, char *out, size_t cap) {
+void app_when_text(int64_t t, char *out, size_t cap) {
     out[0] = 0;
     if (t <= 0) return;
     time_t tt = (time_t)t, now = time(NULL);
@@ -592,7 +592,7 @@ static void when_ago(int64_t t, char *out, size_t cap) {   /* "12 分钟前" wit
     int64_t d = (int64_t)time(NULL) - t;
     if (t > 0 && d >= 0 && d < 60) yb_snprintf(out, cap, "%s", S(STR_just_now));
     else if (t > 0 && d >= 0 && d < 3600) SF(out, cap, STR_minutes_ago, KIT_TN("n", (int)(d / 60)));
-    else when_text(t, out, cap);
+    else app_when_text(t, out, cap);
 }
 
 /* a computer renamed (any card, a session): the person's name, kept in devices.json, never sent. "" back to its own */
@@ -991,6 +991,12 @@ static void admin_note(cui_ctx *ui, unsigned job) {
     else if (A.by_service) kit_section_note(ui, S(STR_svc_admin_note));
 }
 
+static void admin_note_of(cui_ctx *ui, unsigned job) {   /* (only while and after it ran) */
+    char buf[300];
+    const char *t = admin_text(job, buf, sizeof buf);
+    if (t) kit_section_note(ui, t);
+}
+
 /* macOS: run from where Gatekeeper put it (App Translocation) or from the disk image: a service there would point at a
  * path that goes away */
 static bool app_runs_from_temp(void) {
@@ -1275,6 +1281,8 @@ static void me_page(cui_ctx *ui) {
                     admin_note(ui, ADMIN_TOOLS);
                     kit_section_note(ui, S(n ? STR_tools_busy : STR_tools_note));
                 }
+                app_record_section(ui, !admin_busy());
+                admin_note_of(ui, ADMIN_RECORDS);
                 kit_section(ui, S(STR_sec_keys)) {   /* (the key mapping: a preset, then the person's own keys first) */
                     static const str_id kn[YR_KM_PRESETS] = { STR_km_physical, STR_km_auto, STR_km_ctrl_cmd, STR_km_alt_cmd };
                     int p = A.keymap.preset < YR_KM_PRESETS ? A.keymap.preset : 0;
@@ -1359,7 +1367,7 @@ static void me_page(cui_ctx *ui) {
                     for (int i = 0; i < nt; i++) {   /* (at most TRUST_MAX) */
                         char id[24], when[32] = "", desc[200];
                         yb_snprintf(id, sizeof id, "trust-%d", i);
-                        when_text(tl[i].at, when, sizeof when);
+                        app_when_text(tl[i].at, when, sizeof when);
                         yb_snprintf(desc, sizeof desc, "key %.16s%s%s", tl[i].peer, when[0] ? " · " : "", when);
                         kit_setting_begin_ex(ui, id, tl[i].name[0] ? tl[i].name : "?", &(kit_setting_opts){ .description = desc });
                         yb_snprintf(id, sizeof id, "trust-x-%d", i);
@@ -1478,14 +1486,18 @@ static void recent_note(void) {   /* (a connection first live: into the recent l
 }
 
 /* the band while someone views this computer: the desk's (yr_desk_banner), from the host's list */
-static void banner_drop(void *u, int slot) { (void)u; if (A.host) yr_host_drop(A.host, slot); }
+static void banner_drop(void *u, int slot) { (void)u; app_viewer_end(slot, 0); }
 static float banner(cui_ctx *ui, float w) {
-    uv_mutex_lock(&A.prompt_lock);
-    int n = A.viewers;
-    uv_mutex_unlock(&A.prompt_lock);
-    static yr_host_viewer hv[8];
-    static yr_desk_viewer vs[8];
-    int nv = A.host ? yr_host_viewers(A.host, hv, 8) : 0;
+    yr_who hv[YR_WHO_MAX];
+    static yr_desk_viewer vs[YR_WHO_MAX];
+    int nv;
+    if (A.host) nv = yr_host_viewers(A.host, hv, YR_WHO_MAX);
+    else {   /* (the service's: the worker asks it each second) */
+        uv_mutex_lock(&A.prompt_lock);
+        nv = A.W.nwho;
+        memcpy(hv, A.W.who, sizeof hv);
+        uv_mutex_unlock(&A.prompt_lock);
+    }
     for (int i = 0; i < nv; i++) {
         memset(&vs[i], 0, sizeof vs[i]);
         vs[i].slot = hv[i].slot;
@@ -1494,10 +1506,10 @@ static float banner(cui_ctx *ui, float w) {
         vs[i].grant = hv[i].grant;
         vs[i].mute = hv[i].mute;
         vs[i].lock = hv[i].lock;
-        vs[i].seconds = hv[i].seconds;
+        int64_t t = (int64_t)time(NULL) - hv[i].since;
+        vs[i].seconds = hv[i].since && t > 0 ? (int)t : 0;
     }
-    if (A.host) n = nv;
-    return yr_desk_banner(ui, w, vs, nv, n, A.host ? banner_drop : NULL, NULL);
+    return yr_desk_banner(ui, w, vs, nv, nv, banner_drop, NULL);
 }
 
 void app_window(cui_ctx *ui, float w, float h) {

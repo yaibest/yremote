@@ -93,3 +93,11 @@ yremote --agent（会话进程：Windows 是控制台会话里的 SYSTEM；macOS
 - `tools/lab/service-check.sh`（`tests/run.sh` 里跑）：`yremote-lab service --spawn`（会话进程是实验台的 agent，合成画面）、一个控制端经服务看、杀掉会话进程、服务重起它、再看一次。
 - 延迟（Mac，回环，Release，1080p60 合成画面，各两次）：截屏到解码完 p50 经服务 11.03 / 11.09 ms，直接 10.83 / 11.10 ms，差在误差里（目标“多不到 1 ms”）。
 - 102windev（2026-12-19）：控制台模式（计划任务里起）合成画面 360 / 361 帧，对的密码进、错的拒；装成真的服务：服务在 session 0、会话进程在控制台 session 1，都是 SYSTEM；控制端凭访问密码连上，看到真实桌面（静止时每 500 ms 一帧）。测完卸载、删掉 `%ProgramData%\yremote`。
+
+## 谁连着、记录、标志条
+
+- 会话进程把“现在谁连着”（`proto/record.h` 的 `yr_who`，变了才发）和每条记录经 `YR_NP_POST` 交给服务；服务记在 `<数据目录>/records.jsonl`，最多 10000 条、90 天（满了先删到 9500，不是每条都重写文件）。
+- 窗口用 `YR_NP_HOST` 问服务：谁连着、读记录、断开一个、收回权限，只给电脑前的人和管理员；清空要当时就有管理员权限的（`yremote --clear-records`，“本机”页的按钮会弹 UAC）。会话进程一断，服务就当没人连着。
+- 断开和收回用的编号（`yr_who.slot`）带着连接的序号，晚到的点击不会落到下一个人身上。
+- 标志条：被控端引擎的 `yr_host_cfg.mark`，会话进程和窗口自己当被控端时都开；实验台默认不开（`--mark` 打开），测试不在用户屏幕上放东西。macOS 上它要主线程转事件循环，没有界面的进程用 `yr_mark_pump` 代替睡眠。
+- 检查：单元测试 `relay_viewers`、`proto_record`、`session_records`，`fuzz_record`；`files-check.sh` 查记录里有路径和大小。102windev 装好的服务上（窗口没开）：一连上小条就在、置顶、5 秒后变小、断开后消失，普通用户的程序发 `WM_CLOSE` 被系统挡住。Mac 上：小条在屏幕上，`screencapture` 和我们自己的画面里都没有它。

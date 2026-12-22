@@ -23,6 +23,7 @@
 #define DEVICE_PAGE 50               /* device_list's rows a page (the platform: at most 50) */
 #define DEVICE_PAGES 4               /* pages asked for at most: past them the rest stays unknown (devices_more) */
 #define DEVICES_MAX (DEVICE_PAGE * DEVICE_PAGES)
+#define RECS_SHOWN 100              /* the record's lines on the page (the file has more) */
 #define PROMPT_S 30                 /* a viewer's prompt not answered in this time: refused */
 
 /* a session: libyremote's yr_desk_conn (ui/desk.h); YRemote's own of each, by its slot: A.cx */
@@ -84,7 +85,7 @@ typedef struct {
     /* macOS permissions, asked every 2 s while the page shows them */
     bool screen_ok, inject_ok;
     double perms_t;
-    char log_path[1100];
+    yr_records *records;            /* this window's host's record (<data>/records.jsonl); the service keeps its own */
     /* the platform (plans/08 Y1): its config in A.platform; its name and id for the page */
     char plat_name[128], plat_id[17];
     bool plat_has_cred;             /* the config carries a model credential (this computer can get a number) */
@@ -139,6 +140,17 @@ typedef struct {
         bool lan_want;
         yr_access_conf svc_acc;    /* the service's own (over its pipe): what the page shows */
         bool svc_acc_known;
+        /* who is here (the window's host's, or the service's), and what the person asked for them (slot, YR_PERM_* or 0
+         * ended): the worker's to pass on */
+        yr_who who[YR_WHO_MAX];
+        int nwho;
+        struct { int slot; unsigned perms; } end[8];
+        int nend;
+        /* the record's newest lines, read each second while the page shows them (recs_want: when it last did) */
+        uint64_t recs_want;
+        yr_rec recs[RECS_SHOWN];
+        int nrecs;
+        bool recs_clear;
         bool svc_installed;         /* found: the service is installed (the UI thread follows it: A.by_service) */
     } W;
     uv_mutex_t host_lock;           /* A.host while the worker reads its node (app_hosting_set takes it to close) */
@@ -190,7 +202,7 @@ void app_logout(void);
 void app_link_login(void);                     /* the browser login: the worker gets a page, polls, logs in with its claim */
 void app_trust_forget(int i);
 enum { ADMIN_INSTALL = 1, ADMIN_UNINSTALL = 2, ADMIN_PASSWORD = 4, ADMIN_PLATFORM = 8,
-       ADMIN_OWNER_FREE = 16, ADMIN_OWNER_PW = 32, ADMIN_TOOLS = 64 };   /* my account's devices: no access password; the password too */
+       ADMIN_OWNER_FREE = 16, ADMIN_OWNER_PW = 32, ADMIN_TOOLS = 64, ADMIN_RECORDS = 128 };   /* my account's devices: no access password; the password too */
 void app_admin(unsigned what);                 /* the worker runs this program as an administrator for these (ADMIN_*) */
 void app_service_follow(void);                 /* the UI thread, each frame: A.by_service after the worker's look */
 void app_saved_note(int slot);               /* the UI thread: c went live; its password remembered when asked */
@@ -200,6 +212,11 @@ void app_desk_init(void);                         /* A.desk (main.c: its hooks) 
 void app_rename_session(int slot);                /* (window.c) the rename dialog for a session's computer */
 void app_demo_paint(void *u, cui_ctx *ui, cui_rect r, const yr_desk_conn *c);   /* (window.c) a demo session's picture */
 void app_keymap_save(void);                     /* A.keymap into <data>/keymap.txt */          /* onto the clipboard (not sent to the other side as a change of ours) */
+
+void app_viewer_end(int slot, unsigned perms);  /* a viewer here: perms taken back (YR_PERM_*), 0 its connection ended */
+void app_records_clear(void);
+void app_when_text(int64_t t, char *out, size_t cap);   /* (window.c) "12:30", "yesterday", "12-20" */
+void app_record_section(cui_ctx *ui, bool can_clear);   /* record_page.c */
 
 /* tray.c: the tray icon beside the window */
 void app_tray_init(void);

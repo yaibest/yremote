@@ -30,7 +30,7 @@
 | 6 / 文件 | 1 GB 经真实中转的验收（被控端发给控制端、按 RTT 让着画面都已做） | 真实网络（同 1 / 7） | 50 MB 经 netem 测过，期间画面 60 fps |
 | 6 / 多显示器 | 选屏、插拔、换分辨率做了（2026-12-19，`docs/design/video.md` 的“多显示器”），实验台的多屏合成画面上测过（`tools/lab/displays-check.sh`）；同时看全部没做；真的两块屏没测 | 用户：一台接两块显示器的 Mac 或 Windows | — |
 | 6 / 剪贴板 | 图片和文件做了（`docs/files.md`），Windows 上验过；macOS 的那半没在这台 Mac 上测（会冲掉剪贴板），两台机器之间没测 | 用户在场时在 Mac 上复制一张图试一次；跨机器同 4 / 6 | 文字照旧 |
-| 6 / 记录 | 会话记录报给平台（同账号）没做 | 平台的 `yremote` 型号（3 / 1） | 本地记录已有（`sessions.log`） |
+| 6 / 记录 | 会话记录报给平台（同账号）没做 | 平台的 `yremote` 型号（3 / 1） | 本地记录已有（`records.jsonl`） |
 | 6 / 安装包 | 签名、公证（macOS Developer ID）、Windows 安装程序、应用内更新（minisign 签的清单）、更新服务器 | 用户：签名身份和公证（会把包发给 Apple）、更新放在哪（照 ycode 的 code.yai.best？）、发版时间 | `tools/package.sh`：未签名的 `YRemote-0.1.0-macos.zip`（ad hoc 签名）和 `-windows.zip`（要 VC 运行库）可以拿去试 |
 | 6 / 发版 | 第一个公开版本 | 用户定时间和渠道 | — |
 | 9 / S5 | 降速时路由器积压约 1 s，公网中转基线已测 | Mac 换手机热点，另一端留在家用网络，配合测试一次带宽骤降 | 保留原拥塞控制，见 `lab.md` |
