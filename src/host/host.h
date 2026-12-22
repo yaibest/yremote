@@ -8,6 +8,7 @@
 #define YR_HOST_H
 
 #include "proto/caps.h"
+#include "proto/scroll.h"
 #include "proto/input.h"
 #include "os/audio.h"
 #include "session/node.h"
@@ -31,6 +32,8 @@ typedef struct yr_source {
     int (*displays)(struct yr_source *s, yr_display *out, int max);
     /* the size of the pictures sent since the last start */
     void (*size)(struct yr_source *s, uint16_t *w, uint16_t *h);
+    /* the parts that moved into the picture being handed to fn (called inside fn): os/capture.h's; NULL never says */
+    int (*moves)(struct yr_source *s, yr_move *out, int max);
     void *impl;
 } yr_source;
 

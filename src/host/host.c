@@ -31,6 +31,10 @@
 #define PW_LOCK_US 600000000ull     /* 10 minutes */
 #define PW_NONCE_US 60000000ull     /* a nonce answers for a minute */
 #define LOG_MAX (4u << 20)          /* the session log: past it, the file becomes .old (one kept) */
+#define THUMB_W 640                 /* the scroll estimate's thumbnail (plans/10 X1): 3 screen rows a row at 1080 */
+#define THUMB_H 360
+#define THUMB_SHIFT 96              /* rows either way from the round's first picture (288 screen rows at 1080) */
+#define SCROLL_THUMB_US 2000000u    /* thumbnails taken while a wheel came this recently */
 
 typedef struct conn {
     bool used;                      /* the slot is taken (asked, being decided, live or dying) */
@@ -41,6 +45,7 @@ typedef struct conn {
     uint32_t files;                 /* the files channel (granted files): its messages to xfer */
     uint32_t audio;                 /* the sound stream (granted sound) */
     uint32_t moves;                 /* the viewer's stream of pointer moves, in the slot the answer gave (plans/09 S2) */
+    uint32_t hint_gen;              /* the scroll hint it was sent last (yr_host's hint_gen) */
     uint32_t move_seq;              /* the newest input that placed the pointer (a move, a button with where): an older
                                      * move from the stream is stale and dropped */
     struct files_ctx *fctx;
@@ -131,6 +136,15 @@ struct yr_host {
     uint64_t aud_skipped;           /* silent frames not sent */
     uint64_t aud_bytes, cur_bytes;  /* the sound's and the pointer's bytes sent, every viewer (lock) */
     uint64_t vid_bytes;             /* the picture's, every viewer, gone ones too (lock) */
+    /* the scroll learned (plans/10 X1): the wheels injected and the source's moves after them; hint_gen counts the hints,
+     * each viewer is sent the newest (lock) */
+    yr_scroll_learn scroll;
+    uint32_t hint_gen;
+    /* the scroll estimated where the source says no moves: the last picture's luma thumbnail, kept while wheels come
+     * (SCROLL_THUMB_US after the last; the capture's thread's) */
+    uint8_t *thumb_prev, *thumb_cur, *thumb_anchor;
+    bool thumb_have, anchor_set;
+    uint32_t anchor_round;          /* the learner's round the anchor is of */
 };
 
 /* the session log: one JSON line, the file rotated once past LOG_MAX (bounded: two files) */
@@ -286,6 +300,76 @@ static void on_picture(void *u, void *image, uint64_t t_capture) {
     uint64_t now = yr_now_us();
     int iw = 0, ih = 0;   /* (a picture from before a resize, or after one before encoder_fit: not for that encoder) */
     bool sized = yr_image_size(image, &iw, &ih);
+    /* what moved into this picture, after a wheel: how far a wheel scrolls; the newest hint to each viewer of this display
+     * that has not had it (sent off the lock: node.h) */
+    yr_move mv[YR_MOVES_MAX];
+    int nmv = h->src->moves ? h->src->moves(h->src, mv, YR_MOVES_MAX) : 0;
+    uv_mutex_lock(&h->lock);
+    bool wheeling = h->scroll.last_wheel_us && now - h->scroll.last_wheel_us < SCROLL_THUMB_US;
+    uv_mutex_unlock(&h->lock);
+    uv_mutex_lock(&h->lock);
+    bool round = h->scroll.wheel != 0;
+    uint32_t round_id = h->scroll.round_id;
+    uv_mutex_unlock(&h->lock);
+    /* (the source says nothing: each picture of a round against the one before the round's first wheel, the change
+     * since the last told: frame by frame, a smooth scroll's few rows a picture were taken for more, 2x in all) */
+    if (!nmv && wheeling && !getenv("YREMOTE_NO_SCROLL_ESTIMATE")) {
+        if (!h->thumb_prev) {
+            h->thumb_prev = yb_malloc(THUMB_W * THUMB_H);
+            h->thumb_cur = yb_malloc(THUMB_W * THUMB_H);
+            h->thumb_anchor = yb_malloc(THUMB_W * THUMB_H);
+        }
+        if (yr_image_luma(image, h->thumb_cur, THUMB_W, THUMB_H)) {
+            if (round && (!h->anchor_set || h->anchor_round != round_id)) {   /* (the picture before the wheel; the first wheel
+                                                                             * of a while: this one) */
+                memcpy(h->thumb_anchor, h->thumb_have ? h->thumb_prev : h->thumb_cur, THUMB_W * THUMB_H);
+                h->anchor_set = true;
+                h->anchor_round = round_id;
+            }
+            yr_move tot;
+            if (round && yr_scroll_estimate(h->thumb_anchor, h->thumb_cur, THUMB_W, THUMB_H, THUMB_SHIFT, &tot)) {
+                uv_mutex_lock(&h->lock);
+                yr_scroll_total(&h->scroll, &tot);
+                uv_mutex_unlock(&h->lock);
+                if (getenv("YREMOTE_LAB_MOVES_LOG")) fprintf(stderr, "yremote host: the round's shift %d\n", tot.dy);
+            }
+            uint8_t *t = h->thumb_prev;
+            h->thumb_prev = h->thumb_cur;
+            h->thumb_cur = t;
+            h->thumb_have = true;
+        }
+    } else if (!wheeling) h->thumb_have = false;
+    if (!round) h->anchor_set = false;
+    if (getenv("YREMOTE_LAB_MOVES_LOG") && nmv) fprintf(stderr, "yremote host: %d moves, the first dy %d (%u,%u %ux%u)\n", nmv, mv[0].dy, mv[0].x, mv[0].y, mv[0].w, mv[0].h);
+    uint32_t hint_to[YR_HOST_CONNS];
+    int nhint = 0;
+    yr_scroll_hint hint;
+    uv_mutex_lock(&h->lock);
+    int32_t was_wheel = h->scroll.wheel;
+    int64_t was_moved = h->scroll.moved;
+    bool learned_now = yr_scroll_moves(&h->scroll, (uint8_t)h->src_display, mv, nmv, now, &hint);
+    if (was_wheel && !h->scroll.wheel && getenv("YREMOTE_LAB_MOVES_LOG"))
+        fprintf(stderr, "yremote host: a round: wheel %d, moved %lld -> %s\n", was_wheel, (long long)was_moved, learned_now ? "new hint" : "no change");
+    if (learned_now) {
+        h->hint_gen++;
+        fprintf(stderr, "yremote host: a notch scrolls %.1f%% of the display (%u rounds)\n", h->scroll.hint.per120 / 16.0 * 100 / 65535,
+                h->scroll.rounds);
+    }
+    hint = h->scroll.hint;
+    for (int i = 0; i < YR_HOST_CONNS && hint.per120; i++) {
+        conn *c = &h->conns[i];
+        if (c->live && !c->dead && c->chan && (c->grant & YR_PERM_CONTROL) && c->display == h->src_display && c->hint_gen != h->hint_gen) {
+            c->hint_gen = h->hint_gen;
+            hint_to[nhint++] = c->chan;
+        }
+    }
+    uv_mutex_unlock(&h->lock);
+    if (nhint && getenv("YREMOTE_LAB_MOVES_LOG")) fprintf(stderr, "yremote host: the hint to %d viewers\n", nhint);
+    if (nhint) {
+        uint8_t hb[32];
+        size_t hn = yr_scroll_hint_put(hb, sizeof hb, &hint);
+        for (int i = 0; i < nhint && hn; i++) yr_node_send(h->node, hint_to[i], hb, hn);
+    }
     for (int i = 0; i < YR_HOST_CONNS; i++) {
         conn *c = &h->conns[i];
         uv_mutex_lock(&h->lock);
@@ -536,6 +620,7 @@ static void input_one(yr_host *h, conn *c, const yr_input *e) {
     bool places = e->type == YR_IN_MOVE || (e->type == YR_IN_BUTTON && e->at);
     if (e->type == YR_IN_MOVE && c->move_seq && (int32_t)(e->seq - c->move_seq) <= 0) return;
     if (places) c->move_seq = e->seq;
+    if (e->type == YR_IN_WHEEL && !e->precise) yr_scroll_wheel(&h->scroll, e->dy, yr_now_us());   /* (pixels: not learned) */
     if (h->cfg.hooks.inject) {
         if (e->type == YR_IN_BUTTON && e->at) {
             yr_input mv = *e;
@@ -1310,6 +1395,9 @@ void yr_host_close(yr_host *h) {
     yr_node_close(h->node);
     if (h->opus) opus_encoder_destroy(h->opus);
     for (int i = 0; i < YR_HOST_CONNS; i++) uv_mutex_destroy(&h->conns[i].enc_lock);
+    free(h->thumb_prev);
+    free(h->thumb_cur);
+    free(h->thumb_anchor);
     free(h);
 }
 

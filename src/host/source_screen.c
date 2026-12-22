@@ -59,6 +59,11 @@ static void s_size(yr_source *s, uint16_t *w, uint16_t *h) {
     *h = x->h;
 }
 
+static int s_moves(yr_source *s, yr_move *out, int max) {
+    screen *x = s->impl;
+    return x->cap ? yr_capture_moves(x->cap, out, max) : 0;
+}
+
 yr_source *yr_source_screen(void) {
     yr_source *s = yb_calloc(1, sizeof *s);
     s->impl = yb_calloc(1, sizeof(screen));
@@ -67,6 +72,7 @@ yr_source *yr_source_screen(void) {
     s->stop = s_stop;
     s->displays = s_displays;
     s->size = s_size;
+    s->moves = s_moves;
     return s;
 }
 

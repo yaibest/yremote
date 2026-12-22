@@ -20,6 +20,12 @@ int unit_failures, unit_checks;
     X(proto_recent)       \
     X(proto_lists)        \
     X(proto_audio)        \
+    X(proto_scroll)       \
+    X(proto_scroll_estimate) \
+    X(proto_scroll_noise) \
+    X(proto_scroll_total) \
+    X(proto_scroll_strips) \
+    X(proto_scroll_blank) \
     X(policy_tier)        \
     X(policy_rate)        \
     X(policy_ltr)         \

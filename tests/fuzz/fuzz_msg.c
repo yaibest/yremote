@@ -1,6 +1,7 @@
 /* The message reader and every fixed body (proto/msg.h, input.h): bytes as a channel would bring them, in pieces. */
 #include "proto/input.h"
 #include "proto/msg.h"
+#include "proto/scroll.h"
 
 static int each(void *u, const yr_msg *m) {
     (void)u;
@@ -8,6 +9,8 @@ static int each(void *u, const yr_msg *m) {
     static yr_frame_acks fa;
     yr_ltr_ack_get(m, &a); yr_loss_get(m, &l); yr_frame_acks_get(m, &fa); yr_ping_get(m, &t);
     yr_u8_get(m, &b); yr_u32_get(m, &w); yr_input_get(m, &e);
+    yr_scroll_hint sh;
+    if (yr_scroll_hint_get(m, &sh) && ((uint32_t)sh.x + sh.w > 65536u || !sh.h)) __builtin_trap();
     return m->type == 0xffff ? -1 : 0;
 }
 

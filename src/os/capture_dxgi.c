@@ -110,7 +110,36 @@ struct yr_capture {
     ID3D11VideoProcessorEnumerator *ven;
     ID3D11VideoProcessor *vp;
     int vp_w, vp_h, vp_ow, vp_oh;
+    /* the picture being handed out: its move rects (yr_capture_moves), the capture thread's */
+    yr_move moves[YR_MOVES_MAX];
+    int nmoves;
 };
+
+/* the frame's move rects, in 0..65535 of the desktop (proto/scroll.h): before ReleaseFrame */
+static void moves_get(yr_capture *c, const DXGI_OUTDUPL_FRAME_INFO *fi) {
+    c->nmoves = 0;
+    if (!fi->TotalMetadataBufferSize || c->w <= 0 || c->h <= 0) return;
+    DXGI_OUTDUPL_MOVE_RECT mr[YR_MOVES_MAX];
+    UINT need = 0;
+    if (FAILED(IDXGIOutputDuplication_GetFrameMoveRects(c->dup, sizeof mr, mr, &need))) return;   /* (more than fit: none) */
+    int n = (int)(need / sizeof mr[0]);
+    for (int i = 0; i < n && i < YR_MOVES_MAX; i++) {
+        RECT d = mr[i].DestinationRect;
+        if (d.left < 0 || d.top < 0 || d.right > c->w || d.bottom > c->h || d.right <= d.left || d.bottom <= d.top) continue;
+        yr_move *m = &c->moves[c->nmoves++];
+        m->x = (uint16_t)((int64_t)d.left * 65535 / c->w);
+        m->y = (uint16_t)((int64_t)d.top * 65535 / c->h);
+        m->w = (uint16_t)((int64_t)(d.right - d.left) * 65535 / c->w);
+        m->h = (uint16_t)((int64_t)(d.bottom - d.top) * 65535 / c->h);
+        m->dy = (int32_t)((int64_t)(d.top - mr[i].SourcePoint.y) * 65535 / c->h);
+    }
+}
+
+int yr_capture_moves(yr_capture *c, yr_move *out, int max) {
+    int n = c && c->nmoves < max ? c->nmoves : max;
+    if (c && n > 0) memcpy(out, c->moves, sizeof out[0] * (size_t)n);
+    return c ? n : 0;
+}
 
 /* the display's w x h fitted into the box (0: no limit that way), never larger, even */
 static void fit_box(int w, int h, LONG box, int *ow, int *oh) {
@@ -304,6 +333,7 @@ static DWORD WINAPI cap_thread(LPVOID p) {
             if (refine || (c->last >= 0 && now - c->last_t >= REPEAT_US)) {   /* (a still screen: the last picture again) */
                 c->refined = true;
                 c->last_t = now;
+                c->nmoves = 0;   /* (the same picture again: nothing moved) */
                 c->fn(c->u, &c->img[c->last], now);
             }
             continue;
@@ -335,6 +365,7 @@ static DWORD WINAPI cap_thread(LPVOID p) {
                 yr_win_unlock();
                 ID3D11Texture2D_Release(src);
                 IDXGIResource_Release(res);
+                moves_get(c, &fi);
                 IDXGIOutputDuplication_ReleaseFrame(c->dup);
                 c->fn(c->u, im, t);
                 continue;

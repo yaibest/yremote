@@ -1606,6 +1606,13 @@ int main(int argc, char **argv) {
             if (test_step == 80) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
             if (test_step == 84) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
         }
+        static int wheel_step;   /* (tests: YREMOTE_TEST_WHEEL: the pointer in the middle, a notch every 30 frames, 2 down 2 up) */
+        if (getenv("YREMOTE_TEST_WHEEL") && video && A.conns[A.front].view.last_rect.w > 0) {
+            cui_rect pr = A.conns[A.front].view.last_rect;
+            if (wheel_step == 0) cui_input_mouse_move(ui, pr.x + pr.w / 2, pr.y + pr.h / 2);
+            if (++wheel_step % 30 == 0 && wheel_step > 60) cui_input_scroll(ui, 0, (wheel_step / 60) % 2 ? 1.0f : -1.0f);
+            cui_request_wakeup(ui, 0.016f);
+        }
         app_service_follow();
         keygrab_follow();
         {   /* a viewer's prompt just opened: the window in front (also from the tray or the Dock), the system's eye on it */

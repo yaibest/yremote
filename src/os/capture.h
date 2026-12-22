@@ -3,6 +3,8 @@
 #ifndef YR_OS_CAPTURE_H
 #define YR_OS_CAPTURE_H
 
+#include "base/move.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -35,5 +37,9 @@ yr_capture *yr_capture_start(int index, uint16_t max_w, uint16_t max_h, uint16_t
  * when this system cannot (then stop and start again) */
 int yr_capture_resize(yr_capture *c, uint16_t max_w, uint16_t max_h, uint16_t *w, uint16_t *h);
 void yr_capture_stop(yr_capture *c);
+/* the parts of the display that moved into the picture being handed to fn (Desktop Duplication's move rects: a scroll,
+ * a window dragged), in base/move.h's units; called inside fn, on the capture's thread. 0 where the system does not
+ * say (macOS) */
+int yr_capture_moves(yr_capture *c, yr_move *out, int max);
 
 #endif

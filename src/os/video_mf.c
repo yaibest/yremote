@@ -126,6 +126,58 @@ bool yr_image_size(void *image, int *w, int *h) {
     return true;
 }
 
+/* (one staging texture kept for the thumbnails, made again for another size; the capture's thread only) */
+static ID3D11Texture2D *luma_stage;
+static int luma_w, luma_h;
+
+bool yr_image_luma(void *image, uint8_t *out, int tw, int th) {
+    yr_win_image *im = image;
+    if (!im || !im->w || !im->h || tw <= 0 || th <= 0) return false;
+    const uint8_t *px = NULL;
+    size_t stride = 0;
+    bool mapped = false;
+    D3D11_MAPPED_SUBRESOURCE ms;
+    if (im->rgba) { px = im->rgba; stride = (size_t)im->w * 4; }
+    else if (im->tex) {
+        yr_win_lock();
+        if (!luma_stage || luma_w != im->w || luma_h != im->h) {
+            if (luma_stage) ID3D11Texture2D_Release(luma_stage);
+            luma_stage = NULL;
+            D3D11_TEXTURE2D_DESC d;
+            ID3D11Texture2D_GetDesc(im->tex, &d);
+            d.Usage = D3D11_USAGE_STAGING;
+            d.BindFlags = 0;
+            d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            d.MiscFlags = 0;
+            if (SUCCEEDED(ID3D11Device_CreateTexture2D(yr_win_device(), &d, NULL, &luma_stage))) { luma_w = im->w; luma_h = im->h; }
+        }
+        if (luma_stage) {
+            ID3D11DeviceContext_CopyResource(yr_win_context(), (ID3D11Resource *)luma_stage, (ID3D11Resource *)im->tex);
+            if (SUCCEEDED(ID3D11DeviceContext_Map(yr_win_context(), (ID3D11Resource *)luma_stage, 0, D3D11_MAP_READ, 0, &ms))) {
+                px = ms.pData;
+                stride = ms.RowPitch;
+                mapped = true;
+            }
+        }
+        if (!mapped) yr_win_unlock();
+    }
+    if (!px) return false;
+    bool rgba = im->rgba != NULL;   /* (the decoder's RGBA; the capture's textures are BGRA) */
+    for (int y = 0; y < th; y++) {
+        const uint8_t *row = px + (size_t)(y * im->h / th) * stride;
+        for (int x = 0; x < tw; x++) {
+            const uint8_t *p = row + (size_t)(x * im->w / tw) * 4;
+            int r = rgba ? p[0] : p[2], b = rgba ? p[2] : p[0];
+            out[y * tw + x] = (uint8_t)((b * 29 + p[1] * 150 + r * 77) >> 8);
+        }
+    }
+    if (mapped) {
+        ID3D11DeviceContext_Unmap(yr_win_context(), (ID3D11Resource *)luma_stage, 0);
+        yr_win_unlock();
+    }
+    return true;
+}
+
 void yr_image_release(void *image) {
     yr_win_image *im = image;
     if (!im) return;
@@ -403,6 +455,17 @@ yr_venc *yr_venc_open(const yr_venc_cfg *c, yr_venc_fn fn, void *u, char *err, s
         set_ui4(e->api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
         set_ui4(e->api, &CODECAPI_AVEncMPVGOPSize, (ULONG)(c->fps ? c->fps : 60) * 3600);   /* (key frames when asked) */
         if (c->max_qp > 0) set_ui4(e->api, &CODECAPI_AVEncVideoMaxQP, (ULONG)c->max_qp);   /* (not every encoder takes it) */
+        if (getenv("YREMOTE_MF_PROBE")) {   /* (what this encoder takes: plans/10 X2's slices, X3's long-term references) */
+            static const struct { const GUID *g; const char *name; } pr[] = {
+                { &CODECAPI_AVEncSliceGenerationMode, "SliceGenerationMode" }, { &CODECAPI_AVEncSliceControlMode, "SliceControlMode" },
+                { &CODECAPI_AVEncSliceControlSize, "SliceControlSize" }, { &CODECAPI_AVEncVideoLTRBufferControl, "LTRBufferControl" },
+                { &CODECAPI_AVEncVideoMarkLTRFrame, "MarkLTRFrame" }, { &CODECAPI_AVEncVideoUseLTRFrame, "UseLTRFrame" },
+                { &CODECAPI_AVEncVideoEncodeFrameTypeQP, "EncodeFrameTypeQP" }, { &CODECAPI_AVEncVideoROIEnabled, "ROIEnabled" },
+            };
+            for (size_t i = 0; i < sizeof pr / sizeof pr[0]; i++)
+                fprintf(stderr, "mf probe (%s): %s %s\n", hevc ? "HEVC" : "H.264", pr[i].name,
+                        ICodecAPI_IsSupported(e->api, pr[i].g) == S_OK ? "supported" : "no");
+        }
     }
     if (FAILED(IMFTransform_QueryInterface(e->mft, &IID_IMFMediaEventGenerator, (void **)&e->ev))) {
         yb_snprintf(err, errcap, "the encoder is not asynchronous");

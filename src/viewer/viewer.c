@@ -2,6 +2,7 @@
 #include "os/files.h"
 #include "os/audio.h"
 #include "proto/audio.h"
+#include "proto/scroll.h"
 #include <opus.h>
 #include "base/ring.h"
 #include "base/yrutil.h"
@@ -74,6 +75,7 @@ struct yr_viewer {
      * thread once live (not from a hook: over a service's pipe the call waits for the thread that runs the hooks) */
     uint32_t moves;
     bool moves_want;
+    yr_scroll_hint hint;             /* how far a wheel scrolls there (the host's, plans/10 X1); per120 0: none */
     bool moved;                      /* a move went: buttons carry where it was (the host moves there first) */
     uint16_t mv_display, mv_x, mv_y;
     /* sound (media tag 12): decoded on libnpf's thread as it comes (Opus is cheap), played when cfg.play_audio */
@@ -150,6 +152,7 @@ static void service_reset(yr_viewer *v) {
     yr_msg_reader_free(&v->files_rd);
     yr_msg_reader_init(&v->files_rd);
     v->service = v->chan = v->input = v->video = v->cursor = v->audio = v->moves = 0;
+    memset(&v->hint, 0, sizeof v->hint);
     v->moves_want = false;
     yr_vstate_init(&v->vs);
     yr_ring_clear(&v->queue);
@@ -310,6 +313,8 @@ static int on_main(void *u, const yr_msg *m) {
             v->disp_tell = true;
         }
     }
+    yr_scroll_hint sh;
+    if (yr_scroll_hint_get(m, &sh)) v->hint = sh;   /* (under the lock: on_main runs in the hook, which holds it) */
     if (m->type == YR_MSG_CLIP_TEXT && m->len && m->len <= YR_CLIP_INLINE && yb_utf8_valid((const char *)m->body, m->len) &&
         v->cfg.hooks.clip)
         v->cfg.hooks.clip(v->cfg.hooks.u, (const char *)m->body, m->len);
@@ -746,6 +751,14 @@ void yr_viewer_view(yr_viewer *v, const yr_view *view) {
     uv_mutex_unlock(&v->lock);
     size_t k = yr_msg_put(buf, sizeof buf, YR_MSG_VIEW, 0, js, n);
     if (k && ch) yr_node_send(v->node, ch, buf, k);
+}
+
+bool yr_viewer_scroll_hint(yr_viewer *v, yr_scroll_hint *out) {
+    uv_mutex_lock(&v->lock);
+    *out = v->hint;
+    bool ok = v->hint.per120 != 0 && v->hint.display == v->disp_cur;
+    uv_mutex_unlock(&v->lock);
+    return ok;
 }
 
 int yr_viewer_displays(yr_viewer *v, yr_display *out, int max, int *current) {

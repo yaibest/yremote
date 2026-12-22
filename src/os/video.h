@@ -81,5 +81,8 @@ void yr_image_release(void *image);
 bool yr_image_size(void *image, int *w, int *h);
 /* new pixels into an image made by yr_image_from_bgra (same size): false when it is not one */
 bool yr_image_write(void *image, const uint8_t *bgra, int stride);
+/* a tw x th luma thumbnail of an image (nearest pixels; plans/10 X1's scroll estimate): false when it cannot be read.
+ * Windows reads the texture back (a copy to the CPU): for a few pictures, not every one */
+bool yr_image_luma(void *image, uint8_t *out, int tw, int th);
 
 #endif

@@ -32,6 +32,7 @@ enum {
     YR_MSG_PERMS = 15,       /* host -> viewer, JSON: what is granted now */
     YR_MSG_SAS = 16,         /* viewer -> host: Ctrl+Alt+Del */
     YR_MSG_CLIP_TEXT = 17,   /* either: the clipboard's text, UTF-8, at most YR_CLIP_INLINE (bigger: not yet synced) */
+    YR_MSG_SCROLL_HINT = 18, /* host -> viewer: how far a wheel moves the part under it (proto/scroll.h) */
     /* files channel (files.h) */
     YR_MSG_FILE_OFFER = 20,  /* either: u32 id, u64 size, u16 name length, name */
     YR_MSG_FILE_ACCEPT = 21, /* either: u32 id, u64 offset (what the receiver has already: resumed from there) */

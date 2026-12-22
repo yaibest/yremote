@@ -262,3 +262,6 @@ bool yr_capture_allowed(bool ask) {
     if (CGPreflightScreenCaptureAccess()) return true;
     return ask ? CGRequestScreenCaptureAccess() : false;   /* (asking shows the prompt once; after that, System Settings) */
 }
+
+/* (ScreenCaptureKit does not say what moved: no scroll learned on a Mac host, plans/10 X1) */
+int yr_capture_moves(yr_capture *c, yr_move *out, int max) { (void)c; (void)out; (void)max; return 0; }

@@ -33,6 +33,14 @@ typedef struct {
     uint64_t shown;
     double last_total_ms;     /* the newest shown: host capture -> decoded (same clock only) */
     uint64_t drawn_take_us;   /* and when this thread took it */
+    /* the scroll predicted (plans/10 X1): the part of the picture the host said a wheel moves, drawn shifted by pred_off
+     * pixels (down +) from the wheel until the host's second picture with that wheel's effect comes (or PREDICT_S) */
+    double pred_off;
+    uint32_t pred_seq;
+    int pred_after;
+    double pred_t;
+    yr_scroll_hint pred_hint;
+    uint64_t predicted;       /* wheels predicted, for the details */
     uint64_t drawn_dec_us;    /* a new picture drawn this frame: when it was decoded (this computer's clock), for the
                                * present's measure (the frame's present comes with the next cui_app_frame); 0 none */
     /* input (docs/design/input.md): sent to v when it may control */

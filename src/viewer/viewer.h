@@ -11,6 +11,7 @@
 #include "os/video.h"
 #include "proto/caps.h"
 #include "proto/input.h"
+#include "proto/scroll.h"
 #include "session/node.h"
 #include "session/xfer.h"
 
@@ -80,6 +81,8 @@ void yr_viewer_view(yr_viewer *v, const yr_view *view);
 int yr_viewer_displays(yr_viewer *v, yr_display *out, int max, int *current);
 /* show another of them (an index of that list); the host restarts its capture there */
 void yr_viewer_display(yr_viewer *v, int index);
+/* how far a wheel scrolls the part under it on the display shown, as the host learned (plans/10 X1): false none yet */
+bool yr_viewer_scroll_hint(yr_viewer *v, yr_scroll_hint *out);
 /* not in front: the host stops the picture, keeping this display (app.md "同时连多台") */
 void yr_viewer_pause(yr_viewer *v, bool pause);
 /* the picture area here in pixels (the window's points times its screen's scale): the host fits its capture into it,

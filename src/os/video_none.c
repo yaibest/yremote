@@ -27,5 +27,6 @@ void *yr_image_from_bgra(const uint8_t *bgra, int w, int h, int stride) { (void)
 void yr_image_release(void *image) { (void)image; }
 bool yr_image_size(void *image, int *w, int *h) { (void)image; (void)w; (void)h; return false; }
 bool yr_image_write(void *image, const uint8_t *bgra, int stride) { (void)image; (void)bgra; (void)stride; return false; }
+bool yr_image_luma(void *image, uint8_t *out, int tw, int th) { (void)image; (void)out; (void)tw; (void)th; return false; }
 
 void *yr_vpic_native(const yr_vpic *p) { (void)p; return NULL; }

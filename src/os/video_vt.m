@@ -451,4 +451,27 @@ void yr_image_release(void *image) {
     if (image) CVPixelBufferRelease((CVPixelBufferRef)image);
 }
 
+bool yr_image_luma(void *image, uint8_t *out, int tw, int th) {
+    CVPixelBufferRef pb = image;
+    if (!pb || tw <= 0 || th <= 0) return false;
+    OSType f = CVPixelBufferGetPixelFormatType(pb);
+    bool bgra = f == kCVPixelFormatType_32BGRA, yuv = f == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+                                                    f == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+    if (!bgra && !yuv) return false;
+    if (CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return false;
+    int w = (int)CVPixelBufferGetWidth(pb), h = (int)CVPixelBufferGetHeight(pb);
+    const uint8_t *base = bgra ? CVPixelBufferGetBaseAddress(pb) : CVPixelBufferGetBaseAddressOfPlane(pb, 0);
+    size_t stride = bgra ? CVPixelBufferGetBytesPerRow(pb) : CVPixelBufferGetBytesPerRowOfPlane(pb, 0);
+    bool ok = base && w > 0 && h > 0;
+    for (int y = 0; ok && y < th; y++) {
+        const uint8_t *row = base + (size_t)(y * h / th) * stride;
+        for (int x = 0; x < tw; x++) {
+            int sx = x * w / tw;
+            out[y * tw + x] = bgra ? (uint8_t)((row[sx * 4] * 29 + row[sx * 4 + 1] * 150 + row[sx * 4 + 2] * 77) >> 8) : row[sx];
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+    return ok;
+}
+
 void *yr_vpic_native(const yr_vpic *p) { return p ? p->image : NULL; }

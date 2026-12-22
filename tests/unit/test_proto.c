@@ -279,3 +279,111 @@ void test_proto_audio(void) {
     pcm[5] = -2e-6f;
     CHECK(!yr_audio_silent(pcm, 8));                              /* anything heard: sent */
 }
+
+#include "proto/scroll.h"
+
+void test_proto_scroll(void) {
+    uint8_t buf[64];
+    yr_scroll_hint h = { 1, 1000, 2000, 30000, 40000, -12345 }, g;
+    size_t n = yr_scroll_hint_put(buf, sizeof buf, &h);
+    yr_msg m;
+    CHECK(one(buf, n, &m) && yr_scroll_hint_get(&m, &g) && g.display == 1 && g.y == 2000 && g.h == 40000 && g.per120 == -12345);
+    h.x = 60000; h.w = 10000;                                      /* past the display: refused */
+    n = yr_scroll_hint_put(buf, sizeof buf, &h);
+    CHECK(one(buf, n, &m) && !yr_scroll_hint_get(&m, &g));
+    /* learned: two notches down (+240) move a part 1200 units down over three pictures, then quiet */
+    yr_scroll_learn l;
+    memset(&l, 0, sizeof l);
+    yr_move mv[2] = { { 0, 3000, 50000, 60000, 400 }, { 100, 100, 200, 200, 50 } };   /* (the larger one counts) */
+    yr_scroll_hint out;
+    yr_scroll_wheel(&l, 240, 1000000);
+    CHECK(!yr_scroll_moves(&l, 0, mv, 2, 1050000, &out));
+    CHECK(!yr_scroll_moves(&l, 0, mv, 1, 1100000, &out));
+    CHECK(!yr_scroll_moves(&l, 0, mv, 1, 1150000, &out));
+    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 1500000, &out));         /* (the round's end) */
+    CHECK_EQ(out.per120, 1200 * 16 * 120 / 240);                   /* 600 units a notch */
+    CHECK(out.y == 3000 && out.h == 60000);
+    yr_scroll_wheel(&l, 120, 2000000);                             /* the same again (600 a notch): nothing new to say */
+    yr_move third = { 0, 3000, 50000, 60000, 200 };
+    for (int i = 0; i < 3; i++) yr_scroll_moves(&l, 0, &third, 1, 2050000 + i * 20000, &out);
+    CHECK(!yr_scroll_moves(&l, 0, NULL, 0, 2600000, &out));
+    yr_scroll_wheel(&l, 120, 2700000);                             /* half as far: said again */
+    yr_scroll_moves(&l, 0, &third, 1, 2750000, &out);
+    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 3200000, &out) && out.per120 == 200 * 16);
+    yr_scroll_wheel(&l, 120, 3300000);                             /* back to 600 a notch */
+    for (int i = 0; i < 3; i++) yr_scroll_moves(&l, 0, &third, 1, 3350000 + i * 20000, &out);
+    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 3800000, &out) && out.per120 == 600 * 16);
+    yr_scroll_wheel(&l, 120, 4000000);                             /* nothing moved: nothing learned */
+    CHECK(!yr_scroll_moves(&l, 0, NULL, 0, 4500000, &out));
+    /* the viewer: a notch down over the part, a 1000-pixel picture */
+    double px = yr_scroll_predict(&l.hint, 30000, 30000, 120, 1000);
+    CHECK(px > 9.1 && px < 9.2);                                   /* 600 / 65535 x 1000 */
+    CHECK(yr_scroll_predict(&l.hint, 30000, 1000, 120, 1000) == 0); /* above the part */
+}
+
+void test_proto_scroll_estimate(void) {
+    enum { W = 160, H = 120 };
+    static uint8_t a[W * H], b[W * H];
+    uint32_t r = 7;
+    for (int i = 0; i < W * H; i++) { r = r * 1103515245u + 12345u; a[i] = (uint8_t)(r >> 24); }
+    for (int y = 0; y < H; y++)                                   /* b: a moved down 5 rows (the top rows new) */
+        for (int x = 0; x < W; x++) b[y * W + x] = y >= 5 ? a[(y - 5) * W + x] : 0;
+    yr_move m;
+    CHECK(yr_scroll_estimate(a, b, W, H, 20, &m) && m.dy == 5 * 65535 / H);
+    CHECK(yr_scroll_estimate(b, a, W, H, 20, &m) && m.dy == -5 * 65535 / H);   /* (up) */
+    CHECK(!yr_scroll_estimate(a, a, W, H, 20, &m));               /* still */
+    static uint8_t c[W * H];
+    for (int i = 0; i < W * H; i++) { r = r * 1103515245u + 12345u; c[i] = (uint8_t)(r >> 24); }
+    CHECK(!yr_scroll_estimate(a, c, W, H, 20, &m));               /* all new: no shift explains it */
+}
+
+void test_proto_scroll_noise(void) {   /* (a move against the wheel's way is not counted) */
+    yr_scroll_learn l;
+    memset(&l, 0, sizeof l);
+    yr_move up = { 0, 3000, 50000, 60000, -900 }, down = { 0, 3000, 50000, 60000, 300 };
+    yr_scroll_hint out;
+    yr_scroll_wheel(&l, 120, 1000000);
+    yr_scroll_moves(&l, 0, &up, 1, 1020000, &out);
+    yr_scroll_moves(&l, 0, &down, 1, 1040000, &out);
+    yr_scroll_moves(&l, 0, &down, 1, 1060000, &out);
+    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 1500000, &out) && out.per120 == 600 * 16);
+}
+
+void test_proto_scroll_total(void) {   /* (the round's total replaces, not adds) */
+    yr_scroll_learn l;
+    memset(&l, 0, sizeof l);
+    yr_scroll_hint out;
+    yr_scroll_wheel(&l, -120, 1000000);
+    yr_move a = { 0, 3000, 50000, 60000, -200 }, b = { 0, 3000, 50000, 60000, -900 }, c = { 0, 3000, 50000, 60000, -600 };
+    yr_scroll_total(&l, &a);
+    yr_scroll_total(&l, &b);
+    yr_scroll_total(&l, &c);                                       /* (the last one is the round's) */
+    yr_move against = { 0, 3000, 50000, 60000, 400 };
+    yr_scroll_total(&l, &against);
+    yr_scroll_moves(&l, 0, NULL, 0, 1100000, &out);
+    CHECK(yr_scroll_moves(&l, 0, NULL, 0, 1500000, &out) && out.per120 == 600 * 16);
+}
+
+void test_proto_scroll_strips(void) {   /* (the left half scrolls, the right half stays: found, its part the left) */
+    enum { W = 240, H = 120 };
+    static uint8_t a[W * H], b[W * H];
+    uint32_t r = 9;
+    for (int i = 0; i < W * H; i++) { r = r * 1103515245u + 12345u; a[i] = (uint8_t)(r >> 24); }
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) b[y * W + x] = x < W / 2 ? (y >= 4 ? a[(y - 4) * W + x] : 0) : a[y * W + x];
+    yr_move m;
+    CHECK(yr_scroll_estimate(a, b, W, H, 20, &m) && m.dy == 4 * 65535 / H);
+    CHECK(m.x + m.w <= 65535 / 2 + 2000);                          /* (the part: the left, not the still right) */
+}
+
+void test_proto_scroll_blank(void) {   /* (a blank right half beside the scrolling left: the same page, in the part) */
+    enum { W = 240, H = 120 };
+    static uint8_t a[W * H], b[W * H];
+    uint32_t r = 11;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) { r = r * 1103515245u + 12345u; a[y * W + x] = x < W / 2 ? (uint8_t)(r >> 24) : 240; }
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) b[y * W + x] = x < W / 2 ? (y >= 4 ? a[(y - 4) * W + x] : 0) : 240;
+    yr_move m;
+    CHECK(yr_scroll_estimate(a, b, W, H, 20, &m) && m.dy == 4 * 65535 / H && m.x + m.w > 65535 * 8 / 10);
+}

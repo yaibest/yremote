@@ -42,10 +42,17 @@ static inline void put(uint8_t *p, uint8_t r, uint8_t g, uint8_t b) { p[0] = b; 
 static void synth_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion);
 void lab_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion);
 void lab_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion) { synth_paint(px, w, h, stride, seq, motion); }
+/* motion 3: the editor scrolls by the wheel only (plans/10 X1): LAB_WHEEL_PX pixels a notch, the viewer's wheels given
+ * by the lab host's inject hook (lab_synth_wheel); one frame late, as an app redraws */
+#define LAB_WHEEL_PX 54
+static volatile int lab_wheel_scroll;   /* (the inject hook writes, the painter reads: an int, torn reads harmless) */
+static int lab_paint_scroll;            /* the one this picture is painted at (the painter's) */
+void lab_synth_wheel(int dy);
+void lab_synth_wheel(int dy) { lab_wheel_scroll -= dy * LAB_WHEEL_PX / 120; }
 static void synth_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion) {
     if (!glyphs_ready) make_glyphs();
     int side = w / 6, top = 40;
-    int scroll = motion >= 1 ? (int)(seq * 3) : 0;
+    int scroll = motion == 3 ? lab_paint_scroll + 100000 : motion >= 1 ? (int)(seq * 3) : 0;
     for (int y = 0; y < h; y++) {
         uint8_t *row = px + (size_t)y * stride;
         if (y < top) {   /* title bar */
@@ -121,6 +128,9 @@ typedef struct {
     uint16_t fps;
     yr_source_fn fn;
     void *u;
+    yr_move moves[1];   /* motion 3: the editor's part moved into the picture being handed out */
+    int nmoves;
+    int painted_scroll;
 } synth;
 
 /* YREMOTE_LAB_IMAGE=<file>: a real page instead of the drawing ("W H\n" then W x H BGRA, tools/lab/page-image.py makes
@@ -196,11 +206,25 @@ static void synth_run(void *arg) {
         bool still = now < still_until;
         if (still && seq % 30) continue;
         uint32_t pseq = still ? 0 : ++painted;
+        int sc = lab_wheel_scroll;   /* (one read: painted at it, and its move said) */
+        lab_paint_scroll = sc;
         if (page.px) page_paint(&page, px, s->w, s->h, pseq);
         else synth_paint(px, s->w, s->h, s->w * 4, pseq, still ? 0 : s->motion);
         if (s->display > 0)   /* (another display: its title bar in its own color) */
             for (int y = 0; y < 40 && y < s->h; y++)
                 for (int x = 0; x < s->w; x++) put(px + (size_t)y * s->w * 4 + (size_t)x * 4, extra[s->display - 1].r, extra[s->display - 1].g, extra[s->display - 1].b);
+        s->nmoves = 0;
+        if (s->motion == 3 && !page.px) {   /* (as Desktop Duplication says: the editor's part, moved by the scroll's change) */
+            int d = sc - s->painted_scroll;
+            s->painted_scroll = sc;
+            int side = s->w / 6, top = 40;
+            if (d) {
+                s->moves[0] = (yr_move){ (uint16_t)(side * 65535 / s->w), (uint16_t)(top * 65535 / s->h),
+                                         (uint16_t)((s->w - side) * 65535 / s->w), (uint16_t)((s->h - top) * 65535 / s->h),
+                                         (int32_t)((int64_t)-d * 65535 / s->h) };
+                s->nmoves = 1;
+            }
+        }
         void *img = imgs[seq % 4];
         if (img && yr_image_write(img, px, s->w * 4)) s->fn(s->u, img, yr_now_us());
     }
@@ -245,6 +269,13 @@ static int y_displays(yr_source *src, yr_display *out, int max) {
     return n;
 }
 
+static int y_moves(yr_source *src, yr_move *out, int max) {
+    synth *s = src->impl;
+    if (!s->nmoves || max < 1) return 0;
+    out[0] = s->moves[0];
+    return 1;
+}
+
 static void y_size(yr_source *src, uint16_t *w, uint16_t *h) {
     synth *s = src->impl;
     *w = (uint16_t)s->w;
@@ -264,6 +295,7 @@ yr_source *lab_synth_source(int w, int h, int motion) {
     src->stop = y_stop;
     src->displays = y_displays;
     src->size = y_size;
+    src->moves = y_moves;
     return src;
 }
 

@@ -107,6 +107,25 @@ static void log_inject(void *u, const yr_input *e) {
     if (e->type == YR_IN_BUTTON && ninj_button < INJ_N) inj_button[ninj_button++] = d;
     uv_mutex_unlock(&inj_lock);
 }
+void lab_synth_wheel(int dy);   /* synth.c */
+static bool log_inputs, real_inject;
+static void lab_inject(void *u, const yr_input *e) {   /* (the synthetic editor scrolls by the viewer's wheel: motion 3) */
+    if (e->type == YR_IN_WHEEL && !e->precise) lab_synth_wheel(e->dy);
+    if (log_inputs) log_inject(u, e);
+    if (!real_inject) return;   /* (--inject: into this computer, as the session process does: a test machine's desktop) */
+    yr_inj j;
+    memset(&j, 0, sizeof j);
+    j.display = e->display;
+    switch (e->type) {
+    case YR_IN_MOVE: j.kind = YR_INJ_MOVE; j.x = e->x; j.y = e->y; break;
+    case YR_IN_BUTTON: j.kind = YR_INJ_BUTTON; j.button = e->button; j.down = e->down; break;
+    case YR_IN_WHEEL: j.kind = YR_INJ_WHEEL; j.dx = e->dx; j.dy = e->dy; j.precise = e->precise; break;
+    case YR_IN_KEY: j.kind = YR_INJ_KEY; j.usage = e->usage; j.down = e->down; break;
+    default: return;
+    }
+    yr_inject(&j);
+}
+
 static int cmpf_h(const void *a, const void *b) {
     float x = *(const float *)a, y = *(const float *)b;
     return x < y ? -1 : x > y;
@@ -142,7 +161,10 @@ int lab_host(const lab_opts *o) {
         yr_random(c.pw_salt, sizeof c.pw_salt);
         yr_pw_key(o->password, strlen(o->password), c.pw_salt, c.pw_key);
     }
-    if (o->log_input) { c.hooks.inject = log_inject; uv_mutex_init(&inj_lock); }
+    log_inputs = o->log_input;
+    real_inject = o->inject;
+    c.hooks.inject = lab_inject;
+    if (o->log_input) uv_mutex_init(&inj_lock);
     c.max_fps = (uint16_t)o->fps;
     c.fec = o->fec;
     char err[256] = "";
@@ -337,13 +359,38 @@ int lab_view(const lab_opts *o) {
     int warm = 0;
     uint64_t lb = 0, ld = 0, last_in = 0;
     for (;;) {
-        yr_sleep_us(o->input || o->moves ? 20000 : 100000);
+        yr_sleep_us(o->input || o->moves || o->wheel ? 20000 : 100000);
         uint64_t now = yr_now_us();
         if (VS.nb < BSAMPLES && (!VS.nb || now - VS.b_t[VS.nb - 1] >= 100000u)) {   /* (bytes in, every 100 ms) */
             yr_viewer_stats bs;
             yr_viewer_stats_get(v, &bs);
             VS.b_t[VS.nb] = now;
             VS.b_bytes[VS.nb++] = bs.bytes_in;
+        }
+        static uint64_t wheel_at, first_wheel, hint_at;
+        static int wheels;
+        if (o->wheel && t_live && now - t_live > 1000000u && now - wheel_at >= 500000u) {   /* (a notch every 0.5 s: two down, two up) */
+            yr_input e;
+            memset(&e, 0, sizeof e);
+            e.type = YR_IN_MOVE;
+            e.x = 40000;
+            e.y = 30000;
+            yr_viewer_input(v, &e);
+            memset(&e, 0, sizeof e);
+            e.type = YR_IN_WHEEL;
+            e.dy = (wheels / 2) % 2 ? 120 : -120;
+            yr_viewer_input(v, &e);
+            if (!first_wheel) first_wheel = now;
+            wheels++;
+            wheel_at = now;
+        }
+        yr_scroll_hint sh;
+        if (o->wheel && !hint_at && yr_viewer_scroll_hint(v, &sh)) {
+            hint_at = now;
+            double want = 54.0 * 65535 / o->h * 16;   /* (synth.c's LAB_WHEEL_PX a notch) */
+            printf("lab view: scroll hint after %.2f s (%d wheels): %.1f%% of the display a notch (the synthetic page's: %.1f%%), part y %u h %u\n",
+                   (double)(now - first_wheel) / 1e6, wheels, sh.per120 / 16.0 * 100 / 65535, want / 16 * 100 / 65535, sh.y, sh.h);
+            fflush(stdout);
         }
         static uint32_t mv_n;
         if (o->moves && t_live) {   /* (a move each loop, 20 ms; a click every 25: plans/09 S2) */
@@ -624,6 +671,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--same-clock")) o.same_clock = true;
         else if (!strcmp(a, "--input")) o.input = true;
         else if (!strcmp(a, "--moves")) o.moves = true;
+        else if (!strcmp(a, "--wheel")) o.wheel = true;
+        else if (!strcmp(a, "--inject")) o.inject = true;
         else if (!strcmp(a, "--spawn")) o.spawn = true;
         else if (!strcmp(a, "--audio")) o.audio = true;
         else if (!strcmp(a, "--play")) o.play = true;
