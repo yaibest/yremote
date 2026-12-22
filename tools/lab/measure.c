@@ -9,7 +9,7 @@
  *               bytes in came to 90 % of that phase's best second (the recovery)
  * The decode time stands for the present: the lab has no screen. */
 #include "lab.h"
-#include "base/yrutil.h"
+#include "yremote/base/yrutil.h"
 
 #include <stdio.h>
 #include <stdlib.h>

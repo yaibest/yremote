@@ -3,13 +3,13 @@
 #ifndef YR_APP_H
 #define YR_APP_H
 
-#include "host/host.h"
-#include "host/source.h"
-#include "proto/lists.h"
-#include "proto/recent.h"
-#include "session/auth.h"
-#include "ui/remote_view.h"
-#include "viewer/viewer.h"
+#include "yremote/host/host.h"
+#include "yremote/host/source.h"
+#include "yremote/proto/lists.h"
+#include "yremote/proto/recent.h"
+#include "yremote/session/auth.h"
+#include "yremote/ui/remote_view.h"
+#include "yremote/viewer/viewer.h"
 
 #include <cui/cui.h>
 #include <cui/cui_app.h>

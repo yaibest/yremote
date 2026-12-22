@@ -4,8 +4,8 @@
  *   yremote-lab bench [--codec h264|hevc] [--kbps 8000] [--max-qp 0] [--frame-cap 0] [--size 1920x1080] [--frames 300]
  *                     [--motion 1] */
 #include "lab.h"
-#include "base/yrutil.h"
-#include "os/video.h"
+#include "yremote/base/yrutil.h"
+#include "yremote/os/video.h"
 
 #include <math.h>
 #include <stdio.h>

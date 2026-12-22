@@ -4,34 +4,35 @@
  *
  * Connecting: "address:port" + key (direct), or a number + a code when a platform config is at
  * ~/.yremote/platform.json (YREMOTE_DATA_DIR over ~/.yremote). */
-#include "base/yrutil.h"
-#include "host/host.h"
-#include "host/source.h"
-#include "os/clipboard.h"
-#include "os/cursor.h"
-#include "os/font.h"
-#include "os/files.h"
-#include "os/inject.h"
-#include "os/net.h"
-#include "os/time.h"
-#include "os/desk.h"
-#include "session/auth.h"
-#include "proto/policy.h"
-#include "service/conf.h"
-#include "service/service.h"
-#include "os/spawn.h"
-#include "os/svc.h"
-#include "os/admin.h"
-#include "os/keygrab.h"
+#include "yremote/base/yrutil.h"
+#include "yremote/host/host.h"
+#include "yremote/host/source.h"
+#include "yremote/os/clipboard.h"
+#include "yremote/os/cursor.h"
+#include "yremote/os/font.h"
+#include "yremote/os/files.h"
+#include "yremote/os/inject.h"
+#include "yremote/os/net.h"
+#include "yremote/os/time.h"
+#include "yremote/os/desk.h"
+#include "yremote/session/auth.h"
+#include "yremote/proto/policy.h"
+#include "yremote/service/conf.h"
+#include "yremote/service/service.h"
+#include "yremote/os/spawn.h"
+#include "yremote/os/svc.h"
+#include "yremote/os/admin.h"
+#include "yremote/os/keygrab.h"
 #include "app/app.h"
-#include "os/capture.h"
-#include "os/fetch.h"
-#include "proto/lists.h"
-#include "proto/platform.h"
-#include "proto/recent.h"
-#include "ui/remote_view.h"
-#include "ui/strings.h"
-#include "viewer/viewer.h"
+#include "app/ident.h"
+#include "yremote/os/capture.h"
+#include "yremote/os/fetch.h"
+#include "yremote/proto/lists.h"
+#include "yremote/proto/platform.h"
+#include "yremote/proto/recent.h"
+#include "yremote/ui/remote_view.h"
+#include "app/strings.h"
+#include "yremote/viewer/viewer.h"
 
 #include <cui/cui.h>
 #include <cui/cui_app.h>
@@ -67,11 +68,11 @@ static void file_text(char *out, size_t cap, const yr_xfer_ev *e) {
     switch (e->kind) {
     case YR_XFER_SENDING:
     case YR_XFER_RECEIVING:
-        yb_snprintf(out, cap, S(STR_FILE_SENDING), n, e->total ? (int)(e->done * 100 / e->total) : 0);
+        SF(out, cap, STR_file_sending, KIT_TS("name", n), KIT_TN("percent", e->total ? (int)(e->done * 100 / e->total) : 0));
         break;
-    case YR_XFER_SENT: yb_snprintf(out, cap, S(STR_FILE_SENT), n); break;
-    case YR_XFER_RECEIVED: yb_snprintf(out, cap, S(STR_FILE_RECEIVED), n); break;
-    default: yb_snprintf(out, cap, S(STR_FILE_FAILED), n, e->why ? e->why : ""); break;
+    case YR_XFER_SENT: SF(out, cap, STR_file_sent, KIT_TS("name", n)); break;
+    case YR_XFER_RECEIVED: SF(out, cap, STR_file_received, KIT_TS("name", n)); break;
+    default: SF(out, cap, STR_file_failed, KIT_TS("name", n), KIT_TS("why", e->why)); break;
     }
 }
 
@@ -793,19 +794,19 @@ static char *platform_fetch(const char *addr, size_t *len, char *err, size_t err
     if (al && yr_platform_parse(addr, al, &p, &why)) {   /* (a link or the JSON itself) */
         bool ok = p.model_cred[0] && !strcmp(p.model, "yremote");
         yr_platform_free(&p);
-        if (!ok) { yb_snprintf(err, errcap, "%s", S(STR_PLAT_NOT_YREMOTE)); return NULL; }
+        if (!ok) { yb_snprintf(err, errcap, "%s", S(STR_plat_not_yremote)); return NULL; }
         *len = al;
         return yb_strndup(addr, al);
     }
     char url[600];
-    if (!yr_platform_address(addr, url, sizeof url - 20)) { yb_snprintf(err, errcap, "%s", S(STR_PLAT_BAD_ADDR)); return NULL; }
+    if (!yr_platform_address(addr, url, sizeof url - 20)) { yb_snprintf(err, errcap, "%s", S(STR_plat_bad_addr)); return NULL; }
     yb_snprintf(url + strlen(url), sizeof url - strlen(url), "?model=yremote");
     char *body = NULL, e2[200] = "";
     size_t n = 0;
     int st = yr_http(url, NULL, 0, FETCH_TIMEOUT_S, &body, &n, e2, sizeof e2);
     if (st != 200) {
         if (st < 0) yb_snprintf(err, errcap, "%s", e2);
-        else yb_snprintf(err, errcap, st == 404 ? S(STR_PLAT_NO_MODEL) : "HTTP %d", st);
+        else yb_snprintf(err, errcap, st == 404 ? S(STR_plat_no_model) : "HTTP %d", st);
         free(body);
         return NULL;
     }
@@ -813,7 +814,7 @@ static char *platform_fetch(const char *addr, size_t *len, char *err, size_t err
     bool cred = parsed && p.model_cred[0];
     if (parsed) yr_platform_free(&p);
     if (!cred) {
-        yb_snprintf(err, errcap, "%s", S(STR_PLAT_NOT_YREMOTE));
+        yb_snprintf(err, errcap, "%s", S(STR_plat_not_yremote));
         free(body);
         return NULL;
     }
@@ -852,7 +853,7 @@ static void on_login(void *u, bool ok, const char *reply) {
     bool mine = u == NULL;   /* (NULL: the window's node; else this computer's, whose answer is only logged) */
     char err[200] = "";
     if (!ok) {
-        if (!reply || !yr_reply_error(reply, strlen(reply), err, sizeof err)) yb_snprintf(err, sizeof err, "%s", S(STR_LOGIN_FAILED));
+        if (!reply || !yr_reply_error(reply, strlen(reply), err, sizeof err)) yb_snprintf(err, sizeof err, "%s", S(STR_login_failed));
     }
     if (!mine) { if (!ok) fprintf(stderr, "yremote: this computer's login: %s\n", err); return; }
     uv_mutex_lock(&A.prompt_lock);
@@ -989,13 +990,13 @@ static void account_work(void) {
             A.W.login_err[0] = 0;
         } else {
             A.W.linking = false;
-            yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", st < 0 ? err : S(STR_LOGIN_FAILED));
+            yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", st < 0 ? err : S(STR_login_failed));
         }
         uv_mutex_unlock(&A.prompt_lock);
         yb_wake_ui();
     } else if (link) {
         uv_mutex_lock(&A.prompt_lock);
-        yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", S(STR_LOGIN_FAILED));
+        yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", S(STR_login_failed));
         uv_mutex_unlock(&A.prompt_lock);
     }
     if (L.device_code[0] && yr_now_us() - poll_at >= (uint64_t)L.interval * 1000000u) {
@@ -1022,7 +1023,7 @@ static void account_work(void) {
             uv_mutex_lock(&A.prompt_lock);
             A.W.linking = false;
             A.W.link_url[0] = A.W.link_code[0] = 0;
-            if (!due) yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", S(STR_LOGIN_FAILED));
+            if (!due) yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", S(STR_login_failed));
             else A.W.logging_in = true;
             uv_mutex_unlock(&A.prompt_lock);
             yb_wake_ui();
@@ -1571,6 +1572,7 @@ static void present_measure(cui_app *app) {
 }
 
 int main(int argc, char **argv) {
+    yr_ident_set(&yremote_ident);   /* (libyremote: before anything of it runs) */
 #ifdef _WIN32
     console_for_commands(argc, argv);
 #endif
@@ -1593,7 +1595,7 @@ int main(int argc, char **argv) {
     yr_host_name(A.name, sizeof A.name);
     int win_w = 1280, win_h = 800;   /* (YREMOTE_WINDOW=WxH: a small window to check the layout in) */
     if (getenv("YREMOTE_WINDOW")) sscanf(getenv("YREMOTE_WINDOW"), "%dx%d", &win_w, &win_h);
-    cui_app *app = cui_app_create(&(cui_app_desc){ .title = S(STR_APP), .width = win_w, .height = win_h, .min_width = 760,
+    cui_app *app = cui_app_create(&(cui_app_desc){ .title = S(STR_app), .width = win_w, .height = win_h, .min_width = 760,
                                                    .min_height = 520, .renderer = CUI_RENDERER_GPU,
                                                    /* (YREMOTE_LIGHT, YREMOTE_DARK: that theme, not the system's: screenshots) */
                                                    .follow_system_theme = !getenv("YREMOTE_LIGHT") && !getenv("YREMOTE_DARK"),

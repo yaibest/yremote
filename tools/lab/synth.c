@@ -2,9 +2,9 @@
  * own, handed to the host engine as system images. motion 0: a little (cursor, a small window), 1: the editor scrolls
  * three pixels a frame (every frame changes), 2: everything moves. */
 #include "lab.h"
-#include "base/yrutil.h"
-#include "os/video.h"
-#include "os/time.h"
+#include "yremote/base/yrutil.h"
+#include "yremote/os/video.h"
+#include "yremote/os/time.h"
 
 #include <stdbool.h>
 #include <stdlib.h>

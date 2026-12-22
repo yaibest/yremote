@@ -2,9 +2,9 @@
  * without the window. Closing the window leaves YRemote here (it can still be connected to); "Quit" ends it. The menu
  * is built when it opens; the icon gets a dot while someone is connected to this computer. YREMOTE_NO_TRAY: none. */
 #include "app/app.h"
-#include "base/yrutil.h"
-#include "os/time.h"
-#include "ui/strings.h"
+#include "yremote/base/yrutil.h"
+#include "yremote/os/time.h"
+#include "app/strings.h"
 
 #include <ykit/tray.h>
 
@@ -48,41 +48,41 @@ static void tray_opened(void) {
     kit_tray_item rows[16];
     int n = 0;
 #define ROW(...) do { if (n < (int)(sizeof rows / sizeof rows[0])) rows[n++] = (kit_tray_item){ __VA_ARGS__ }; } while (0)
-    yb_snprintf(l_head, sizeof l_head, S(STR_ME_TITLE), A.name);
+    SF(l_head, sizeof l_head, STR_me_title, KIT_TS("name", A.name));
     ROW(.label = l_head);
     if (on_platform && num) {
         char nt[32];
         tray_number_text(num, nt, sizeof nt);
-        yb_snprintf(l_num, sizeof l_num, S(STR_TRAY_NUMBER), nt);
-        ROW(.label = l_num, .detail = online ? NULL : S(STR_PLAT_OFFLINE), .child = true);
-        ROW(.label = S(STR_TRAY_COPY_NUMBER), .id = TR_COPY_NUMBER, .child = true);
+        SF(l_num, sizeof l_num, STR_tray_number, KIT_TS("number", nt));
+        ROW(.label = l_num, .detail = online ? NULL : S(STR_plat_offline), .child = true);
+        ROW(.label = S(STR_tray_copy_number), .id = TR_COPY_NUMBER, .child = true);
         if (code[0]) {
-            yb_snprintf(l_code, sizeof l_code, S(STR_TRAY_CODE), code);
+            SF(l_code, sizeof l_code, STR_tray_code, KIT_TS("code", code));
             ROW(.label = l_code, .id = TR_COPY_CODE, .child = true);
         }
-        ROW(.label = S(STR_NEW_CODE), .id = TR_NEW_CODE, .child = true);
+        ROW(.label = S(STR_new_code), .id = TR_NEW_CODE, .child = true);
     } else if (!A.by_service && !A.hosting) {
-        ROW(.label = S(STR_OFF_LINE), .child = true);
+        ROW(.label = S(STR_off_line), .child = true);
     } else if (A.by_service) {
-        ROW(.label = S(STR_BY_SERVICE_SHORT), .child = true);
+        ROW(.label = S(STR_by_service_short), .child = true);
     }
     if (viewers) {
-        yb_snprintf(l_view, sizeof l_view, S(STR_VIEWERS_N), viewers);
+        SF(l_view, sizeof l_view, STR_viewers_n, KIT_TN("n", viewers));
         ROW(.label = l_view, .child = true);
-        if (!A.by_service) ROW(.label = S(STR_DISCONNECT_ALL), .id = TR_DROP_ALL, .child = true);
+        if (!A.by_service) ROW(.label = S(STR_disconnect_all), .id = TR_DROP_ALL, .child = true);
     }
     if (!A.by_service) {
         ROW(.separator = true);
-        ROW(.label = S(STR_HOSTING), .id = TR_HOSTING, .checked = A.hosting);
+        ROW(.label = S(STR_hosting), .id = TR_HOSTING, .checked = A.hosting);
     }
     if (conns) {
         ROW(.separator = true);
-        yb_snprintf(l_conns, sizeof l_conns, S(STR_TRAY_CONNS_N), conns);
+        SF(l_conns, sizeof l_conns, STR_tray_conns_n, KIT_TN("n", conns));
         ROW(.label = l_conns);
     }
     ROW(.separator = true);
-    ROW(.label = S(STR_TRAY_OPEN), .id = TR_OPEN);
-    ROW(.label = S(STR_TRAY_QUIT), .id = TR_QUIT);
+    ROW(.label = S(STR_tray_open), .id = TR_OPEN);
+    ROW(.label = S(STR_tray_quit), .id = TR_QUIT);
 #undef ROW
     kit_tray_menu(rows, n);
 }
@@ -99,7 +99,7 @@ static void tray_clicked(int id) {
     case TR_QUIT: {
         int conns = 0;
         for (int i = 0; i < CONNS_MAX; i++) conns += A.conns[i].used;
-        if ((conns || viewers) && !kit_tray_confirm(S(STR_TRAY_QUIT_ASK), S(STR_TRAY_QUIT_BODY), S(STR_TRAY_QUIT_OK), S(STR_CANCEL))) break;
+        if ((conns || viewers) && !kit_tray_confirm(S(STR_tray_quit_ask), S(STR_tray_quit_body), S(STR_tray_quit_ok), S(STR_cancel))) break;
         T.quit = true;
         cui_app_quit(A.app);
         break;
@@ -128,7 +128,7 @@ void app_tray_init(void) {
     const unsigned char *px = yr_tray_color;
     bool tmpl = false;
 #endif
-    T.on = kit_tray_init(&(kit_tray_desc){ .rgba = px, .w = 36, .h = 36, .template_image = tmpl, .tip = S(STR_TRAY_TIP),
+    T.on = kit_tray_init(&(kit_tray_desc){ .rgba = px, .w = 36, .h = 36, .template_image = tmpl, .tip = S(STR_tray_tip),
                                            .clicked = tray_clicked, .opened = tray_opened });
     if (T.on) tray_opened();
 }

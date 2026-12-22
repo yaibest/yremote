@@ -2,8 +2,8 @@
 #ifndef YR_LAB_H
 #define YR_LAB_H
 
-#include "host/host.h"
-#include "os/time.h"
+#include "yremote/host/host.h"
+#include "yremote/os/time.h"
 
 #include <stdbool.h>
 #include <stdint.h>

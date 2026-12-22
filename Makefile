@@ -50,10 +50,10 @@ unit: debug
 	build/yremote_unit
 
 fuzz:
-	tools/fuzz.sh replay
+	third_party/libyremote/tools/fuzz.sh replay
 
 check:
-	tools/check-deps.sh
+	third_party/libyremote/tools/check-deps.sh
 
 package:
 	tools/package.sh mac

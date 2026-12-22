@@ -1,7 +1,7 @@
 # YRemote. Development build:
 #   cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON && cmake --build build -j8
-# CUI, ykit and libnpf are submodules in third_party/; libuv, yyjson and Monocypher are vendored there, the same
-# bytes as ycode's (CLAUDE.md "语言与依赖"):
+# The engine is libyremote (third_party/libyremote); CUI, ykit, libnpf and ybase are submodules in third_party/; libuv,
+# yyjson and Monocypher are vendored there, the same bytes as ycode's (CLAUDE.md "语言与依赖"):
 #   git submodule update --init
 cmake_minimum_required(VERSION 3.20)
 if(APPLE)
@@ -10,179 +10,41 @@ else()
     project(yremote C)
 endif()
 
-foreach(f cui/CMakeLists.txt ykit/CMakeLists.txt libnpf/CMakeLists.txt libuv/CMakeLists.txt yyjson/src/yyjson.c
-          monocypher/monocypher.c)
+foreach(f libyremote/CMakeLists.txt cui/CMakeLists.txt ykit/CMakeLists.txt libnpf/CMakeLists.txt libuv/CMakeLists.txt
+          yyjson/src/yyjson.c monocypher/monocypher.c)
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/${f}")   # (a checkout without them, or a tarball short of one)
         message(FATAL_ERROR "third_party/${f} is missing: git submodule update --init")
     endif()
 endforeach()
 set(TP ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 option(YREMOTE_ASAN "Debug build with AddressSanitizer and UBSan" OFF)
-option(YREMOTE_FUZZ "Build the fuzz targets (tests/fuzz)" OFF)
+option(YREMOTE_FUZZ "Build the fuzz targets (libyremote's tests/fuzz)" OFF)
 option(YREMOTE_UI "Build the app (needs CUI)" ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-if(MSVC)
-    add_compile_options(/utf-8)   # (the sources are UTF-8: the Chinese strings)
-endif()
-if(YREMOTE_FUZZ AND NOT MSVC)
-    # everything instrumented for coverage (not only the targets' own files), with ASan and UBSan
-    include(CheckCSourceCompiles)
-    set(CMAKE_REQUIRED_FLAGS -fsanitize=fuzzer)
-    check_c_source_compiles("#include <stddef.h>
-#include <stdint.h>
-int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) { (void)d; (void)n; return 0; }" YR_FUZZER_FLAGS)
-    unset(CMAKE_REQUIRED_FLAGS)
-    if(YR_FUZZER_FLAGS)
-        add_compile_options(-fsanitize=fuzzer-no-link)
-    endif()
-    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
-    add_link_options(-fsanitize=address,undefined)
-endif()
-if(YREMOTE_ASAN AND NOT MSVC)
-    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
-    add_link_options(-fsanitize=address,undefined)
-endif()
+# ---- the engine: libyremote (a submodule, yaibest/libyremote; its CLAUDE.md) and the libraries it shares with us ----
+include(${TP}/libyremote/cmake/deps.cmake)
+yremote_sanitizers()
+yremote_add_deps(${TP} ${YREMOTE_UI})   # (yyjson, libuv, ybase, Monocypher, libnpf; CUI and YKit for the app)
+set(YREMOTE_LIB_UI ${YREMOTE_UI} CACHE BOOL "" FORCE)
+set(YREMOTE_LIB_TESTS ON CACHE BOOL "" FORCE)   # (yremote_unit: tests/run.sh, tools/win-build.sh)
+add_subdirectory(${TP}/libyremote libyremote)
 
-# ---- third party (submodules) ----
-add_library(yr_yyjson STATIC ${TP}/yyjson/src/yyjson.c)
-target_include_directories(yr_yyjson PUBLIC ${TP}/yyjson/src)
+# the program's identity for the libraries (YB_APP, yr_ident): the app's and the lab's
+add_library(yremote_ident STATIC src/app/ident.c)
+set_target_properties(yremote_ident PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+target_include_directories(yremote_ident PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(yremote_ident PUBLIC yr_base)
 
-set(LIBUV_BUILD_SHARED OFF CACHE BOOL "" FORCE)
-set(LIBUV_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(LIBUV_BUILD_BENCH OFF CACHE BOOL "" FORCE)
-add_subdirectory(${TP}/libuv libuv EXCLUDE_FROM_ALL)
-
-# ybase (yaibest/ybase, a submodule, shared with ycode): base's strings, UTF-8 cutting, SHA-256, the allocators; os's
-# writing to the disk (yos_files) and waking the UI thread (yos_desktop). It wants targets uv_a and yyjson; YB_APP is
-# src/base/app.c. Its sanitizers come from the add_compile_options above
-add_library(yyjson ALIAS yr_yyjson)
-add_subdirectory(${TP}/ybase ybase EXCLUDE_FROM_ALL)
-
-add_library(monocypher STATIC ${TP}/monocypher/monocypher.c ${TP}/monocypher/monocypher-ed25519.c)
-target_include_directories(monocypher PUBLIC ${TP}/monocypher)
-set(NPF_BUILD_LIB OFF CACHE BOOL "" FORCE)
-set(NPF_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(NPF_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-add_subdirectory(${TP}/libnpf libnpf EXCLUDE_FROM_ALL)
-
-# Opus (BSD; third_party/opus/README.yremote.md): the sound (design/transport.md: media tag 12)
-set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
-set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
-set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
-set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
-set(OPUS_DRED OFF CACHE BOOL "" FORCE)
-set(OPUS_OSCE OFF CACHE BOOL "" FORCE)
-set(OPUS_FORTIFY_SOURCE OFF CACHE BOOL "" FORCE)
-set(yr_bt ${BUILD_TESTING})
-set(BUILD_TESTING OFF)   # (Opus builds its tests when it is on)
-add_subdirectory(third_party/opus EXCLUDE_FROM_ALL)
-set(BUILD_TESTING ${yr_bt})
-if(MSVC)
-    target_compile_options(opus PRIVATE /w)
-else()
-    target_compile_options(opus PRIVATE -w)
-endif()
-
-# zstd 1.5.6 (BSD; third_party/zstd/README.yremote.md): the files channel's blocks (docs/files.md)
-file(GLOB YR_ZSTD_SRC third_party/zstd/lib/common/*.c third_party/zstd/lib/compress/*.c third_party/zstd/lib/decompress/*.c)
-add_library(yr_zstd STATIC ${YR_ZSTD_SRC})
-target_include_directories(yr_zstd PUBLIC third_party/zstd/lib)
-target_compile_definitions(yr_zstd PRIVATE ZSTD_DISABLE_ASM ZSTD_NO_TRACE ZSTD_LEGACY_SUPPORT=0)
-if(MSVC)
-    target_compile_options(yr_zstd PRIVATE /w)
-else()
-    target_compile_options(yr_zstd PRIVATE -w)
-endif()
-
-if(YREMOTE_UI)
-    set(CUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(CUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    if(APPLE)
-        set(CUI_METAL ON CACHE BOOL "" FORCE)
-    elseif(WIN32)
-        set(CUI_D3D12 ON CACHE BOOL "" FORCE)   # (its texture_wrap shows the decoder's D3D11 pictures without a copy)
-    endif()
-    add_subdirectory(${TP}/cui cui EXCLUDE_FROM_ALL)
-    add_subdirectory(${TP}/ykit ykit EXCLUDE_FROM_ALL)   # (the window's parts, ycode's: src/app/window.c)
-endif()
-
-foreach(lib monocypher yr_yyjson)
-    if(MSVC)
-        target_compile_options(${lib} PRIVATE /w)
-    else()
-        target_compile_options(${lib} PRIVATE -w)
-    endif()
-endforeach()
-
-# ---- our layers (CLAUDE.md "目录与分层"; tools/check-deps.sh) ----
-function(yr_layer name)
+function(yr_program name)
     set_target_properties(${name} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
-    target_include_directories(${name} PUBLIC ${PROJECT_SOURCE_DIR}/src)
+    target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src)
     if(MSVC)
         target_compile_options(${name} PRIVATE /W4)
     else()
         target_compile_options(${name} PRIVATE -Wall -Wextra -Wshadow -Wno-unused-parameter)
     endif()
 endfunction()
-
-set(YR_BASE src/base/app.c src/base/yrutil.c src/base/ring.c src/base/keys.c)
-set(YR_PROTO src/proto/msg.c src/proto/frame.c src/proto/input.c src/proto/caps.c src/proto/policy.c src/proto/platform.c src/proto/npipe.c src/proto/files.c src/proto/audio.c src/proto/recent.c src/proto/lists.c src/proto/keymap.c src/proto/scroll.c)
-set(YR_SESSION src/session/scene.c src/session/node.c src/session/auth.c src/session/node_pipe.c src/session/node_relay.c src/session/xfer.c)
-set(YR_SERVICE src/service/conf.c src/service/service.c src/service/agent.c)
-set(YR_HOST src/host/host.c)
-set(YR_VIEWER src/viewer/viewer.c)
-list(APPEND YR_HOST src/host/source_screen.c src/host/source_test.c)
-
-if(APPLE)
-    set(YR_OS src/os/files.c src/os/time_posix.c src/os/files_posix.c src/os/video_vt.m src/os/capture_sck.m src/os/desk_mac.m src/os/ask_mac.m src/os/fetch_mac.m src/os/net_posix.c
-        src/os/font_mac.m src/os/inject_mac.c src/os/clipboard_mac.m src/os/cursor_mac.m src/os/ipc_posix.c src/os/spawn_posix.c
-        src/os/svc_posix.c src/os/admin_posix.c src/os/keygrab_mac.m src/os/audio_mac.m src/os/audio_ring.c src/os/lockscreen_none.c)
-    set(YR_OS_LIBS "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo" "-framework Accelerate"
-        "-framework Foundation" "-framework ScreenCaptureKit" "-framework CoreGraphics" "-framework CoreText" "-framework Cocoa" "-framework ApplicationServices" "-framework AudioToolbox" "-framework CoreAudio")
-elseif(WIN32)
-    set(YR_OS src/os/files.c src/os/time_win.c src/os/files_win.c src/os/net_win.c src/os/desk_win.c src/os/ask_win.c src/os/fetch_win.c src/os/inject_win.c src/os/clipboard_win.c
-        src/os/cursor_win.c src/os/font_win.c src/os/video_mf.c src/os/capture_dxgi.c src/os/ipc_win.c src/os/spawn_win.c
-        src/os/svc_win.c src/os/admin_win.c src/os/keygrab_win.c src/os/audio_wasapi.c src/os/audio_ring.c src/os/lockscreen_win.c)
-    set(YR_OS_LIBS ws2_32 iphlpapi bcrypt user32 gdi32 ole32 oleaut32 mfplat mfuuid mf strmiids d3d11 dxgi dxguid winmm advapi32 wtsapi32 userenv windowscodecs shell32 winhttp)
-else()
-    set(YR_OS src/os/files.c src/os/time_posix.c src/os/files_posix.c src/os/net_posix.c src/os/video_none.c src/os/capture_none.c src/os/ask_none.c src/os/fetch_none.c src/os/ipc_posix.c
-        src/os/spawn_posix.c src/os/svc_posix.c src/os/admin_posix.c src/os/keygrab_none.c src/os/audio_none.c src/os/lockscreen_none.c)
-    set(YR_OS_LIBS)
-endif()
-
-add_library(yr_base STATIC ${YR_BASE})
-yr_layer(yr_base)
-target_link_libraries(yr_base PUBLIC ybase)   # (ybase: strings, UTF-8, SHA-256, the allocators)
-add_library(yr_proto STATIC ${YR_PROTO})
-yr_layer(yr_proto)
-target_link_libraries(yr_proto PUBLIC yr_base yr_yyjson yr_zstd)   # (yr_zstd: files.c, the blocks)
-if(NOT MSVC)
-    target_link_libraries(yr_proto PUBLIC m)
-endif()
-
-add_library(yr_os STATIC ${YR_OS})
-yr_layer(yr_os)
-target_link_libraries(yr_os PUBLIC yr_base yos_files ${YR_OS_LIBS})   # (yos_files: os/files.c on ybase's os/fs.h)
-if(APPLE OR WIN32)
-    target_link_libraries(yr_os PUBLIC yos_desktop)   # (yb_wake_ui: desk.h)
-endif()
-if(APPLE)
-    set_source_files_properties(src/os/video_vt.m src/os/capture_sck.m src/os/desk_mac.m src/os/font_mac.m src/os/clipboard_mac.m src/os/cursor_mac.m src/os/audio_mac.m src/os/fetch_mac.m src/os/keygrab_mac.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-endif()
-
-add_library(yr_session STATIC ${YR_SESSION})
-yr_layer(yr_session)
-target_link_libraries(yr_session PUBLIC yr_proto yr_os npf_common monocypher uv_a)
-add_library(yr_host STATIC ${YR_HOST})
-yr_layer(yr_host)
-target_link_libraries(yr_host PUBLIC yr_session uv_a opus)
-add_library(yr_viewer STATIC ${YR_VIEWER})
-yr_layer(yr_viewer)
-target_link_libraries(yr_viewer PUBLIC yr_session uv_a opus)
-add_library(yr_service STATIC ${YR_SERVICE})
-yr_layer(yr_service)
-target_link_libraries(yr_service PUBLIC yr_host)
 
 if(YREMOTE_UI AND (APPLE OR WIN32))
     # the icon (tools/gen-icons.py): the bundle's Resources on macOS; on Windows the resource script's icon and version
@@ -196,9 +58,10 @@ if(YREMOTE_UI AND (APPLE OR WIN32))
         configure_file(${PROJECT_SOURCE_DIR}/packaging/windows/yremote.rc.in ${CMAKE_CURRENT_BINARY_DIR}/yremote.rc @ONLY)
         set(YR_APP_RES ${CMAKE_CURRENT_BINARY_DIR}/yremote.rc)
     endif()
-    add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/app/tray.c src/app/tray_icon.c src/ui/remote_view.c src/ui/strings.c ${YR_APP_RES})
-    yr_layer(yremote)
-    target_link_libraries(yremote PRIVATE yr_service yr_host yr_viewer cui ykit)
+    add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/app/tray.c src/app/tray_icon.c src/app/strings.c src/app/tr_table.c
+        ${YR_APP_RES})
+    yr_program(yremote)
+    target_link_libraries(yremote PRIVATE yremote_ident yremote_core yremote_ui cui ykit)
     set_target_properties(yremote PROPERTIES OUTPUT_NAME YRemote MACOSX_BUNDLE_GUI_IDENTIFIER best.yai.yremote
         MACOSX_BUNDLE_BUNDLE_NAME YRemote MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in)
     if(WIN32)   # a windowed program (no console window when it opens); main() kept; the commands attach to their console
@@ -217,26 +80,11 @@ else()
     set(YR_LAB_NETEM tools/lab/netem.c)
 endif()
 add_executable(yremote-lab tools/lab/lab.c tools/lab/synth.c ${YR_LAB_NETEM} tools/lab/bench.c tools/lab/measure.c tools/lab/capcheck.c)
-yr_layer(yremote-lab)
+yr_program(yremote-lab)
 target_include_directories(yremote-lab PRIVATE tools/lab)
-target_link_libraries(yremote-lab PRIVATE yr_service yr_host yr_viewer)
+target_link_libraries(yremote-lab PRIVATE yremote_ident yremote_core)
 if(WIN32)
     target_link_libraries(yremote-lab PRIVATE dwmapi)   # (capcheck: DwmFlush)
 endif()
 
-# ---- tests ----
-set(YR_UNIT tests/unit/main.c tests/unit/test_base.c tests/unit/test_proto.c tests/unit/test_policy.c tests/unit/test_auth.c tests/unit/test_xfer.c tests/unit/test_relay.c tests/unit/test_recent.c)
-if(APPLE OR WIN32)
-    list(APPEND YR_UNIT tests/unit/test_video.c)
-endif()
-add_executable(yremote_unit ${YR_UNIT})
-yr_layer(yremote_unit)
-target_include_directories(yremote_unit PRIVATE tests/unit)
-target_link_libraries(yremote_unit PRIVATE yr_proto yr_os yr_session)
-if(APPLE OR WIN32)
-    target_compile_definitions(yremote_unit PRIVATE YR_HAVE_VIDEO)
-endif()
-
-if(YREMOTE_FUZZ)
-    add_subdirectory(tests/fuzz)
-endif()
+# ---- tests: libyremote's (yremote_unit, its fuzz targets) and the lab's checks (tests/run.sh) ----

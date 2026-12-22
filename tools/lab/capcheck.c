@@ -3,9 +3,9 @@
  * (os/capture.h) and the intervals between its pictures measured: pictures a second, p50 / p99 / max, and how many
  * came later than one and a half refreshes. Run it in the person's session (Windows: a scheduled task, /it). */
 #include "lab.h"
-#include "base/yrutil.h"
-#include "os/capture.h"
-#include "os/time.h"
+#include "yremote/base/yrutil.h"
+#include "yremote/os/capture.h"
+#include "yremote/os/time.h"
 
 #include <stdio.h>
 #include <stdlib.h>

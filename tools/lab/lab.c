@@ -8,22 +8,23 @@
  *
  * A line every 2 s and a summary at the end; --same-clock (host and viewer on one machine): capture -> decoded too. */
 #include "lab.h"
-#include "base/yrutil.h"
-#include "host/source.h"
-#include "proto/policy.h"
-#include "session/auth.h"
-#include "session/node.h"
-#include "os/net.h"
-#include "os/files.h"
-#include "viewer/viewer.h"
-#include "service/service.h"
-#include "service/conf.h"
-#include "os/inject.h"
-#include "os/audio.h"
+#include "app/ident.h"
+#include "yremote/base/yrutil.h"
+#include "yremote/host/source.h"
+#include "yremote/proto/policy.h"
+#include "yremote/session/auth.h"
+#include "yremote/session/node.h"
+#include "yremote/os/net.h"
+#include "yremote/os/files.h"
+#include "yremote/viewer/viewer.h"
+#include "yremote/service/service.h"
+#include "yremote/service/conf.h"
+#include "yremote/os/inject.h"
+#include "yremote/os/audio.h"
 #include <math.h>
-#include "os/clipboard.h"
-#include "os/cursor.h"
-#include "os/time.h"
+#include "yremote/os/clipboard.h"
+#include "yremote/os/cursor.h"
+#include "yremote/os/time.h"
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -637,6 +638,7 @@ static void usage(void) {
 }
 
 int main(int argc, char **argv) {
+    yr_ident_set(&yremote_ident);   /* (YRemote's: the lab runs its service and agent) */
     if (argc < 2) usage();
     static char hostbuf[256];
     lab_opts o = { .mode = argv[1], .dir = "/tmp/yremote-lab", .host = "127.0.0.1", .port = 7200, .key = "yremote-lab",

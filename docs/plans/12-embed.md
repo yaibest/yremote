@@ -1,6 +1,9 @@
 # 第 12 批：接进 ycode
 
-**状态**（2026-12-22）：用户让提前开始（第 6 批还没发，G1 原定等它）。E0 做完：CUI、libnpf、ybase 两边本来一致，YKit 从 0.11.1（1c812b8）升到 0.16.0（9a92b08，和 ycode 一致），`tests/run.sh` 全过。
+**状态**（2026-12-22）：用户让提前开始（第 6 批还没发，G1 原定等它）。
+
+- E0 做完：CUI、libnpf、ybase 两边本来一致，YKit 从 0.11.1（1c812b8）升到 0.16.0（9a92b08，和 ycode 一致），`tests/run.sh` 全过。
+- E1 做完：`yaibest/libyremote`（公开，用户定）建好，YRemote 用 submodule `third_party/libyremote`。程序的身份（服务名、管道、系统目录、launchd 标签、对话框和 HTTP 的名字）改由程序传 `yr_ident`；`YB_APP` 搬到 `src/app/ident.c`；Opus、zstd 跟着库；`cmake/deps.cmake` 让单独构建和 YRemote 共用一份依赖的写法；`YREMOTE_ZSTD_TARGET` 给自己带 zstd 的程序（ycode）用。界面文字换成 YKit 的多语言（`src/app/locales/*/yremote.ftl`，287 条，两种语言逐条和原表对过）。实测：`tests/run.sh` 全过；库单独 `tests/run.sh` 过；102windev 构建、单元测试 29 项 781 次检查全过；Mac 回环截屏到解码 p50 拆之前 9.43 / 9.64 / 9.71 ms，拆之后 9.40 / 9.45 / 10.16 ms（各 12 s，Release）。
 
 [计划总览](README.md) · 设计：[接进 ycode](../design/embed.md) · 决定：[`decisions.md`](../decisions.md) 的 G 节
 

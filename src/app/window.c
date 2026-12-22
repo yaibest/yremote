@@ -11,17 +11,17 @@
  * Views use ykit; CUI directly only for layout and canvases (ykit's rule). Words: S(STR_*). */
 #include <ykit/kit.h>   /* (before app.h: see `small` below) */
 #include "app/app.h"
-#include "base/yrutil.h"
-#include "base/keys.h"
-#include "os/capture.h"
-#include "os/inject.h"
-#include "os/spawn.h"
-#include "os/svc.h"
-#include "os/time.h"
-#include "proto/caps.h"
-#include "proto/policy.h"
-#include "service/conf.h"
-#include "ui/strings.h"
+#include "yremote/base/yrutil.h"
+#include "yremote/base/keys.h"
+#include "yremote/os/capture.h"
+#include "yremote/os/inject.h"
+#include "yremote/os/spawn.h"
+#include "yremote/os/svc.h"
+#include "yremote/os/time.h"
+#include "yremote/proto/caps.h"
+#include "yremote/proto/policy.h"
+#include "yremote/service/conf.h"
+#include "app/strings.h"
 
 #include <ykit/kit.h>
 #include <ykit/askcard.h>
@@ -168,33 +168,33 @@ static void heading(cui_ctx *ui, const char *text, int n) {
 }
 
 static const char *path_text(int p) {
-    return p == YR_PATH_P2P ? S(STR_PATH_P2P) : p == YR_PATH_UDP_RELAY ? S(STR_PATH_RELAY) : p == YR_PATH_WS_RELAY ? S(STR_PATH_WS)
-         : S(STR_PATH_NONE);
+    return p == YR_PATH_P2P ? S(STR_path_p2p) : p == YR_PATH_UDP_RELAY ? S(STR_path_relay) : p == YR_PATH_WS_RELAY ? S(STR_path_ws)
+         : S(STR_path_none);
 }
 
 /* the path in full (the details' card and the picture's corner): which relay, UDP or WebSocket over TCP */
 static const char *path_text_long(int p) {
-    return p == YR_PATH_UDP_RELAY ? S(STR_PATH_RELAY_LONG) : p == YR_PATH_WS_RELAY ? S(STR_PATH_WS_LONG) : path_text(p);
+    return p == YR_PATH_UDP_RELAY ? S(STR_path_relay_long) : p == YR_PATH_WS_RELAY ? S(STR_path_ws_long) : path_text(p);
 }
 
 static const char *state_text(const conn_ui *c) {
     switch (c->state) {
-    case YR_VS_CONNECTING: return c->was_live ? S(STR_RECONNECTING) : S(STR_CONNECTING);
-    case YR_VS_ASKING: return S(STR_ASKING);
-    case YR_VS_REFUSED: return S(STR_REFUSED);
-    case YR_VS_CLOSED: return S(STR_CLOSED);
+    case YR_VS_CONNECTING: return c->was_live ? S(STR_reconnecting) : S(STR_connecting);
+    case YR_VS_ASKING: return S(STR_asking);
+    case YR_VS_REFUSED: return S(STR_refused);
+    case YR_VS_CLOSED: return S(STR_closed);
     default: return "";
     }
 }
 
 /* a refusal's reason as the host gave it ({"why": ...}), in words; libnpf's own text as it is */
 static const char *why_text(const char *why) {
-    static const struct { const char *k; str_id s; } m[] = { { "screen", STR_WHY_SCREEN }, { "password", STR_WHY_PASSWORD },
-        { "codec", STR_WHY_CODEC }, { "encoder", STR_WHY_ENCODER }, { "hello", STR_WHY_HELLO } };
+    static const struct { const char *k; str_id s; } m[] = { { "screen", STR_why_screen }, { "password", STR_why_password },
+        { "codec", STR_why_codec }, { "encoder", STR_why_encoder }, { "hello", STR_why_hello } };
     if (!strcmp(why, "refused")) return "";   /* (the state says so already) */
     if (!strncmp(why, "capture: ", 9)) {   /* (allowed, but the capture failed: the system's words) */
         static char t[300];
-        yb_snprintf(t, sizeof t, S(STR_WHY_CAPTURE), why + 9);
+        SF(t, sizeof t, STR_why_capture, KIT_TS("why", why + 9));
         return t;
     }
     for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) if (!strcmp(why, m[i].k)) return S(m[i].s);
@@ -215,7 +215,7 @@ static void when_text(int64_t t, char *out, size_t cap) {
     localtime_r(&now, &b);
 #endif
     if (a.tm_year == b.tm_year && a.tm_yday == b.tm_yday) yb_snprintf(out, cap, "%02d:%02d", a.tm_hour, a.tm_min);
-    else if ((a.tm_year == b.tm_year && a.tm_yday + 1 == b.tm_yday)) yb_snprintf(out, cap, "%s", S(STR_YESTERDAY));
+    else if ((a.tm_year == b.tm_year && a.tm_yday + 1 == b.tm_yday)) yb_snprintf(out, cap, "%s", S(STR_yesterday));
     else yb_snprintf(out, cap, "%02d-%02d", a.tm_mon + 1, a.tm_mday);
 }
 
@@ -235,7 +235,7 @@ static void me_card(cui_ctx *ui) {
     const kit_palette *p = kit_pal();
     cui_column(ui, .width = CUI_FILL, .pad = 10, .gap = 2, .radius = 9, .bg = kit_c(p->group_bg), .border = 1, .border_color = kit_c(p->border)) {
         char title[200];
-        yb_snprintf(title, sizeof title, S(STR_ME_TITLE), A.name);
+        SF(title, sizeof title, STR_me_title, KIT_TS("name", A.name));
         cui_row(ui, .width = CUI_FILL, .gap = 6, .align = CUI_ALIGN_CENTER) {
             int dt = A.by_service || A.hosting ? 1 : A.host_err[0] ? 2 : 3;
             uv_mutex_lock(&A.prompt_lock);
@@ -256,7 +256,7 @@ static void me_card(cui_ctx *ui) {
             char nt[32];
             number_text(num, nt, sizeof nt);
             cui_gap(ui, 6);
-            kit_text(ui, online ? S(STR_NUMBER_LABEL) : S(STR_PLAT_OFFLINE), .tone = online ? KIT_TONE_DIM : KIT_TONE_WARNING, .small = true);
+            kit_text(ui, online ? S(STR_number_label) : S(STR_plat_offline), .tone = online ? KIT_TONE_DIM : KIT_TONE_WARNING, .small = true);
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER) {
                 cui_box(ui, .width = CUI_FILL, .clip = true) key_text(ui, "me-num", nt, 17);
                 char raw[24];
@@ -264,34 +264,34 @@ static void me_card(cui_ctx *ui) {
                 kit_copy_button(ui, "copy-num", raw);
             }
             cui_gap(ui, 4);
-            kit_text(ui, S(STR_CODE_LABEL), .tone = KIT_TONE_DIM, .small = true);
+            kit_text(ui, S(STR_code_label), .tone = KIT_TONE_DIM, .small = true);
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER) {
                 cui_box(ui, .width = CUI_FILL, .clip = true) key_text(ui, "me-code", code[0] ? code : "—", 17);
                 if (code[0]) kit_copy_button(ui, "copy-code", code);
-                if (kit_icon_button(ui, CUI_ICON_REFRESH_CW, S(STR_NEW_CODE))) app_code_renew();
+                if (kit_icon_button(ui, CUI_ICON_REFRESH_CW, S(STR_new_code))) app_code_renew();
             }
         } else if (on_platform) {
             cui_gap(ui, 4);
-            kit_text(ui, S(STR_GETTING_NUMBER), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
+            kit_text(ui, S(STR_getting_number), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
         } else if (A.hosting) {
             char addr[96];
             yb_snprintf(addr, sizeof addr, "%s:%d", A.ip[0] ? A.ip : "127.0.0.1", YR_DIRECT_PORT);
             cui_gap(ui, 6);
-            kit_text(ui, S(STR_ADDRESS), .tone = KIT_TONE_DIM, .small = true);
+            kit_text(ui, S(STR_address), .tone = KIT_TONE_DIM, .small = true);
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER) {
                 cui_box(ui, .width = CUI_FILL) kit_text(ui, addr, .mono = true, .nowrap = true);
                 kit_copy_button(ui, "copy-addr", addr);
             }
             cui_gap(ui, 4);
-            kit_text(ui, S(STR_KEY), .tone = KIT_TONE_DIM, .small = true);
+            kit_text(ui, S(STR_key), .tone = KIT_TONE_DIM, .small = true);
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER) {
                 cui_box(ui, .width = CUI_FILL, .clip = true) key_text(ui, "me-key", A.key, 17);
                 kit_copy_button(ui, "copy-key", A.key);
-                if (kit_icon_button(ui, CUI_ICON_REFRESH_CW, S(STR_NEW_KEY))) app_key_renew();
+                if (kit_icon_button(ui, CUI_ICON_REFRESH_CW, S(STR_new_key))) app_key_renew();
             }
         } else {
             cui_gap(ui, 4);
-            kit_text(ui, A.by_service ? S(STR_BY_SERVICE_SHORT) : A.host_err[0] ? A.host_err : S(STR_OFF_LINE),
+            kit_text(ui, A.by_service ? S(STR_by_service_short) : A.host_err[0] ? A.host_err : S(STR_off_line),
                      .tone = A.host_err[0] && !A.by_service ? KIT_TONE_WARNING : KIT_TONE_MUTED, .small = true, .fill = true);
         }
         cui_gap(ui, 6);
@@ -301,8 +301,8 @@ static void me_card(cui_ctx *ui) {
         int n = A.viewers;
         uv_mutex_unlock(&A.prompt_lock);
         char line[96];
-        if (n) yb_snprintf(line, sizeof line, S(STR_VIEWERS_N), n);
-        else yb_snprintf(line, sizeof line, "%s", S(STR_ME_SETTINGS));
+        if (n) SF(line, sizeof line, STR_viewers_n, KIT_TN("n", n));
+        else yb_snprintf(line, sizeof line, "%s", S(STR_me_settings));
         if (kit_nav_item(ui, "me-page", line, n ? CUI_ICON_EYE : CUI_ICON_SETTINGS, A.page == PAGE_ME)) A.page = PAGE_ME;
     }
 }
@@ -321,7 +321,7 @@ static void conn_row(cui_ctx *ui, int i) {
     if (c->v) yr_viewer_stats_get(c->v, &st);
     if (c->state == YR_VS_LIVE) {
         yb_snprintf(w.sub, sizeof w.sub, "%s · %d ms%s%s", path_text(st.path), st.rtt_ms > 0 ? st.rtt_ms : 0,
-                    i != A.front ? " · " : "", i != A.front ? S(STR_PAUSED) : "");
+                    i != A.front ? " · " : "", i != A.front ? S(STR_paused) : "");
         w.tone = st.path == YR_PATH_P2P ? 1 : 2;
     } else {
         const char *wt = why_text(c->why);
@@ -344,16 +344,16 @@ static void my_devices(cui_ctx *ui) {
     int shown = 0;
     for (int i = 0; i < n; i++) shown += d[i].number != me;
     if (!shown) return;
-    heading(ui, S(STR_MY_DEVICES), shown);
+    heading(ui, S(STR_my_devices), shown);
     for (int i = 0; i < n; i++) {   /* (at most 50: no virtual list needed) */
         if (d[i].number == me) continue;   /* (this computer itself) */
         row_paint w;
         memset(&w, 0, sizeof w);
         char nt[32], num[48];
         number_text(d[i].number, nt, sizeof nt);
-        yb_snprintf(num, sizeof num, S(STR_NUMBER_N), nt);
+        SF(num, sizeof num, STR_number_n, KIT_TS("number", nt));
         yb_snprintf(w.name, sizeof w.name, "%s", d[i].name[0] ? d[i].name : nt);
-        yb_snprintf(w.sub, sizeof w.sub, "%s · %s", num, d[i].online ? S(STR_ONLINE) : S(STR_OFFLINE));
+        yb_snprintf(w.sub, sizeof w.sub, "%s · %s", num, d[i].online ? S(STR_online) : S(STR_offline));
         w.icon = CUI_ICON_MONITOR;
         w.tone = d[i].online ? 1 : 3;
         char id[32];
@@ -377,19 +377,19 @@ static void sidebar(cui_ctx *ui) {
         cui_row(ui, .width = CUI_FILL, .height = CUI_PX(KIT_TOP_BAR), .align = CUI_ALIGN_CENTER) {
             cui_canvas_result r = cui_canvas(ui, "side-drag", CUI_FILL, CUI_FILL, NULL, NULL, 0);
             if (r.pressed) cui_app_drag_window(NULL);
-            if (kit_icon_button(ui, CUI_ICON_PANEL_LEFT, S(STR_HIDE_SIDEBAR))) A.sidebar = false;
+            if (kit_icon_button(ui, CUI_ICON_PANEL_LEFT, S(STR_hide_sidebar))) A.sidebar = false;
         }
         cui_scroll(ui, .id = "side-scroll", .width = CUI_FILL, .height = CUI_FILL, .fade_edges = true) {
             me_card(ui);
             cui_gap(ui, 8);
-            if (kit_nav_item(ui, "new-conn", S(STR_NEW_CONNECTION), CUI_ICON_PLUS, A.page == PAGE_HOME)) {
+            if (kit_nav_item(ui, "new-conn", S(STR_new_connection), CUI_ICON_PLUS, A.page == PAGE_HOME)) {
                 A.page = PAGE_HOME;
                 cui_request_component_focus(ui, cui_make_id(ui, "target"));
             }
             int n = 0;
             for (int i = 0; i < CONNS_MAX; i++) n += A.conns[i].used;
             if (n) {
-                heading(ui, S(STR_CONNECTED), n);
+                heading(ui, S(STR_connected), n);
                 for (int i = 0; i < CONNS_MAX; i++) if (A.conns[i].used) conn_row(ui, i);
             }
             my_devices(ui);
@@ -404,31 +404,31 @@ static void home_page(cui_ctx *ui) {
     cui_scroll(ui, .id = "home-scroll", .width = CUI_FILL, .height = CUI_FILL) {
         cui_column(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .pad_x = 24, .pad_top = 72, .pad_bottom = 32, .gap = 36) {
             cui_column(ui, .width = CUI_FILL, .max_width = FORM_W, .gap = 8) {
-                kit_title(ui, S(STR_CONNECT_TO));
-                kit_text(ui, S(STR_CONNECT_HINT), .tone = KIT_TONE_MUTED, .fill = true);
+                kit_title(ui, S(STR_connect_to));
+                kit_text(ui, S(STR_connect_hint), .tone = KIT_TONE_MUTED, .fill = true);
                 cui_gap(ui, 8);
                 int go = 0;
-                go |= kit_input(ui, "target", A.target, sizeof A.target, .placeholder = S(A.platform ? STR_HOST_FIELD2 : STR_HOST_FIELD),
+                go |= kit_input(ui, "target", A.target, sizeof A.target, .placeholder = S(A.platform ? STR_host_field2 : STR_host_field),
                                 .framed = true, .height = 34);
-                go |= kit_input(ui, "secret", A.secret, sizeof A.secret, .placeholder = S(A.platform ? STR_KEY_FIELD2 : STR_KEY_FIELD),
+                go |= kit_input(ui, "secret", A.secret, sizeof A.secret, .placeholder = S(A.platform ? STR_key_field2 : STR_key_field),
                                 .framed = true, .height = 34);
                 if (A.want_access) {
-                    go |= kit_input(ui, "access", A.access, sizeof A.access, .placeholder = S(STR_PW_FIELD), .framed = true, .height = 34,
+                    go |= kit_input(ui, "access", A.access, sizeof A.access, .placeholder = S(STR_pw_field), .framed = true, .height = 34,
                                     .password = true);
-                    kit_checkbox(ui, "remember-pw", S(STR_REMEMBER_PW), &A.remember);
-                } else if (kit_link(ui, "want-access", S(STR_HAS_PW))) {
+                    kit_checkbox(ui, "remember-pw", S(STR_remember_pw), &A.remember);
+                } else if (kit_link(ui, "want-access", S(STR_has_pw))) {
                     A.want_access = true;
                     cui_request_component_focus(ui, cui_make_id(ui, "access"));
                 }
                 cui_gap(ui, 4);
                 cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_END) {
-                    if (kit_button(ui, "connect", S(STR_CONNECT), KIT_BUTTON_PRIMARY, A.target[0] != 0)) go |= CUI_SUBMITTED;
+                    if (kit_button(ui, "connect", S(STR_connect), KIT_BUTTON_PRIMARY, A.target[0] != 0)) go |= CUI_SUBMITTED;
                 }
                 if ((go & CUI_SUBMITTED) && A.target[0]) app_connect();
             }
             if (A.recent.n) {
                 cui_column(ui, .width = CUI_FILL, .max_width = 720, .gap = 8) {
-                    kit_text(ui, S(STR_RECENT_TITLE), .tone = KIT_TONE_DIM, .small = true);
+                    kit_text(ui, S(STR_recent_title), .tone = KIT_TONE_DIM, .small = true);
                     int forget = -1;
                     cui_box(ui, .dir = CUI_GRID, .width = CUI_FILL, .min_column_width = 210, .gap = 10) {
                         for (int i = 0; i < A.recent.n; i++) {   /* (at most YR_RECENT_MAX: no virtual list needed) */
@@ -446,7 +446,7 @@ static void home_page(cui_ctx *ui) {
                                     .border_color = kit_c(p->border)) {
                                 if (row(ui, id, &w)) recent_pick(ui, i);
                                 yb_snprintf(id, sizeof id, "tile-menu-%d", i);
-                                kit_context_menu(ui, id) if (kit_menu_item(ui, S(STR_FORGET), .icon = CUI_ICON_X)) forget = i;
+                                kit_context_menu(ui, id) if (kit_menu_item(ui, S(STR_forget), .icon = CUI_ICON_X)) forget = i;
                             }
                         }
                     }
@@ -490,21 +490,21 @@ typedef struct { char k[40], v[72]; } detail_row;
 static int details(const conn_ui *c, const yr_viewer_stats *st, detail_row *d) {
     int n = 0;
 #define ROW(key, ...) do { yb_snprintf(d[n].k, sizeof d[n].k, "%s", S(key)); yb_snprintf(d[n].v, sizeof d[n].v, __VA_ARGS__); n++; } while (0)
-    ROW(STR_D_PATH, "%s", path_text_long(st->path));
-    ROW(STR_D_RTT, "%d ms", st->rtt_ms > 0 ? st->rtt_ms : 0);
-    ROW(STR_D_FPS, "%.0f fps", c->fps);
-    ROW(STR_D_RATE, "%.2f Mbit/s", c->mbps);
-    if (c->view.w && c->view.h) ROW(STR_D_PICTURE, "%d × %d", c->view.w, c->view.h);
-    ROW(STR_D_CODEC, "%s%s", c->codec == YR_CODEC_HEVC ? "HEVC" : c->codec == YR_CODEC_H264 ? "H.264" : "VP9",
+    ROW(STR_d_path, "%s", path_text_long(st->path));
+    ROW(STR_d_rtt, "%d ms", st->rtt_ms > 0 ? st->rtt_ms : 0);
+    ROW(STR_d_fps, "%.0f fps", c->fps);
+    ROW(STR_d_rate, "%.2f Mbit/s", c->mbps);
+    if (c->view.w && c->view.h) ROW(STR_d_picture, "%d × %d", c->view.w, c->view.h);
+    ROW(STR_d_codec, "%s%s", c->codec == YR_CODEC_HEVC ? "HEVC" : c->codec == YR_CODEC_H264 ? "H.264" : "VP9",
         c->chroma == YR_CHROMA_444 ? " 4:4:4" : " 4:2:0");
-    static const str_id qn[3] = { STR_Q_SMOOTH, STR_Q_SHARP, STR_Q_ORIGINAL };
+    static const str_id qn[3] = { STR_q_smooth, STR_q_sharp, STR_q_original };
     int q = c->v ? yr_viewer_mode_get(c->v) : 1;
-    ROW(STR_D_QUALITY, "%s", S(qn[q >= 0 && q <= 2 ? q : 1]));
-    ROW(STR_D_DECODE, "%.1f ms", st->decode_p50);
-    if (st->inputs_seen) ROW(STR_D_INPUT, "%.0f ms (%.0f ms max)", st->input_p50, st->input_max);
-    ROW(STR_D_LOSS, "%llu / %llu", (unsigned long long)st->losses_told, (unsigned long long)st->skipped);
+    ROW(STR_d_quality, "%s", S(qn[q >= 0 && q <= 2 ? q : 1]));
+    ROW(STR_d_decode, "%.1f ms", st->decode_p50);
+    if (st->inputs_seen) ROW(STR_d_input, "%.0f ms (%.0f ms max)", st->input_p50, st->input_max);
+    ROW(STR_d_loss, "%llu / %llu", (unsigned long long)st->losses_told, (unsigned long long)st->skipped);
     double tot = c->view.last_total_ms;   /* (capture -> decoded holds only on one clock, this computer's own) */
-    if (tot > 0 && tot < 2000) ROW(STR_D_TOTAL, "%.1f ms", tot);
+    if (tot > 0 && tot < 2000) ROW(STR_d_total, "%.1f ms", tot);
 #undef ROW
     return n;
 }
@@ -556,7 +556,7 @@ static void tab_name(const conn_ui *c, char *out, size_t cap) {
     uv_mutex_unlock(&A.prompt_lock);
     yr_display ds[YR_DISPLAYS_MAX];
     int cur = 0, nd = c->v && c->state == YR_VS_LIVE ? yr_viewer_displays(c->v, ds, YR_DISPLAYS_MAX, &cur) : 0;
-    if (nd > 0) yb_snprintf(out, cap, S(STR_TAB_NAME), name, (c->want_display >= 0 ? c->want_display : cur) + 1);
+    if (nd > 0) SF(out, cap, STR_tab_name, KIT_TS("name", name), KIT_TN("n", (c->want_display >= 0 ? c->want_display : cur) + 1));
     else yb_snprintf(out, cap, "%s", name);
 }
 
@@ -587,10 +587,10 @@ static int signal_bars(const yr_viewer_stats *st) {
 /* the tiers of the quality menu (T4): the rate at most each, 0 the path's own */
 typedef struct { str_id name, desc; uint32_t kbps; int mode; } tier_row;
 static const tier_row TIERS[] = {
-    { STR_T_AUTO, STR_T_AUTO_D, 0, YR_Q_SHARP },
-    { STR_T_ORIGINAL, STR_T_ORIGINAL_D, 0, YR_Q_ORIGINAL },
-    { STR_T_ULTRA, STR_T_ULTRA_D, 20000, YR_Q_SHARP },
-    { STR_T_HD, STR_T_HD_D, 8000, YR_Q_SHARP },
+    { STR_t_auto, STR_t_auto_d, 0, YR_Q_SHARP },
+    { STR_t_original, STR_t_original_d, 0, YR_Q_ORIGINAL },
+    { STR_t_ultra, STR_t_ultra_d, 20000, YR_Q_SHARP },
+    { STR_t_hd, STR_t_hd_d, 8000, YR_Q_SHARP },
 };
 static int tier_of(const yr_view_ask *a, int mode) {
     if (mode == YR_Q_ORIGINAL && !a->cap_kbps) return 1;
@@ -609,15 +609,15 @@ static void security_items(cui_ctx *ui, conn_ui *c) {
     unsigned feat = 0;
     yr_viewer_ask_get(c->v, &a, &feat);
     yr_view_ask was = a;
-    kit_setting_begin_ex(ui, "sec-mute", S(STR_SEC_MUTE),
-                         &(kit_setting_opts){ .description = feat & YR_FEAT_MUTE ? S(STR_SEC_MUTE_D) : S(STR_SEC_CANNOT) });
+    kit_setting_begin_ex(ui, "sec-mute", S(STR_sec_mute),
+                         &(kit_setting_opts){ .description = feat & YR_FEAT_MUTE ? S(STR_sec_mute_d) : S(STR_sec_cannot) });
     if (feat & YR_FEAT_MUTE) { if (kit_switch(ui, "sec-mute-sw", a.mute)) a.mute = !a.mute; }
     kit_setting_end(ui);
-    kit_setting_begin_ex(ui, "sec-lock", S(STR_SEC_LOCK),
-                         &(kit_setting_opts){ .description = feat & YR_FEAT_LOCK ? S(STR_SEC_LOCK_D) : S(STR_SEC_CANNOT) });
+    kit_setting_begin_ex(ui, "sec-lock", S(STR_sec_lock),
+                         &(kit_setting_opts){ .description = feat & YR_FEAT_LOCK ? S(STR_sec_lock_d) : S(STR_sec_cannot) });
     if (feat & YR_FEAT_LOCK) { if (kit_switch(ui, "sec-lock-sw", a.lock)) a.lock = !a.lock; }
     kit_setting_end(ui);
-    kit_setting_begin_ex(ui, "sec-privacy", S(STR_SEC_PRIVACY), &(kit_setting_opts){ .description = S(STR_SEC_PRIVACY_D) });
+    kit_setting_begin_ex(ui, "sec-privacy", S(STR_sec_privacy), &(kit_setting_opts){ .description = S(STR_sec_privacy_d) });
     kit_setting_end(ui);
     if (memcmp(&a, &was, sizeof a)) yr_viewer_ask(c->v, &a);
 }
@@ -629,10 +629,10 @@ static void cc_displays(cui_ctx *ui, conn_ui *c) {
     int cur = 0, nd = c->v ? yr_viewer_displays(c->v, ds, YR_DISPLAYS_MAX, &cur) : 0;
     for (int i = 0; i < nd; i++) {
         char item[96];
-        yb_snprintf(item, sizeof item, S(STR_DISPLAY_ITEM), i + 1, (unsigned)ds[i].w, (unsigned)ds[i].h, ds[i].main ? S(STR_DISPLAY_MAIN) : "");
+        SF(item, sizeof item, STR_display_item, KIT_TN("n", i + 1), KIT_TN("width", ds[i].w), KIT_TN("height", ds[i].h), KIT_TS("main", ds[i].main ? S(STR_display_main) : ""));
         if (kit_menu_item(ui, item, .checked = i == cur, .icon = CUI_ICON_MONITOR) && i != cur) yr_viewer_display(c->v, i);
     }
-    if (nd > 1 && kit_menu_item(ui, S(STR_CC_NEXT_DISPLAY), .shortcut = "⌥⌘N")) yr_viewer_display(c->v, (cur + 1) % nd);
+    if (nd > 1 && kit_menu_item(ui, S(STR_cc_next_display), .shortcut = "⌥⌘N")) yr_viewer_display(c->v, (cur + 1) % nd);
 }
 
 static void cc_quality(cui_ctx *ui, int i) {
@@ -649,17 +649,17 @@ static void cc_quality(cui_ctx *ui, int i) {
         }
     static float custom = 12;   /* (Mbit/s: the custom tier's) */
     char cd[48];
-    yb_snprintf(cd, sizeof cd, S(STR_T_CUSTOM_D), (int)custom);
-    if (kit_menu_item(ui, S(STR_T_CUSTOM), .checked = t == (int)YR_COUNT(TIERS), .shortcut = cd)) a.cap_kbps = (uint32_t)custom * 1000;
+    SF(cd, sizeof cd, STR_t_custom_d, KIT_TN("mbps", (int)custom));
+    if (kit_menu_item(ui, S(STR_t_custom), .checked = t == (int)YR_COUNT(TIERS), .shortcut = cd)) a.cap_kbps = (uint32_t)custom * 1000;
     if (t == (int)YR_COUNT(TIERS)) {   /* (custom: its rate on a slider, 1..50 Mbit/s) */
         cui_row(ui, .width = CUI_FILL, .pad_x = 10) {
             if (cui_slider_ex(ui, "custom-rate", &custom, 1, 50, &(cui_slider_opts){ .step = 1, .width = CUI_FILL }) && t == (int)YR_COUNT(TIERS))
                 a.cap_kbps = (uint32_t)custom * 1000;
         }
     }
-    kit_text(ui, S(STR_T_NOTE), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
+    kit_text(ui, S(STR_t_note), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
     kit_menu_separator(ui);
-    kit_text(ui, S(STR_CC_FPS), .tone = KIT_TONE_DIM, .small = true);
+    kit_text(ui, S(STR_cc_fps), .tone = KIT_TONE_DIM, .small = true);
     static const uint16_t fpss[2] = { 60, 30 };
     for (int k = 0; k < 2; k++) {
         char f[16];
@@ -667,14 +667,14 @@ static void cc_quality(cui_ctx *ui, int i) {
         if (kit_menu_item(ui, f, .checked = (a.fps ? a.fps : 60) == fpss[k])) a.fps = fpss[k] == 60 ? 0 : fpss[k];
     }
     kit_menu_separator(ui);
-    kit_text(ui, S(STR_CC_COLOR), .tone = KIT_TONE_DIM, .small = true);
+    kit_text(ui, S(STR_cc_color), .tone = KIT_TONE_DIM, .small = true);
     bool can444 = (feat & YR_FEAT_444) != 0;
-    if (kit_menu_item(ui, S(STR_C_NORMAL), .checked = a.chroma != YR_VIEW_CH_444)) a.chroma = YR_VIEW_CH_420;
-    if (kit_menu_item(ui, S(STR_C_TRUE), .checked = a.chroma == YR_VIEW_CH_444, .disabled = !can444,
-                      .shortcut = can444 ? NULL : S(STR_C_TRUE_NO)))
+    if (kit_menu_item(ui, S(STR_c_normal), .checked = a.chroma != YR_VIEW_CH_444)) a.chroma = YR_VIEW_CH_420;
+    if (kit_menu_item(ui, S(STR_c_true), .checked = a.chroma == YR_VIEW_CH_444, .disabled = !can444,
+                      .shortcut = can444 ? NULL : S(STR_c_true_no)))
         a.chroma = YR_VIEW_CH_444;
     kit_menu_separator(ui);
-    if (kit_menu_item(ui, S(STR_CC_RELAY), .checked = c->relayed, .shortcut = S(STR_CC_RELAY_D))) app_conn_reopen(i, !c->relayed);
+    if (kit_menu_item(ui, S(STR_cc_relay), .checked = c->relayed, .shortcut = S(STR_cc_relay_d))) app_conn_reopen(i, !c->relayed);
     if (c->v && memcmp(&a, &was, sizeof a)) yr_viewer_ask(c->v, &a);
 }
 
@@ -682,18 +682,18 @@ static void cc_tools(cui_ctx *ui, conn_ui *c) {
     unsigned feat = 0;
     yr_view_ask a;
     yr_viewer_ask_get(c->v, &a, &feat);
-    if (kit_menu_item(ui, S(STR_SAS), .icon = CUI_ICON_KEYBOARD, .disabled = !(feat & YR_FEAT_SAS) || !c->view.control)) yr_viewer_sas(c->v);
-    if (kit_menu_item(ui, S(STR_CLIP_SYNC), .icon = CUI_ICON_CLIPBOARD, .checked = A.clip_on)) A.clip_on = !A.clip_on;
-    if (kit_menu_item(ui, S(STR_SEND_FILE), .icon = CUI_ICON_UPLOAD)) {
+    if (kit_menu_item(ui, S(STR_sas), .icon = CUI_ICON_KEYBOARD, .disabled = !(feat & YR_FEAT_SAS) || !c->view.control)) yr_viewer_sas(c->v);
+    if (kit_menu_item(ui, S(STR_clip_sync), .icon = CUI_ICON_CLIPBOARD, .checked = A.clip_on)) A.clip_on = !A.clip_on;
+    if (kit_menu_item(ui, S(STR_send_file), .icon = CUI_ICON_UPLOAD)) {
         char path[1100];
-        if (cui_app_file_dialog(A.app, &(cui_file_dialog_opts){ .kind = CUI_FILE_OPEN, .title = S(STR_CHOOSE_FILE) }, path, sizeof path))
+        if (cui_app_file_dialog(A.app, &(cui_file_dialog_opts){ .kind = CUI_FILE_OPEN, .title = S(STR_choose_file) }, path, sizeof path))
             yr_viewer_send_file(c->v, path);
     }
     if (c->view.control) {
-        if (kit_menu_item(ui, S(STR_VIEW_ONLY), .checked = c->view.view_only)) c->view.view_only = true;
-        if (kit_menu_item(ui, S(STR_CONTROL), .checked = !c->view.view_only)) c->view.view_only = false;
-        static const str_id kn[YR_KM_PRESETS] = { STR_KM_PHYSICAL, STR_KM_AUTO, STR_KM_CTRL_CMD, STR_KM_ALT_CMD };
-        static const str_id kd[YR_KM_PRESETS] = { STR_KM_PHYSICAL_D, STR_KM_AUTO_D, STR_KM_CTRL_CMD_D, STR_KM_ALT_CMD_D };
+        if (kit_menu_item(ui, S(STR_view_only), .checked = c->view.view_only)) c->view.view_only = true;
+        if (kit_menu_item(ui, S(STR_control), .checked = !c->view.view_only)) c->view.view_only = false;
+        static const str_id kn[YR_KM_PRESETS] = { STR_km_physical, STR_km_auto, STR_km_ctrl_cmd, STR_km_alt_cmd };
+        static const str_id kd[YR_KM_PRESETS] = { STR_km_physical_d, STR_km_auto_d, STR_km_ctrl_cmd_d, STR_km_alt_cmd_d };
         int p = A.keymap.preset < YR_KM_PRESETS ? A.keymap.preset : 0;
         kit_menu_separator(ui);
         for (int i = 0; i < YR_KM_PRESETS; i++)
@@ -708,7 +708,7 @@ static void cc_tools(cui_ctx *ui, conn_ui *c) {
 static void control_center(cui_ctx *ui, int i, cui_rect anchor) {
     conn_ui *c = &A.conns[i];
     static int kind = CC_QUALITY;
-    static const str_id kn[CC_COUNT] = { STR_CC_DISPLAYS, STR_CC_QUALITY, STR_CC_WINDOW, STR_CC_SOUND, STR_CC_SECURITY, STR_CC_TOOLS };
+    static const str_id kn[CC_COUNT] = { STR_cc_displays, STR_cc_quality, STR_cc_window, STR_cc_sound, STR_cc_security, STR_cc_tools };
     static const char *const ki[CC_COUNT] = { CUI_ICON_MONITOR, CUI_ICON_SPARKLES, CUI_ICON_MAXIMIZE_2, CUI_ICON_VOLUME_2, CUI_ICON_SHIELD, CUI_ICON_SETTINGS };
     kit_popover(ui, "cc", .anchor = anchor, .width = 520, .pad = 8, .max_height = 560) {
         cui_row(ui, .width = CUI_FILL, .gap = 8, .align = CUI_ALIGN_START) {
@@ -721,7 +721,7 @@ static void control_center(cui_ctx *ui, int i, cui_rect anchor) {
                 cui_gap(ui, 8);
                 static int test_cc;   /* (tests: YREMOTE_TEST_CC=N: that kind shown, for its screenshot) */
                 if (getenv("YREMOTE_TEST_CC") && !test_cc++) kind = atoi(getenv("YREMOTE_TEST_CC"));
-                if (kit_button(ui, "cc-disconnect", S(STR_DISCONNECT), KIT_BUTTON_DANGER, true)) {
+                if (kit_button(ui, "cc-disconnect", S(STR_disconnect), KIT_BUTTON_DANGER, true)) {
                     cui_popover_close(ui, "cc");
                     app_conn_close_later(i);
                 }
@@ -733,15 +733,15 @@ static void control_center(cui_ctx *ui, int i, cui_rect anchor) {
                 else if (kind == CC_DISPLAYS) cc_displays(ui, c);
                 else if (kind == CC_QUALITY) cc_quality(ui, i);
                 else if (kind == CC_WINDOW) {
-                    if (kit_menu_item(ui, S(STR_FIT), .checked = c->view.fit)) c->view.fit = true;
-                    if (kit_menu_item(ui, S(STR_ACTUAL), .checked = !c->view.fit)) c->view.fit = false;
-                    if (kit_menu_item(ui, S(STR_FULLSCREEN), .checked = cui_app_is_fullscreen(A.app), .icon = CUI_ICON_MAXIMIZE_2))
+                    if (kit_menu_item(ui, S(STR_fit), .checked = c->view.fit)) c->view.fit = true;
+                    if (kit_menu_item(ui, S(STR_actual), .checked = !c->view.fit)) c->view.fit = false;
+                    if (kit_menu_item(ui, S(STR_fullscreen), .checked = cui_app_is_fullscreen(A.app), .icon = CUI_ICON_MAXIMIZE_2))
                         cui_app_toggle_fullscreen(A.app);
                 } else if (kind == CC_SOUND) {
                     bool on = c->volume > 0;
-                    if (kit_menu_item(ui, S(STR_SOUND_ON), .checked = on, .icon = CUI_ICON_VOLUME_2)) c->volume = on ? 0 : 1;
+                    if (kit_menu_item(ui, S(STR_sound_on), .checked = on, .icon = CUI_ICON_VOLUME_2)) c->volume = on ? 0 : 1;
                     if (c->volume > 0) {
-                        kit_text(ui, S(STR_VOLUME), .tone = KIT_TONE_DIM, .small = true);
+                        kit_text(ui, S(STR_volume), .tone = KIT_TONE_DIM, .small = true);
                         float vol = c->volume * 100;
                         cui_row(ui, .width = CUI_FILL, .pad_x = 10)
                             if (cui_slider_ex(ui, "volume", &vol, 0, 100, &(cui_slider_opts){ .step = 1, .width = CUI_FILL })) c->volume = vol / 100;
@@ -772,7 +772,7 @@ static void tabbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w) 
 #ifdef __APPLE__
             cui_gap(ui, 68);   /* (the window's buttons, over this card while the sidebar is away) */
 #endif
-            if (kit_icon_button(ui, CUI_ICON_PANEL_LEFT, S(STR_SHOW_SIDEBAR))) A.sidebar = true;
+            if (kit_icon_button(ui, CUI_ICON_PANEL_LEFT, S(STR_show_sidebar))) A.sidebar = true;
         }
         float room = w - 260, used = 0;
         cui_vec2 m = cui_mouse_pos(ui);
@@ -800,20 +800,20 @@ static void tabbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w) 
             last[i] = r.rect;
             if (r.clicked && on_close) app_conn_close_later(i);
             else if (r.clicked) { app_front_set(i); A.page = PAGE_CONN; }
-            if (in) kit_tooltip(ui, S(STR_TAB_CLOSE), 0);
+            if (in) kit_tooltip(ui, S(STR_tab_close), 0);
         }
         /* +: the other displays of the one in front, each in a tab of its own, or another computer */
-        kit_dropdown(ui, "tab-add", .icon = CUI_ICON_PLUS, .tip = S(STR_TAB_ADD), .width = 280) {
+        kit_dropdown(ui, "tab-add", .icon = CUI_ICON_PLUS, .tip = S(STR_tab_add), .width = 280) {
             yr_display ds[YR_DISPLAYS_MAX];
             int cur = 0, nd = c->v && c->state == YR_VS_LIVE ? yr_viewer_displays(c->v, ds, YR_DISPLAYS_MAX, &cur) : 0;
             for (int d = 0; d < nd; d++) {
                 if (d == cur) continue;
                 char item[96];
-                yb_snprintf(item, sizeof item, S(STR_TAB_ADD_DISPLAY), d + 1, (unsigned)ds[d].w, (unsigned)ds[d].h);
+                SF(item, sizeof item, STR_tab_add_display, KIT_TN("n", d + 1), KIT_TN("width", ds[d].w), KIT_TN("height", ds[d].h));
                 if (kit_menu_item(ui, item, .icon = CUI_ICON_MONITOR)) app_conn_add_display(A.front, d);
             }
             if (nd > 1) kit_menu_separator(ui);
-            if (kit_menu_item(ui, S(STR_TAB_ADD_DEVICE), .icon = CUI_ICON_PLUS)) {
+            if (kit_menu_item(ui, S(STR_tab_add_device), .icon = CUI_ICON_PLUS)) {
                 A.page = PAGE_HOME;
                 cui_request_component_focus(ui, cui_make_id(ui, "target"));
             }
@@ -850,7 +850,7 @@ static void tabbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w) 
                             kit_text(ui, rows[k].v, .mono = true, .small = true, .nowrap = true);
                         }
                     cui_gap(ui, 4);
-                    kit_text(ui, A.stats_corner ? S(STR_D_HINT_OFF) : S(STR_D_HINT_ON), .tone = KIT_TONE_MUTED, .small = true);
+                    kit_text(ui, A.stats_corner ? S(STR_d_hint_off) : S(STR_d_hint_on), .tone = KIT_TONE_MUTED, .small = true);
                 }
             }
         }
@@ -860,19 +860,19 @@ static void tabbar(cui_ctx *ui, conn_ui *c, const yr_viewer_stats *st, float w) 
             unsigned feat = 0;
             yr_viewer_ask_get(c->v, &a, &feat);
             bool ok = secure_now(&a, feat);
-            cui_canvas_result sh = chip(ui, "sec-chip", ok ? S(STR_SEC_OK) : S(STR_SEC_ATTN), ok ? 1 : 2, 140);
+            cui_canvas_result sh = chip(ui, "sec-chip", ok ? S(STR_sec_ok) : S(STR_sec_attn), ok ? 1 : 2, 140);
             if (sh.clicked) cui_popover_toggle(ui, "sec-card");
             static int test_sec;   /* (tests: YREMOTE_TEST_SECURITY: the card open, for its screenshot) */
             if (getenv("YREMOTE_TEST_SECURITY") && test_sec++ == 40) cui_popover_open(ui, "sec-card");
             kit_popover(ui, "sec-card", .anchor = sh.rect, .width = 360, .pad = 12) {
-                kit_text(ui, S(STR_CC_SECURITY), .medium = true);
+                kit_text(ui, S(STR_cc_security), .medium = true);
                 cui_gap(ui, 6);
                 security_items(ui, c);
             }
         }
         /* the control center (T3): every function of the connection */
         cui_canvas_result ccr = { 0 };
-        if (kit_icon_button(ui, CUI_ICON_MENU, S(STR_CC))) cui_popover_toggle(ui, "cc");
+        if (kit_icon_button(ui, CUI_ICON_MENU, S(STR_cc))) cui_popover_toggle(ui, "cc");
         ccr.rect = cui_last_rect(ui);
         static int test_cc_open;   /* (tests: YREMOTE_TEST_CC=N: the control center open on that kind) */
         if (getenv("YREMOTE_TEST_CC") && c->state == YR_VS_LIVE && test_cc_open++ == 50) cui_popover_open(ui, "cc");
@@ -945,12 +945,12 @@ static void conn_page(cui_ctx *ui, float w, float h) {
         }
         if (c->state != YR_VS_LIVE) {   /* (connecting, asking, reconnecting, ended: a card over the last picture) */
             cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_CENTER) {
-                const char *sub = c->state == YR_VS_CONNECTING ? (c->was_live ? S(STR_RECONNECT_BODY) : S(STR_CONNECTING_BODY)) : why_text(c->why);
+                const char *sub = c->state == YR_VS_CONNECTING ? (c->was_live ? S(STR_reconnect_body) : S(STR_connecting_body)) : why_text(c->why);
                 over_card(ui, state_text(c), sub, -1, 1);
                 if (c->state == YR_VS_CLOSED || c->state == YR_VS_REFUSED) {
                     cui_gap(ui, 10);
                     cui_row(ui, .gap = 8) {
-                        if (kit_button(ui, "again", S(STR_TRY_AGAIN), KIT_BUTTON_PRIMARY, true)) {
+                        if (kit_button(ui, "again", S(STR_try_again), KIT_BUTTON_PRIMARY, true)) {
                             yb_snprintf(A.target, sizeof A.target, "%s", c->target);
                             app_conn_close_later(A.front);
                             A.page = PAGE_HOME;
@@ -972,7 +972,7 @@ static void conn_page(cui_ctx *ui, float w, float h) {
                 uv_mutex_lock(&A.prompt_lock);
                 yb_snprintf(nm, sizeof nm, "%s", c->name);
                 uv_mutex_unlock(&A.prompt_lock);
-                yb_snprintf(t, sizeof t, S(STR_KEYS_REMOTE), nm, keys);
+                SF(t, sizeof t, STR_keys_remote, KIT_TS("name", nm), KIT_TS("keys", keys));
                 cui_row(ui, .pad_x = 12, .pad_y = 6, .radius = 14, .bg = CUI_RGBA(0x16181dd8), .opacity = hint_k)
                     cui_text(ui, t, .color = CUI_RGBA(0xe6e8ecff), .size = KIT_FONT_SMALL);
             }
@@ -1009,15 +1009,15 @@ static const char *admin_text(unsigned mask, char *buf, size_t cap) {
     char err[200];
     yb_snprintf(err, sizeof err, "%s", A.W.admin_err);
     uv_mutex_unlock(&A.prompt_lock);
-    if ((unsigned)run & mask || want & mask) return S(STR_SVC_WORKING);
+    if ((unsigned)run & mask || want & mask) return S(STR_svc_working);
     if (!((unsigned)last & mask) || end < 0) return NULL;
-    if (end == 1) return S(STR_SVC_CANCELED);
+    if (end == 1) return S(STR_svc_canceled);
     if (end == 2) {
-        if (err[0] == '#') yb_snprintf(buf, cap, S(STR_SVC_FAILED_CODE), atoi(err + 1));
-        else yb_snprintf(buf, cap, S(STR_SVC_FAILED), err);
+        if (err[0] == '#') SF(buf, cap, STR_svc_failed_code, KIT_TN("code", atoi(err + 1)));
+        else SF(buf, cap, STR_svc_failed, KIT_TS("why", err));
         return buf;
     }
-    return last == ADMIN_INSTALL ? S(STR_SVC_DONE_INSTALL) : last == ADMIN_UNINSTALL ? S(STR_SVC_DONE_UNINSTALL) : S(STR_SVC_SYNCED);
+    return last == ADMIN_INSTALL ? S(STR_svc_done_install) : last == ADMIN_UNINSTALL ? S(STR_svc_done_uninstall) : S(STR_svc_synced);
 }
 
 /* under a section whose setting goes to the service too: what the last run for it did, else that it will ask */
@@ -1025,7 +1025,7 @@ static void admin_note(cui_ctx *ui, unsigned job) {
     char buf[300];
     const char *t = admin_text(job, buf, sizeof buf);
     if (t) kit_section_note(ui, t);
-    else if (A.by_service) kit_section_note(ui, S(STR_SVC_ADMIN_NOTE));
+    else if (A.by_service) kit_section_note(ui, S(STR_svc_admin_note));
 }
 
 /* macOS: run from where Gatekeeper put it (App Translocation) or from the disk image: a service there would point at a
@@ -1063,28 +1063,28 @@ static void me_page(cui_ctx *ui) {
         cui_column(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .pad_x = 24, .pad_top = 40, .pad_bottom = 32) {
             cui_column(ui, .width = CUI_FILL, .max_width = PAGE_W, .gap = 16) {
                 cui_column(ui, .width = CUI_FILL, .gap = 4) {
-                    kit_title(ui, S(STR_THIS_COMPUTER));
-                    kit_text(ui, S(STR_ME_SUB), .tone = KIT_TONE_MUTED, .fill = true);
+                    kit_title(ui, S(STR_this_computer));
+                    kit_text(ui, S(STR_me_sub), .tone = KIT_TONE_MUTED, .fill = true);
                 }
                 uv_mutex_lock(&A.prompt_lock);
                 int n = A.viewers;
                 char fl[200];
                 yb_snprintf(fl, sizeof fl, "%s", A.host_file);
                 uv_mutex_unlock(&A.prompt_lock);
-                kit_section(ui, S(STR_SEC_NOW)) {
-                    if (!n) kit_setting_empty(ui, S(STR_NO_VIEWERS_ROW));
+                kit_section(ui, S(STR_sec_now)) {
+                    if (!n) kit_setting_empty(ui, S(STR_no_viewers_row));
                     else {
                         char line[96];
-                        yb_snprintf(line, sizeof line, S(STR_VIEWERS_N), n);
-                        kit_setting_begin_ex(ui, "viewers", line, &(kit_setting_opts){ .description = fl[0] ? fl : S(STR_FILE_FROM_HERE) });
-                        if (kit_button(ui, "drop-all", S(STR_DISCONNECT_ALL), KIT_BUTTON_DANGER, A.hosting)) {
+                        SF(line, sizeof line, STR_viewers_n, KIT_TN("n", n));
+                        kit_setting_begin_ex(ui, "viewers", line, &(kit_setting_opts){ .description = fl[0] ? fl : S(STR_file_from_here) });
+                        if (kit_button(ui, "drop-all", S(STR_disconnect_all), KIT_BUTTON_DANGER, A.hosting)) {
                             app_hosting_set(false);
                             app_hosting_set(true);
                         }
                         kit_setting_end(ui);
                     }
                 }
-                kit_section(ui, S(STR_SEC_PLATFORM)) {   /* (plans/08 Y1) */
+                kit_section(ui, S(STR_sec_platform)) {   /* (plans/08 Y1) */
                     uv_mutex_lock(&A.prompt_lock);
                     bool fetching = A.W.fetching || A.W.fetch;
                     char ferr[200];
@@ -1095,23 +1095,23 @@ static void me_page(cui_ctx *ui) {
                         char desc[300];
                         char nt[32] = "";
                         if (pnum) number_text(pnum, nt, sizeof nt);
-                        yb_snprintf(desc, sizeof desc, "%s%s%s", S(STR_PLAT_DESC), nt[0] ? " · " : "", nt);
+                        yb_snprintf(desc, sizeof desc, "%s%s%s", S(STR_plat_desc), nt[0] ? " · " : "", nt);
                         kit_setting_begin_ex(ui, "plat", A.plat_name, &(kit_setting_opts){ .description = desc });
-                        if (kit_button(ui, "plat-remove", S(STR_REMOVE), KIT_BUTTON_GHOST, !admin_busy())) app_platform_clear();
+                        if (kit_button(ui, "plat-remove", S(STR_remove), KIT_BUTTON_GHOST, !admin_busy())) app_platform_clear();
                         kit_setting_end(ui);
                     } else {
                         static char addr[256];
-                        kit_setting_begin_ex(ui, "plat", S(STR_PLAT_LABEL), &(kit_setting_opts){ .description = fetching ? S(STR_FETCHING) : ferr[0] ? ferr : S(STR_PLAT_DESC) });
+                        kit_setting_begin_ex(ui, "plat", S(STR_plat_label), &(kit_setting_opts){ .description = fetching ? S(STR_fetching) : ferr[0] ? ferr : S(STR_plat_desc) });
                         cui_box(ui, .width = CUI_PX(220)) {
-                            int r = kit_input(ui, "plat-addr", addr, sizeof addr, .placeholder = S(STR_PLAT_ADDR_FIELD), .framed = true);
+                            int r = kit_input(ui, "plat-addr", addr, sizeof addr, .placeholder = S(STR_plat_addr_field), .framed = true);
                             if ((r & CUI_SUBMITTED) && addr[0] && !fetching) app_platform_fetch(addr);
                         }
-                        if (kit_button(ui, "plat-use", S(STR_USE), KIT_BUTTON_PRIMARY, addr[0] && !fetching)) app_platform_fetch(addr);
+                        if (kit_button(ui, "plat-use", S(STR_use), KIT_BUTTON_PRIMARY, addr[0] && !fetching)) app_platform_fetch(addr);
                         kit_setting_end(ui);
                     }
                     admin_note(ui, ADMIN_PLATFORM);
                 }
-                if (A.platform) kit_section(ui, S(STR_SEC_ACCOUNT)) {   /* (plans/08 Y3) */
+                if (A.platform) kit_section(ui, S(STR_sec_account)) {   /* (plans/08 Y3) */
                     uv_mutex_lock(&A.prompt_lock);
                     uint64_t acct = A.W.acct, owner = A.W.account;
                     bool busy = A.W.logging_in;
@@ -1122,11 +1122,11 @@ static void me_page(cui_ctx *ui) {
                     static char user[128], pass[128];
                     if (acct) {
                         char who[200], fallback[64];
-                        yb_snprintf(fallback, sizeof fallback, S(STR_ACCOUNT_N), (unsigned long long)acct);
-                        yb_snprintf(who, sizeof who, S(STR_LOGGED_IN_AS), lname[0] ? lname : fallback);
+                        { char an[24]; yb_snprintf(an, sizeof an, "%llu", (unsigned long long)acct); SF(fallback, sizeof fallback, STR_account_n, KIT_TS("account", an)); }
+                        SF(who, sizeof who, STR_logged_in_as, KIT_TS("who", lname[0] ? lname : fallback));
                         bool here = (A.by_service || (A.hosting && A.plat_has_cred));
-                        kit_setting_begin_ex(ui, "acct", who, &(kit_setting_opts){ .description = !here ? NULL : owner == acct ? S(STR_THIS_IN_ACCOUNT) : S(STR_THIS_NOT_IN_ACCOUNT) });
-                        if (kit_button(ui, "logout", S(STR_LOGOUT), KIT_BUTTON_GHOST, true)) app_logout();
+                        kit_setting_begin_ex(ui, "acct", who, &(kit_setting_opts){ .description = !here ? NULL : owner == acct ? S(STR_this_in_account) : S(STR_this_not_in_account) });
+                        if (kit_button(ui, "logout", S(STR_logout), KIT_BUTTON_GHOST, true)) app_logout();
                         kit_setting_end(ui);
                     }
                     uv_mutex_lock(&A.prompt_lock);
@@ -1138,71 +1138,71 @@ static void me_page(cui_ctx *ui) {
                     static bool pw_form;
                     if (!acct) {
                         char wait[160];
-                        yb_snprintf(wait, sizeof wait, S(STR_LINK_WAITING), lcode);
-                        kit_setting_begin_ex(ui, "link", S(STR_LOGIN_LABEL), &(kit_setting_opts){ .description = lcode[0] ? wait : busy ? S(STR_LOGGING_IN) : lerr[0] ? lerr : S(STR_LOGIN_DESC) });
-                        if (lurl[0] && kit_button(ui, "link-again", S(STR_LINK_OPEN_AGAIN), KIT_BUTTON_GHOST, true)) cui_app_open_url(lurl);
-                        if (!lcode[0] && kit_button(ui, "link-go", S(STR_LINK_LOGIN), KIT_BUTTON_PRIMARY, !linking && !busy)) app_link_login();
+                        SF(wait, sizeof wait, STR_link_waiting, KIT_TS("code", lcode));
+                        kit_setting_begin_ex(ui, "link", S(STR_login_label), &(kit_setting_opts){ .description = lcode[0] ? wait : busy ? S(STR_logging_in) : lerr[0] ? lerr : S(STR_login_desc) });
+                        if (lurl[0] && kit_button(ui, "link-again", S(STR_link_open_again), KIT_BUTTON_GHOST, true)) cui_app_open_url(lurl);
+                        if (!lcode[0] && kit_button(ui, "link-go", S(STR_link_login), KIT_BUTTON_PRIMARY, !linking && !busy)) app_link_login();
                         kit_setting_end(ui);
                         if (!pw_form) {
-                            if (kit_link(ui, "pw-login-show", S(STR_PW_LOGIN))) pw_form = true;
+                            if (kit_link(ui, "pw-login-show", S(STR_pw_login))) pw_form = true;
                         }
                     }
                     if (pw_form && !acct) {
-                        kit_setting_begin_ex(ui, "login", S(STR_PW_LOGIN), &(kit_setting_opts){ .description = busy ? S(STR_LOGGING_IN) : lerr[0] ? lerr : NULL });
+                        kit_setting_begin_ex(ui, "login", S(STR_pw_login), &(kit_setting_opts){ .description = busy ? S(STR_logging_in) : lerr[0] ? lerr : NULL });
                         int go = 0;
                         cui_column(ui, .width = CUI_PX(200), .gap = 6) {
-                            go |= kit_input(ui, "login-user", user, sizeof user, .placeholder = S(STR_LOGIN_FIELD), .framed = true);
-                            go |= kit_input(ui, "login-pass", pass, sizeof pass, .placeholder = S(STR_PASSWORD_FIELD), .framed = true, .password = true);
+                            go |= kit_input(ui, "login-user", user, sizeof user, .placeholder = S(STR_login_field), .framed = true);
+                            go |= kit_input(ui, "login-pass", pass, sizeof pass, .placeholder = S(STR_password_field), .framed = true, .password = true);
                         }
-                        if (kit_button(ui, "login-go", S(STR_LOGIN), KIT_BUTTON_PRIMARY, user[0] && pass[0] && !busy)) go |= CUI_SUBMITTED;
+                        if (kit_button(ui, "login-go", S(STR_login), KIT_BUTTON_PRIMARY, user[0] && pass[0] && !busy)) go |= CUI_SUBMITTED;
                         if ((go & CUI_SUBMITTED) && user[0] && pass[0] && !busy) { app_login(user, pass); memset(pass, 0, sizeof pass); }
                         kit_setting_end(ui);
                     }
                 }
-                kit_section(ui, S(STR_SEC_ACCEPT)) {
-                    if (A.by_service) kit_section_note(ui, S(STR_BY_SERVICE));
+                kit_section(ui, S(STR_sec_accept)) {
+                    if (A.by_service) kit_section_note(ui, S(STR_by_service));
                     else {
-                        kit_setting_begin_ex(ui, "hosting", S(STR_HOSTING), &(kit_setting_opts){ .description = A.host_err[0] ? A.host_err : S(STR_HOSTING_DESC) });
+                        kit_setting_begin_ex(ui, "hosting", S(STR_hosting), &(kit_setting_opts){ .description = A.host_err[0] ? A.host_err : S(STR_hosting_desc) });
                         if (kit_switch(ui, "hosting-sw", A.hosting)) app_hosting_set(!A.hosting);
                         kit_setting_end(ui);
                     }
                     if (A.hosting) {
                         char addr[96];
                         yb_snprintf(addr, sizeof addr, "%s:%d", A.ip[0] ? A.ip : "127.0.0.1", YR_DIRECT_PORT);
-                        kit_setting_begin_ex(ui, "address", A.plat_has_cred ? S(STR_DIRECT_LABEL) : S(STR_ADDRESS), &(kit_setting_opts){ .description = S(STR_ADDRESS_DESC) });
+                        kit_setting_begin_ex(ui, "address", A.plat_has_cred ? S(STR_direct_label) : S(STR_address), &(kit_setting_opts){ .description = S(STR_address_desc) });
                         kit_text(ui, addr, .mono = true, .nowrap = true);
                         kit_copy_button(ui, "copy-addr2", addr);
                         kit_setting_end(ui);
-                        kit_setting_begin_ex(ui, "key", S(STR_KEY), &(kit_setting_opts){ .description = S(STR_KEY_DESC) });
+                        kit_setting_begin_ex(ui, "key", S(STR_key), &(kit_setting_opts){ .description = S(STR_key_desc) });
                         key_text(ui, "me-key2", A.key, 13);
                         kit_copy_button(ui, "copy-key2", A.key);
-                        if (kit_icon_button(ui, CUI_ICON_REFRESH_CW, S(STR_NEW_KEY))) app_key_renew();
+                        if (kit_icon_button(ui, CUI_ICON_REFRESH_CW, S(STR_new_key))) app_key_renew();
                         kit_setting_end(ui);
                     }
                 }
-                kit_section(ui, S(STR_SEC_UNATTENDED)) {
-                    kit_setting_begin_ex(ui, "pw", S(STR_ACCESS_PW), &(kit_setting_opts){ .description = A.pw_short ? S(STR_PW_SHORT) : S(STR_PW_DESC) });
+                kit_section(ui, S(STR_sec_unattended)) {
+                    kit_setting_begin_ex(ui, "pw", S(STR_access_pw), &(kit_setting_opts){ .description = A.pw_short ? S(STR_pw_short) : S(STR_pw_desc) });
                     if (A.pw_editing) {
                         cui_box(ui, .width = CUI_PX(180)) {
-                            int r = kit_input(ui, "new-pw", A.new_pw, sizeof A.new_pw, .placeholder = S(STR_PW_SHORT), .framed = true, .password = true,
+                            int r = kit_input(ui, "new-pw", A.new_pw, sizeof A.new_pw, .placeholder = S(STR_pw_short), .framed = true, .password = true,
                                               .autofocus = true);
                             if (r & CUI_SUBMITTED) {
                                 app_password_set(A.new_pw);
                                 if (!A.pw_short) { memset(A.new_pw, 0, sizeof A.new_pw); A.pw_editing = false; }
                             }
                         }
-                        if (kit_button(ui, "pw-cancel", S(STR_CANCEL), KIT_BUTTON_GHOST, true)) {
+                        if (kit_button(ui, "pw-cancel", S(STR_cancel), KIT_BUTTON_GHOST, true)) {
                             memset(A.new_pw, 0, sizeof A.new_pw);
                             A.pw_editing = A.pw_short = false;
                         }
-                        if (kit_button(ui, "pw-set", S(STR_SET), KIT_BUTTON_PRIMARY, A.new_pw[0] != 0)) {
+                        if (kit_button(ui, "pw-set", S(STR_set), KIT_BUTTON_PRIMARY, A.new_pw[0] != 0)) {
                             app_password_set(A.new_pw);
                             if (!A.pw_short) { memset(A.new_pw, 0, sizeof A.new_pw); A.pw_editing = false; }
                         }
                     } else {
-                        status(ui, A.has_pw ? S(STR_PW_IS_SET) : S(STR_PW_NONE), A.has_pw ? 1 : 0);
-                        if (kit_button(ui, "pw-change", A.has_pw ? S(STR_CHANGE) : S(STR_SET), KIT_BUTTON_NEUTRAL, true)) A.pw_editing = true;
-                        if (A.has_pw && kit_button(ui, "pw-clear", S(STR_CLEAR), KIT_BUTTON_GHOST, true)) app_password_clear();
+                        status(ui, A.has_pw ? S(STR_pw_is_set) : S(STR_pw_none), A.has_pw ? 1 : 0);
+                        if (kit_button(ui, "pw-change", A.has_pw ? S(STR_change) : S(STR_set), KIT_BUTTON_NEUTRAL, true)) A.pw_editing = true;
+                        if (A.has_pw && kit_button(ui, "pw-clear", S(STR_clear), KIT_BUTTON_GHOST, true)) app_password_clear();
                     }
                     kit_setting_end(ui);
                     admin_note(ui, ADMIN_PASSWORD);
@@ -1210,19 +1210,19 @@ static void me_page(cui_ctx *ui) {
                         char sd[300];
                         const char *desc = admin_text(ADMIN_INSTALL | ADMIN_UNINSTALL, sd, sizeof sd);
                         bool moved = app_runs_from_temp();
-                        kit_setting_begin_ex(ui, "svc", S(STR_SERVICE), &(kit_setting_opts){ .description = desc ? desc : moved ? S(STR_SVC_MOVE_FIRST) : S(STR_SERVICE_DESC) });
-                        status(ui, A.by_service ? S(STR_INSTALLED) : S(STR_NOT_INSTALLED), A.by_service ? 1 : 0);
+                        kit_setting_begin_ex(ui, "svc", S(STR_service), &(kit_setting_opts){ .description = desc ? desc : moved ? S(STR_svc_move_first) : S(STR_service_desc) });
+                        status(ui, A.by_service ? S(STR_installed) : S(STR_not_installed), A.by_service ? 1 : 0);
                         if (A.by_service) {
-                            if (kit_button(ui, "svc-uninstall", S(STR_SVC_UNINSTALL), KIT_BUTTON_GHOST, !admin_busy())) app_admin(ADMIN_UNINSTALL);
-                        } else if (kit_button(ui, "svc-install", S(STR_SVC_INSTALL), KIT_BUTTON_PRIMARY, !admin_busy() && !moved))
+                            if (kit_button(ui, "svc-uninstall", S(STR_svc_uninstall), KIT_BUTTON_GHOST, !admin_busy())) app_admin(ADMIN_UNINSTALL);
+                        } else if (kit_button(ui, "svc-install", S(STR_svc_install), KIT_BUTTON_PRIMARY, !admin_busy() && !moved))
                             app_admin(ADMIN_INSTALL);
                         kit_setting_end(ui);
                     }
                 }
-                kit_section(ui, S(STR_SEC_KEYS)) {   /* (the key mapping: a preset, then the person's own keys first) */
-                    static const str_id kn[YR_KM_PRESETS] = { STR_KM_PHYSICAL, STR_KM_AUTO, STR_KM_CTRL_CMD, STR_KM_ALT_CMD };
+                kit_section(ui, S(STR_sec_keys)) {   /* (the key mapping: a preset, then the person's own keys first) */
+                    static const str_id kn[YR_KM_PRESETS] = { STR_km_physical, STR_km_auto, STR_km_ctrl_cmd, STR_km_alt_cmd };
                     int p = A.keymap.preset < YR_KM_PRESETS ? A.keymap.preset : 0;
-                    kit_setting_begin_ex(ui, "km-preset", S(STR_KM_PRESET), &(kit_setting_opts){ .description = S(STR_KM_PRESET_DESC) });
+                    kit_setting_begin_ex(ui, "km-preset", S(STR_km_preset), &(kit_setting_opts){ .description = S(STR_km_preset_desc) });
                     cui_box(ui, .width = CUI_PX(200)) kit_select_field(ui, "km-preset-f", S(kn[p])) {
                         for (int i = 0; i < YR_KM_PRESETS; i++)
                             if (kit_menu_item(ui, S(kn[i]), .checked = i == p) && i != p) { A.keymap.preset = (uint8_t)i; app_keymap_save(); }
@@ -1242,36 +1242,36 @@ static void me_page(cui_ctx *ui) {
                         yb_snprintf(id, sizeof id, "km-%d", i);
                         kit_setting_begin_ex(ui, id, row, &(kit_setting_opts){ 0 });
                         yb_snprintf(id, sizeof id, "km-x-%d", i);
-                        if (kit_button(ui, id, S(STR_REMOVE), KIT_BUTTON_GHOST, true)) del = i;
+                        if (kit_button(ui, id, S(STR_remove), KIT_BUTTON_GHOST, true)) del = i;
                         kit_setting_end(ui);
                     }
                     if (del >= 0) { yr_keymap_remove(&A.keymap, del); app_keymap_save(); }
-                    if (!A.keymap.n && !A.km_capture) kit_setting_empty(ui, S(STR_KM_NONE));
+                    if (!A.keymap.n && !A.km_capture) kit_setting_empty(ui, S(STR_km_none));
                     char wait[160] = "";
                     if (A.km_capture == 2) {
                         char a[48];
                         yr_hid_name(A.km_from, mac, a, sizeof a);
-                        yb_snprintf(wait, sizeof wait, S(STR_KM_WAIT_TO), a);
+                        SF(wait, sizeof wait, STR_km_wait_to, KIT_TS("key", a));
                     }
-                    kit_setting_begin_ex(ui, "km-add", S(STR_KM_ADD_LABEL), &(kit_setting_opts){
-                        .description = A.km_capture == 1 ? S(STR_KM_WAIT_FROM) : A.km_capture == 2 ? wait : S(STR_KM_ADD_DESC) });
+                    kit_setting_begin_ex(ui, "km-add", S(STR_km_add_label), &(kit_setting_opts){
+                        .description = A.km_capture == 1 ? S(STR_km_wait_from) : A.km_capture == 2 ? wait : S(STR_km_add_desc) });
                     if (A.km_capture) {
-                        if (kit_button(ui, "km-cancel", S(STR_CANCEL), KIT_BUTTON_GHOST, true)) A.km_capture = 0;
-                    } else if (kit_button(ui, "km-rec", S(STR_KM_ADD), KIT_BUTTON_NEUTRAL, A.keymap.n < YR_KEYMAP_MAX)) A.km_capture = 1;
+                        if (kit_button(ui, "km-cancel", S(STR_cancel), KIT_BUTTON_GHOST, true)) A.km_capture = 0;
+                    } else if (kit_button(ui, "km-rec", S(STR_km_add), KIT_BUTTON_NEUTRAL, A.keymap.n < YR_KEYMAP_MAX)) A.km_capture = 1;
                     kit_setting_end(ui);
 #ifdef _WIN32
-                    kit_section_note(ui, S(STR_KM_SYS_WIN));
+                    kit_section_note(ui, S(STR_km_sys_win));
 #elif defined(__APPLE__)
-                    kit_section_note(ui, A.keygrab ? S(STR_KM_SYS_MAC) : S(STR_KM_SYS_NO));
+                    kit_section_note(ui, A.keygrab ? S(STR_km_sys_mac) : S(STR_km_sys_no));
 #endif
                 }
-                kit_section(ui, S(STR_SEC_TRUSTED)) {   /* (plans/08 Y5: those let in without asking) */
+                kit_section(ui, S(STR_sec_trusted)) {   /* (plans/08 Y5: those let in without asking) */
                     uv_mutex_lock(&A.prompt_lock);
                     int nt = A.ntrusted;
                     yr_trust tl[TRUST_MAX];
                     memcpy(tl, A.trusted, (size_t)nt * sizeof tl[0]);
                     uv_mutex_unlock(&A.prompt_lock);
-                    if (!nt) kit_setting_empty(ui, S(STR_NO_TRUSTED));
+                    if (!nt) kit_setting_empty(ui, S(STR_no_trusted));
                     int forget = -1;
                     for (int i = 0; i < nt; i++) {   /* (at most TRUST_MAX) */
                         char id[24], when[32] = "", desc[200];
@@ -1280,23 +1280,23 @@ static void me_page(cui_ctx *ui) {
                         yb_snprintf(desc, sizeof desc, "%s%s%s", tl[i].peer, when[0] ? " · " : "", when);
                         kit_setting_begin_ex(ui, id, tl[i].name[0] ? tl[i].name : tl[i].peer, &(kit_setting_opts){ .description = desc });
                         yb_snprintf(id, sizeof id, "trust-x-%d", i);
-                        if (kit_button(ui, id, S(STR_FORGET_TRUST), KIT_BUTTON_GHOST, true)) forget = i;
+                        if (kit_button(ui, id, S(STR_forget_trust), KIT_BUTTON_GHOST, true)) forget = i;
                         kit_setting_end(ui);
                     }
                     if (forget >= 0) app_trust_forget(forget);
-                    if (nt) kit_section_note(ui, S(STR_TRUSTED_DESC));
+                    if (nt) kit_section_note(ui, S(STR_trusted_desc));
                 }
 #ifdef __APPLE__
-                kit_section(ui, S(STR_SEC_PERMS)) {
-                    kit_setting_begin_ex(ui, "perm-screen", S(STR_PERM_SCREEN), &(kit_setting_opts){ .description = S(STR_PERM_SCREEN_DESC) });
-                    status(ui, A.screen_ok ? S(STR_ALLOWED) : S(STR_NOT_ALLOWED), A.screen_ok ? 1 : 2);
-                    if (!A.screen_ok && kit_button(ui, "perm-screen-go", S(STR_OPEN_SETTINGS), KIT_BUTTON_NEUTRAL, true)) {
+                kit_section(ui, S(STR_sec_perms)) {
+                    kit_setting_begin_ex(ui, "perm-screen", S(STR_perm_screen), &(kit_setting_opts){ .description = S(STR_perm_screen_desc) });
+                    status(ui, A.screen_ok ? S(STR_allowed) : S(STR_not_allowed), A.screen_ok ? 1 : 2);
+                    if (!A.screen_ok && kit_button(ui, "perm-screen-go", S(STR_open_settings), KIT_BUTTON_NEUTRAL, true)) {
                         if (!yr_capture_allowed(true)) open_privacy("Privacy_ScreenCapture");
                     }
                     kit_setting_end(ui);
-                    kit_setting_begin_ex(ui, "perm-ax", S(STR_PERM_AX), &(kit_setting_opts){ .description = S(STR_PERM_AX_DESC) });
-                    status(ui, A.inject_ok ? S(STR_ALLOWED) : S(STR_NOT_ALLOWED), A.inject_ok ? 1 : 2);
-                    if (!A.inject_ok && kit_button(ui, "perm-ax-go", S(STR_OPEN_SETTINGS), KIT_BUTTON_NEUTRAL, true)) {
+                    kit_setting_begin_ex(ui, "perm-ax", S(STR_perm_ax), &(kit_setting_opts){ .description = S(STR_perm_ax_desc) });
+                    status(ui, A.inject_ok ? S(STR_allowed) : S(STR_not_allowed), A.inject_ok ? 1 : 2);
+                    if (!A.inject_ok && kit_button(ui, "perm-ax-go", S(STR_open_settings), KIT_BUTTON_NEUTRAL, true)) {
                         if (!yr_inject_allowed(true)) open_privacy("Privacy_Accessibility");
                     }
                     kit_setting_end(ui);
@@ -1329,14 +1329,14 @@ static void prompt(cui_ctx *ui) {
     cui_request_wakeup(ui, 0.5f);
     bool show = true;
     static const struct { unsigned bit; str_id label; } boxes[] = {
-        { YR_PERM_CONTROL, STR_PERM_CONTROL }, { YR_PERM_CLIP, STR_PERM_CLIP }, { YR_PERM_FILE, STR_PERM_FILE }, { YR_PERM_AUDIO, STR_PERM_AUDIO },
+        { YR_PERM_CONTROL, STR_perm_control }, { YR_PERM_CLIP, STR_perm_clip }, { YR_PERM_FILE, STR_perm_file }, { YR_PERM_AUDIO, STR_perm_audio },
     };
     int answered = 0;   /* 1 allowed, 2 refused */
-    kit_dialog(ui, S(STR_ASK_TITLE), &show, .width = 420, .description = who) {
+    kit_dialog(ui, S(STR_ask_title), &show, .width = 420, .description = who) {
         cui_row(ui, .width = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER) {
             icon(ui, "ask-eye", CUI_ICON_EYE);
-            kit_text(ui, S(STR_PERM_VIEW), .medium = true);
-            kit_text(ui, S(STR_PERM_VIEW_NOTE), .tone = KIT_TONE_DIM, .small = true);
+            kit_text(ui, S(STR_perm_view), .medium = true);
+            kit_text(ui, S(STR_perm_view_note), .tone = KIT_TONE_DIM, .small = true);
         }
         for (size_t i = 0; i < sizeof boxes / sizeof boxes[0]; i++) {
             bool on = (A.ask_perms & boxes[i].bit) != 0;
@@ -1347,15 +1347,15 @@ static void prompt(cui_ctx *ui) {
         uv_mutex_lock(&A.prompt_lock);
         bool can_trust = A.prompt_peer[0] != 0;
         uv_mutex_unlock(&A.prompt_lock);
-        if (can_trust) { cui_gap(ui, 4); kit_checkbox(ui, "ask-trust", S(STR_ASK_TRUST), &A.ask_trust); }
+        if (can_trust) { cui_gap(ui, 4); kit_checkbox(ui, "ask-trust", S(STR_ask_trust), &A.ask_trust); }
         kit_dialog_footer(ui) {
             char cd[64];
-            yb_snprintf(cd, sizeof cd, S(STR_ASK_COUNTDOWN), left);
+            SF(cd, sizeof cd, STR_ask_countdown, KIT_TN("seconds", left));
             cui_box(ui, .width = CUI_FILL) kit_text(ui, cd, .tone = KIT_TONE_DIM, .small = true);
             /* YKit's buttons that show the key answering the same (ycode's request card's): Esc refuses (the dialog's own
              * close), Return allows */
-            if (kit_key_button(ui, "ask-refuse", S(STR_REFUSE), "Esc", false)) answered = 2;
-            if (kit_key_button(ui, "ask-allow", S(STR_ALLOW_SEL), "\xe2\x86\xb5", true)) answered = 1;
+            if (kit_key_button(ui, "ask-refuse", S(STR_refuse), "Esc", false)) answered = 2;
+            if (kit_key_button(ui, "ask-allow", S(STR_allow_sel), "\xe2\x86\xb5", true)) answered = 1;
         }
     }
     if (show && !answered && !cui_wants_keyboard(ui) && cui_key_pressed(ui, CUI_KEY_ENTER)) answered = 1;
@@ -1404,15 +1404,15 @@ static float banner(cui_ctx *ui, float w) {
         cui_row(ui, .width = CUI_FILL, .height = CUI_PX(BANNER_H), .align = CUI_ALIGN_CENTER, .gap = 8) {
             icon(ui, "banner-eye", CUI_ICON_EYE);
             char t[120];
-            yb_snprintf(t, sizeof t, S(STR_BANNER), n);
+            SF(t, sizeof t, STR_banner, KIT_TN("n", n));
             cui_text(ui, t, .color = CUI_RGBA(0x1b1d22ff), .size = KIT_FONT);
-            if (nv && kit_icon_button(ui, open ? CUI_ICON_CHEVRON_UP : CUI_ICON_CHEVRON_DOWN, S(STR_VIEWERS))) open = !open;
+            if (nv && kit_icon_button(ui, open ? CUI_ICON_CHEVRON_UP : CUI_ICON_CHEVRON_DOWN, S(STR_viewers))) open = !open;
             cui_box(ui, .width = CUI_FILL) {}
             static double test_drop;   /* (tests: YREMOTE_TEST_DROP_ALL: the button pressed 3 s after the band showed) */
             if (!test_drop) test_drop = cui_time(ui);
             bool press = getenv("YREMOTE_TEST_DROP_ALL") && test_drop > 0 && cui_time(ui) - test_drop > 3;
             if (press) test_drop = -1;
-            if (kit_button(ui, "banner-all", S(STR_BANNER_ALL), KIT_BUTTON_DANGER, A.host != NULL) || press)
+            if (kit_button(ui, "banner-all", S(STR_banner_all), KIT_BUTTON_DANGER, A.host != NULL) || press)
                 for (int i = 0; i < nv; i++) yr_host_drop(A.host, vs[i].slot);
         }
         if (open)
@@ -1420,16 +1420,16 @@ static float banner(cui_ctx *ui, float w) {
                 cui_row(ui, .width = CUI_FILL, .height = CUI_PX(30), .align = CUI_ALIGN_CENTER, .gap = 8) {
                     char line[300], d[32], f[48];
                     kit_duration_text(d, sizeof d, vs[i].seconds);
-                    yb_snprintf(f, sizeof f, S(STR_BANNER_FOR), d);
+                    SF(f, sizeof f, STR_banner_for, KIT_TS("time", d));
                     yb_snprintf(line, sizeof line, "%s · %s%s%s%s%s · %s", vs[i].name[0] ? vs[i].name : vs[i].peer,
-                                vs[i].grant & YR_PERM_CONTROL ? S(STR_BANNER_CTRL) : S(STR_BANNER_SEE),
-                                vs[i].mute ? " · " : "", vs[i].mute ? S(STR_BANNER_MUTED) : "", vs[i].lock ? " · " : "",
-                                vs[i].lock ? S(STR_BANNER_LOCK) : "", f);
+                                vs[i].grant & YR_PERM_CONTROL ? S(STR_banner_ctrl) : S(STR_banner_see),
+                                vs[i].mute ? " · " : "", vs[i].mute ? S(STR_banner_muted) : "", vs[i].lock ? " · " : "",
+                                vs[i].lock ? S(STR_banner_lock) : "", f);
                     cui_text(ui, line, .color = CUI_RGBA(0x1b1d22ff), .size = KIT_FONT_SMALL);
                     cui_box(ui, .width = CUI_FILL) {}
                     char id[24];
                     yb_snprintf(id, sizeof id, "banner-drop-%d", vs[i].slot);
-                    if (kit_button(ui, id, S(STR_DISCONNECT), KIT_BUTTON_DANGER, true)) yr_host_drop(A.host, vs[i].slot);
+                    if (kit_button(ui, id, S(STR_disconnect), KIT_BUTTON_DANGER, true)) yr_host_drop(A.host, vs[i].slot);
                 }
             }
     }
@@ -1477,7 +1477,7 @@ void app_window(cui_ctx *ui, float w, float h) {
 #ifdef __APPLE__
                             cui_gap(ui, 68);
 #endif
-                            if (kit_icon_button(ui, CUI_ICON_PANEL_LEFT, S(STR_SHOW_SIDEBAR))) A.sidebar = true;
+                            if (kit_icon_button(ui, CUI_ICON_PANEL_LEFT, S(STR_show_sidebar))) A.sidebar = true;
                             cui_canvas_result r = cui_canvas(ui, "page-drag", CUI_FILL, CUI_FILL, NULL, NULL, 0);
                             if (r.pressed) cui_app_drag_window(NULL);
                         }
