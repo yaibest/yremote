@@ -8,7 +8,7 @@
 
 ## 方向与边界
 
-- **先做独立的 YRemote**，做好了再考虑接进 ycode（2026-12-19 用户定）。接进 ycode 时，ycode vendor 这里的控制端库和 CUI 部件，不反过来。
+- **先做独立的 YRemote**，第一版发出以后再接进 ycode（2026-12-19 定，2026-12-22 定了接法：`docs/design/embed.md`）。接进去时，YRemote 拆成独立的库 `yaibest/libyremote`，ycode 和以后别的程序都通过 submodule 用它，不反过来；库不认识具体的程序（不定义 `YB_APP`、不假定数据目录，include 带 `yremote/` 前缀）。
 - **公网优先**：默认参数、档位和验收按“跨城、可能走中转、有丢包”定。局域网的极致档（JPEG XS、无损区域，要 200 Mbit/s 以上）不做。
 - **编解码一律用系统和厂商的硬件接口**（VideoToolbox、Media Foundation、NVENC、AMF、oneVPL、VAAPI、MediaCodec）；软件编解码只当兜底，只用宽松许可证的 C 库。
 - **只看文档，不看源码**：Sunshine、Moonlight（GPL-3.0）、RustDesk（AGPL-3.0）以及其他 GPL / AGPL / 闭源的远控产品，只读它们公开的文档、wiki、issue 和协议说明，不读、不抄、不翻译源码。

@@ -1,0 +1,30 @@
+# 第 12 批：接进 ycode
+
+**状态**（2026-12-22）：只定了计划。按 G1，等 YRemote 第一版（第 6 批）发出以后再开始。
+
+[计划总览](README.md) · 设计：[接进 ycode](../design/embed.md) · 决定：[`decisions.md`](../decisions.md) 的 G 节
+
+**目标**：在 ycode 里连上一个环境（直连或平台），就能在标签页里远控那台 macOS 或 Windows 电脑，看、操作、剪贴板、文件、声音全都有。YRemote 拆成独立的库 `yaibest/libyremote`，以后别的程序也照这样接。
+
+## 步
+
+| 步 | 在哪个仓库 | 内容 | 做到什么算完 |
+|---|---|---|---|
+| E0 对齐 | 两边 | CUI、libnpf、YKit、ybase 两边都更新到最新（G5） | 两边的提交一致；YRemote 的 `tests/run.sh` 和 ycode 的 CUI ctest、受影响的自测都过 |
+| E1 拆库 | YRemote、新仓库 | 建 `yaibest/libyremote`（`yremote_core`、`yremote_ui`），include 带 `yremote/` 前缀，库里不定义 `YB_APP`、不假定数据目录；分层检查、单元测试、fuzz 搬过去；YRemote 程序改成用 submodule；`strings.c` 换成 YKit 的语言文件（G7） | YRemote 的全部测试、`service-check.sh`、102windev 上的构建和单元测试都过；Mac 回环的截屏到解码 p50 和拆之前相差不到 1 ms |
+| E2 凭据 | libyremote | 引擎加“凭据”认证（一次性、60 s、绑定公钥、带权限上限）和“只认凭据”的开关；凭据管道的消息格式固定 | 单元测试：凭据过期、用两次、换一把公钥、权限超过上限，全部被拒；同账号的 owner 在只认凭据时被拒；新解析器的 fuzz 跑 60 s |
+| E3 被控端 | ycode | `ycode --desk-agent`，由 core 拉起、看着；“允许远程桌面”开关（本机才能改）；型号凭据，以及认领进同一个账号；`EV_HELLO` 报告能不能远程桌面；`CMD_DESK_OPEN` / `EV_DESK` 在 `route.c` 登记 | 在测试平台 ycc.yai.best 上：desk-agent 登记成 yremote 型号、归到同一个账号（改平台、部署之前先问用户）；量 desk-agent 空闲时的内存和 CPU |
+| E4 控制端 | ycode | 远程桌面入口、标签页里放 `yr_remote_view`、标签条和控制中心、被控横幅；G9 的权限请求 | Mac ↔ Windows 两个方向各连一次：看、操作、剪贴板、文件、声音都能用；跑真实网络的三种路径（P2P、只走中转、限速的中转）；和 YRemote 独立版相比，延迟各段相差不到 1 ms |
+| E5 服务模式 | ycode | Windows 的“安装远程桌面服务”（`ycode --desk-service`，H5），用库里 `service/` 的代码，换成 ycode 的标识；装着的 YRemote 不受影响 | 102windev 上装、卸载各一次；锁屏、UAC 弹窗、管理员窗口都能看、能点；和装着的 YRemote 服务同时跑、互不干扰 |
+| E6 设备标记 | 平台 | 设备记录加 `kind`，`device_list` 默认不列桌面节点，这样它不出现在 YRemote 的“我的设备”里（H7） | 改平台要用户先同意；部署前备份、旧容器留着 |
+
+## 先后
+
+E0 → E1 → E2 是 YRemote 这边，可以连着做。E3 依赖 E2，E4 依赖 E3。E5、E6 在 E4 之后，可以穿插做。
+
+## 不做（这一批）
+
+- SSH 环境、Linux 环境（H1、G2）。
+- 共用 ycode 的 libnpf 节点（G3）。
+- macOS 的服务模式。
+- 手机上的 ycode 远控电脑：等第 7 批的手机控制端。
