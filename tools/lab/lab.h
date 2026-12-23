@@ -39,7 +39,7 @@ typedef struct {
     int area_w, area_h;           /* view: the picture area told to the host once live (--area WxH; 0 none) */               /* view: at this second after live, show display display_to (0: never) */
     int display_to;
     bool audio, play;                /* host: the tone as sound; view: want sound, and play it */
-    double outage_at, outage_for;    /* netem: seconds after its start, nothing passes for outage_for seconds */
+    double outage_at, outage_for;    /* netem: seconds after its first packet, nothing passes for outage_for seconds */
     bool spawn;                      /* service: start the agent itself */
     /* bench */
     const char *codec;

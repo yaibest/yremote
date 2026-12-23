@@ -82,7 +82,7 @@ HEVC 4:4:4  →  HEVC 4:2:0  →  H.264 4:2:0  →  VP9（软件）
 
 - **接口**：VideoToolbox：`kVTCompressionPropertyKey_EnableLTR`（macOS 12+），确认用 `kVTEncodeFrameOptionKey_AcknowledgedLTRTokens`，恢复用 `ForceLTRRefresh`。NVENC：长期参考帧和参考帧作废（RFI）。AMF、oneVPL：长期参考帧（待核实各自的接口）。不支持的编码器退回“丢包发关键帧”。
 - **VideoToolbox 的 LTR 由编码器挑**（第 1 批实测，`docs/lab.md` E1）：几乎每帧都带一个 token（`kVTSampleAttachmentKey_RequireLTRAcknowledgementToken`），我们只把对方确认过的 token 交回去、丢包后请求刷新；刷新帧从一个已确认的 LTR 编出，确认的一个也没有时是 IDR。所以上面“每隔 1 s 标一帧”在 VT 上不用，策略按编码器给的 token 记（`yr_ltr_seen`）。实测：恢复帧 3.2–3.8 KB，关键帧 48–50 KB（720p），跳过 5 帧的解码器直接解开。
-- **libnpf 的配合**：发送端关掉 `drop_until_key`（它只认关键帧）；“丢到可独立解的帧为止”由控制端看帧头自己做。`max_age_ms` 500，RTT 大时取 `4 × RTT + 200`（最多 2000，`yr_max_age_for`）：过期的帧不发。标准档以前写 300，但开流时 RTT 虚高，实际多半是 1 s 左右；300 真用上时丢包的路上会多丢帧（2026-12-23，`lab.md`）。RTT 240 ms 的路上固定的 500 ms 会把第一个关键帧一再当过期丢掉，一帧都解不出（2026-12-22）。
+- **libnpf 的配合**：发送端关掉 `drop_until_key`（它只认关键帧）；“丢到可独立解的帧为止”由控制端看帧头自己做。`max_age_ms` 500，RTT 大时取 `4 × RTT + 200`（最多 2000，`yr_max_age_for`）：过期的帧不发。标准档以前写 300，但开流时 RTT 虚高，实际多半是 1 s 左右；300 真用上时丢包的路上会多丢帧（2026-12-23，`lab.md`）。RTT 240 ms 的路上固定的 500 ms 会把第一个关键帧一再当过期丢掉，一帧都解不出（2026-12-22）。**大帧不因过期放弃**：关键帧、补帧和要传 200 ms 以上的帧，连同排在它们后面的，发送时标 `NPF_FRAME_KEEP`（libnpf 补丁 0015），最多留 10 s；1.5 Mbit/s 的路上 75 KB 的关键帧要传 0.5 s，以前每个都发到一半被放弃（2026-12-23，`lab.md`）。
 - **FEC** 按档位固定，标准 10%，UDP 中转或高 RTT 20%；一条流的比例开流时定死，要变就另开一条：从中转升到直连后先保持 20%，10 s 里几乎不丢包才降到 10%（`transport.md`“路径和重连”）。自动模式在高 RTT 丢包实验中出现更多卡顿，见 [F5 复测](../lab.md)。
 - **Windows 切回旧场景**。支持长期参考控制的 Media Foundation H.264 编码器保留两个槽。D3D11 把画面缩小到 64×36，CPU 只读回缩略图。连续 15 帧稳定后标记，按编码输出的采集时间匹配发送帧号。只在收到对应的 `FRAME_ACK` 后才显式指定该槽。覆盖槽、关键帧和重建编码器会清除旧确认。丢包恢复仍走关键帧。
 - **兜底的关键帧**：LTR 恢复连续失败 3 次（控制端还是报 loss）就发关键帧；关键帧也受单帧上限，拆成更高 QP 的一帧，之后靠“停下补清晰”补回来。

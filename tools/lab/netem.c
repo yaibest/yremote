@@ -39,7 +39,10 @@ static uint64_t t_start_us;   /* (the outage's and the steps' clock: from the fi
 
 static void enq(dirq *d, const lab_opts *o, const uint8_t *b, int len) {
     d->in++;
-    if (!t_start_us) t_start_us = yr_now_us();
+    if (!t_start_us) {
+        t_start_us = yr_now_us();
+        if (o->outage_for > 0) fprintf(stderr, "netem: the network goes at %.2f\n", (double)t_start_us / 1e6 + o->outage_at);
+    }
     if (o->outage_for > 0) {   /* (the network gone: nothing passes, both ways) */
         double t = (double)(yr_now_us() - t_start_us) / 1e6;
         if (t >= o->outage_at && t < o->outage_at + o->outage_for) { d->lost++; return; }

@@ -15,8 +15,7 @@ bad() { echo "privacy-check: $1"; status=1; }
 K="yremote-lab-pv1"
 "$L" host --port 7340 --key $K --password "$K" --tools 512 --privacy fake --dir "$S/h" > "$S/h.log" 2>&1 &
 "$L" host --port 7341 --key $K --password "$K" --privacy fake --dir "$S/g" > "$S/g.log" 2>&1 &
-python3 -c "import time; print(time.monotonic())" >/dev/null
-"$L" netem --listen 7342 --to 7340 --delay 20 --outage-at 6 --outage-for 8 > "$S/n.log" 2>&1 & N0=$(python3 -c "import time; print(time.clock_gettime(time.CLOCK_UPTIME_RAW if hasattr(time, 'CLOCK_UPTIME_RAW') else time.CLOCK_MONOTONIC))")
+"$L" netem --listen 7342 --to 7340 --delay 20 --outage-at 6 --outage-for 8 > "$S/n.log" 2>&1 &
 disown -a
 trap 'pkill -f "$L host --port 734"; pkill -f "$L netem --listen 7342"; pkill -f "$L view --connect 127.0.0.1:734"' EXIT
 for _ in $(seq 1 80); do grep -q "listening on" "$S/h.log" && break; sleep 0.1; done; sleep 0.3; grep -q "listening on" "$S/h.log" || { echo "privacy-check: no host"; cat "$S/h.log"; exit 1; }
@@ -28,7 +27,8 @@ at() { sed -n "s/^lab [a-z]*: privacy $1.* at \([0-9.]*\)/\1/p" "$2" | sed -n "$
 until_line "privacy on" "$S/v1.log" || bad "it did not come on"
 sleep 13
 off=$(at off "$S/h.log" 1)
-took=$(awk "BEGIN { printf \"%.2f\", ${off:-999999} - $N0 - 6 }")
+gone=$(sed -n 's/^netem: the network goes at //p' "$S/n.log" | head -1)   # (its clock begins with the first packet)
+took=$(awk "BEGIN { printf \"%.2f\", ${off:-999999} - ${gone:-0} }")
 awk "BEGIN { exit !($took > 0 && $took < 3.3) }" || bad "off $took s after the network went"
 n=$(grep -c "privacy on" "$S/h.log"); [ "$n" = 2 ] || until_line "neverthere" "$S/h.log" 6; n=$(grep -c "privacy on" "$S/h.log")
 [ "$n" = 2 ] || bad "it did not come back with the network ($n)"
@@ -37,7 +37,7 @@ n=$(grep -c "privacy on" "$S/h.log"); [ "$n" = 2 ] || until_line "neverthere" "$
 touch "$S/h/pv-hole"; until_line "privacy hole" "$S/v1.log" 3 || bad "the viewer is not told that it does not cover"
 rm "$S/h/pv-hole"; touch "$S/h/pv-esc"; until_line "privacy off: ended there" "$S/v1.log" 3 || bad "the viewer is not told that it was ended"
 rm "$S/h/pv-esc"; sleep 2.5
-[ "$(grep -c "privacy on" "$S/h.log")" = 2 ] || bad "on again after the person ended it"
+[ "$(grep -c "privacy starting" "$S/h.log")" = 2 ] || bad "on again after the person ended it"   # (not "on": said again when the hole is gone)
 pkill -TERM -f "$L view --connect 127.0.0.1:7342"; sleep 0.5
 
 # the viewer killed
