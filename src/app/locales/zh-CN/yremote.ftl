@@ -254,6 +254,7 @@ act-pair = 首次配对
 star-add = 保存到卡片
 star-remove = 取消保存
 card-try-anyway = 仍尝试连接
+card-files = 文件
 card-copy = 复制编号或地址
 card-note = 备注名
 save = 保存

@@ -22,6 +22,7 @@
 #include "yremote/service/service.h"
 #include "yremote/service/conf.h"
 #include "yremote/os/inject.h"
+#include "yremote/os/person.h"
 #include "yremote/os/mark.h"
 #include "yremote/os/audio.h"
 #include <math.h>
@@ -702,6 +703,7 @@ static unsigned allow_all(void *u, const yr_hello *h, const yr_caller *c) {
 int main(int argc, char **argv) {
     yr_ident_set(&yremote_ident);   /* (YRemote's: the lab runs its service and agent) */
     if (argc < 2) usage();
+    if (getenv("YREMOTE_LAB_UNLOCKED")) yr_person_test_here();   /* (a test machine whose screen is locked) */
     if (!strcmp(argv[1], "--user-host")) return yr_user_host_main(argc, argv);   /* (started by the host engine) */
     static char hostbuf[256];
     lab_opts o = { .mode = argv[1], .dir = "/tmp/yremote-lab", .host = "127.0.0.1", .port = 7200, .key = "yremote-lab",

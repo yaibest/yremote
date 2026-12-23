@@ -2,7 +2,7 @@
 #include "app/tr_ids.h"
 
 /* the ids in order (sorted: kit_tr_find searches them) */
-static const char *const names[304] = {
+static const char *const names[305] = {
     "access-pw",
     "account-n",
     "act-check",
@@ -29,6 +29,7 @@ static const char *const names[304] = {
     "by-service-short",
     "cancel",
     "card-copy",
+    "card-files",
     "card-note",
     "card-rename",
     "card-try-anyway",
@@ -310,21 +311,21 @@ static const char *const names[304] = {
 };
 
 /* 0 plain text, 1 only $platform in it, 2 other variables */
-static const unsigned char kinds[304] = {
+static const unsigned char kinds[305] = {
     0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 2, 2, 2, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 2, 2, 2, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 0, 2, 2, 2, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    2, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2, 0,
+    0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 0, 2, 2, 2, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 2, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2, 0,
 };
 
 /* en-US */
-static const char *const t_en_US[304] = {
+static const char *const t_en_US[305] = {
     "Access password",
     "Account \001account\002",
     "Check again",
@@ -351,6 +352,7 @@ static const char *const t_en_US[304] = {
     "The background service takes connections",
     "Cancel",
     "Copy the number or address",
+    "Files",
     "A name for it",
     "Rename\342\200\246",
     "Connect anyway",
@@ -632,7 +634,7 @@ static const char *const t_en_US[304] = {
 };
 
 /* zh-CN: NULL where it has none (the next table down gives it) */
-static const char *const t_zh_CN[304] = {
+static const char *const t_zh_CN[305] = {
     "\350\256\277\351\227\256\345\257\206\347\240\201",
     "\350\264\246\345\217\267 \001account\002",
     "\346\243\200\346\237\245\347\212\266\346\200\201",
@@ -659,6 +661,7 @@ static const char *const t_zh_CN[304] = {
     "\347\224\261\345\220\216\345\217\260\346\234\215\345\212\241\346\216\245\345\217\227\350\277\236\346\216\245",
     "\345\217\226\346\266\210",
     "\345\244\215\345\210\266\347\274\226\345\217\267\346\210\226\345\234\260\345\235\200",
+    "\346\226\207\344\273\266",
     "\345\244\207\346\263\250\345\220\215",
     "\351\207\215\345\221\275\345\220\215\342\200\246",
     "\344\273\215\345\260\235\350\257\225\350\277\236\346\216\245",
@@ -948,4 +951,4 @@ static const kit_tr_lang langs[] = {
 
 static kit_tr_state state;   /* (i18n.c's: the tables in use, the packs, the text kept) */
 
-const kit_tr_catalog kit_tr_yremote = { "yremote", 304, names, kinds, langs, (int)(sizeof langs / sizeof langs[0]), &state };
+const kit_tr_catalog kit_tr_yremote = { "yremote", 305, names, kinds, langs, (int)(sizeof langs / sizeof langs[0]), &state };

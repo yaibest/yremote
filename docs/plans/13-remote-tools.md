@@ -2,7 +2,7 @@
 
 [计划总览](README.md) · 设计：[远控工具](../design/tools.md)、[安全](../design/security.md) · 依据：[第二次安全审查](../security-review-2.md) · 决定：[`decisions.md`](../decisions.md) 的 J 节
 
-**状态**（2026-12-23）：S1 做完（102windev 上升级过，编号、密钥、密码不变；UAC 弹窗和 macOS 装服务没实测，要人在场）。S2 做完（没测的：解锁状态下文件的所有者、junction）。S3 做完。S4 做完。S5 做完。S6 做完（Windows 上标志条在不在画面里要解锁后看；杀掉窗口程序的一条在 102windev 的服务上测过：窗口没开，小条在）。V0（泄露的凭据）已换掉。T1 做完（实测在 [`../files.md`](../files.md)）。P1 做完：两个系统都行（[`../lab.md`](../lab.md)），没测的是 macOS 锁输入（要“辅助功能”权限）和别的显卡。P2 的调研做完：建议现在不做（[`../design/virtual-display.md`](../design/virtual-display.md)），“装测试驱动”那一步没做，要一台能关 Secure Boot 的虚拟机。
+**状态**（2026-12-23）：S1 做完（102windev 上升级过，编号、密钥、密码不变；UAC 弹窗和 macOS 装服务没实测，要人在场）。S2 做完（没测的：解锁状态下文件的所有者、junction）。S3 做完。S4 做完。S5 做完。S6 做完（Windows 上标志条在不在画面里要解锁后看；杀掉窗口程序的一条在 102windev 的服务上测过：窗口没开，小条在）。V0（泄露的凭据）已换掉。T1、T2 做完（实测在 [`../files.md`](../files.md)；T2 用 102windev 上的实验台被控端测的，装好的服务要解锁后再看；ycode 还没钉到同一个提交）。P1 做完：两个系统都行（[`../lab.md`](../lab.md)），没测的是 macOS 锁输入（要“辅助功能”权限）和别的显卡。P2 的调研做完：建议现在不做（[`../design/virtual-display.md`](../design/virtual-display.md)），“装测试驱动”那一步没做，要一台能关 Secure Boot 的虚拟机。
 
 **目标**：文件、终端、端口映射、防窥都能用，虚拟屏有结论；安全审查的“高”和“中”全部修完。引擎和界面部件放 `libyremote`，YRemote 和 ycode 都能用。
 

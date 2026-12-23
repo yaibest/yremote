@@ -31,6 +31,7 @@ enum {
     STR_by_service_short,
     STR_cancel,
     STR_card_copy,
+    STR_card_files,
     STR_card_note,
     STR_card_rename,
     STR_card_try_anyway,

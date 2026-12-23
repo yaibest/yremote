@@ -159,6 +159,8 @@ typedef struct {
     int ntrusted;
     bool remember;                  /* the form's "remember the access password" */
     bool remember_key;              /* the form's "remember the direct key on this computer" (off each time: device-home.md) */
+    unsigned open_tab;             /* the next connection's first tab (YR_DTAB_*; 0 the picture), when it is to open_tab_for */
+    char open_tab_for[128];
     bool save_card_now;             /* the form's "save as a card" */
     bool ask_trust;                 /* the prompt's "don't ask this device again" */
     bool sidebar;

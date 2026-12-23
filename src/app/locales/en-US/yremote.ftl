@@ -258,6 +258,7 @@ act-pair = Pair first
 star-add = Save as a card
 star-remove = Remove the card
 card-try-anyway = Connect anyway
+card-files = Files
 card-copy = Copy the number or address
 card-note = A name for it
 save = Save

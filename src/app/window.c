@@ -447,8 +447,10 @@ static int entries(dev_entry *out, int *online_n, int *acct_n, uint64_t *when_us
 
 /* a device's card chosen (the card, its action, Return on it): one decision for every way in (device-home.md
  * "点卡片之后"). force: "connect anyway" from its menu (a fresh offline result not in the way) */
-static void dev_open(cui_ctx *ui, const dev_entry *e, bool force) {
-    if (e->session >= 0) { app_front_set(e->session); A.page = PAGE_CONN; return; }
+static void dev_open_tab(cui_ctx *ui, const dev_entry *e, bool force, unsigned tab) {
+    A.open_tab = tab;
+    yb_snprintf(A.open_tab_for, sizeof A.open_tab_for, "%s", e->target);
+    if (e->session >= 0) { if (tab) yr_desk_tab(&A.desk, e->session, tab); app_front_set(e->session); A.page = PAGE_CONN; return; }
     int used = 0;
     for (int i = 0; i < CONNS_MAX; i++) used += A.desk.conns[i].used;
     if (used >= CONNS_MAX) { kit_toast(ui, S(STR_conns_full), 2); return; }
@@ -478,6 +480,8 @@ static void dev_open(cui_ctx *ui, const dev_entry *e, bool force) {
     A.page = PAGE_NEW;   /* (a key or the first code to type: the form, the field ready) */
     cui_request_component_focus(ui, cui_make_id(ui, "secret"));
 }
+
+static void dev_open(cui_ctx *ui, const dev_entry *e, bool force) { dev_open_tab(ui, e, force, 0); }
 
 /* ---- the monitor drawn on a card (the user's pick: a screen with hills, its colors by the target) ---- */
 
@@ -692,6 +696,7 @@ static void device_card(cui_ctx *ui, const dev_entry *e, int idx) {
                 static const str_id acts2[] = { STR_act_return, STR_act_connect, STR_act_check, STR_act_try, STR_act_key, STR_act_pair };
                 if (kit_menu_item(ui, S(acts2[e->act]), .icon = CUI_ICON_ARROW_RIGHT)) dev_open(ui, e, false);
                 if (e->online == ON_NO && e->session < 0 && kit_menu_item(ui, S(STR_card_try_anyway))) dev_open(ui, e, true);
+                if (!A.demo && kit_menu_item(ui, S(STR_card_files), .icon = CUI_ICON_FOLDER)) dev_open_tab(ui, e, false, YR_DTAB_FILES);
                 kit_menu_separator(ui);
                 if (kit_menu_item(ui, S(STR_card_rename), .icon = CUI_ICON_PENCIL)) rename_open(e->target, e->name);
                 if (kit_menu_item(ui, S(e->pinned ? STR_star_remove : STR_star_add), .icon = CUI_ICON_STAR)) star_toggle(ui, e);

@@ -42,6 +42,7 @@
 #include <cui/cui.h>
 #include <cui/cui_app.h>
 #include <cui/cui_render.h>
+#include <ykit/i18n.h>
 #include <ykit/look.h>
 #include <ykit/metrics.h>
 #include <uv.h>
@@ -353,7 +354,7 @@ void app_desk_init(void) {
     yr_desk_host h;
     memset(&h, 0, sizeof h);
     h.version = YR_DESK_HOST_VERSION;
-    h.features = YR_DESK_F_ALL;
+    h.features = YR_DESK_F_ALL | YR_DESK_F_FILES;
     h.keymap = &A.keymap;
     h.keymap_changed = desk_keymap_changed;
     h.sidebar = &A.sidebar;
@@ -413,7 +414,9 @@ void app_connect(void) {
     char secret[sizeof A.secret];
     yb_snprintf(secret, sizeof secret, "%s", A.secret);
     A.remember_key = A.save_card_now = false;   /* (this time's choice: the next target starts without it) */
-    int slot = yr_desk_open(&A.desk, &vc, A.target, A.target);
+    unsigned tab = A.open_tab && !strcmp(A.open_tab_for, A.target) ? A.open_tab : YR_DTAB_PIC;
+    A.open_tab = 0;
+    int slot = yr_desk_open_tab(&A.desk, &vc, A.target, A.target, tab);
     if (slot >= 0) {
         memset(&A.cx[slot], 0, sizeof A.cx[slot]);
         if (remember) yb_snprintf(A.cx[slot].save_pw, sizeof A.cx[slot].save_pw, "%s", A.access);
@@ -1642,6 +1645,34 @@ static void present_measure(cui_app *app) {
                 app_present_p50, app_present_p95, t[n / 2], t[(int)(n * 0.95)], r[n / 2], r[(int)(n * 0.95)], n);
 }
 
+/* (tests: YREMOTE_TEST_INPUT="SECONDS WHAT ..;..": a person's hand, in order: "3 m 200 300" the pointer there, "d" / "u"
+ * the left button, "D" / "U" the right one, "k CODE MODS" a key (cui_key, CUI_MOD_*), "t TEXT" typed) */
+static void test_input(cui_ctx *ui) {
+    static const char *at;
+    static double t0;
+    static bool begun;
+    if (!begun) { begun = true; at = getenv("YREMOTE_TEST_INPUT"); t0 = cui_time(ui); }
+    if (!at || !*at) return;
+    cui_request_wakeup(ui, 0.016f);
+    char *e, what;
+    double t = strtod(at, &e);
+    if (cui_time(ui) - t0 < t) return;   /* (one a frame: a press and its release are never the same one) */
+    while (*e == ' ') e++;
+    what = *e ? *e++ : 0;
+    const char *end = strchr(e, ';');
+    size_t n = end ? (size_t)(end - e) : strlen(e);
+    if (what == 'm') { float x = strtof(e, &e), y = strtof(e, NULL); cui_input_mouse_move(ui, x, y); }
+    else if (what == 'd' || what == 'u') cui_input_mouse_button(ui, CUI_MOUSE_LEFT, what == 'd');
+    else if (what == 'D' || what == 'U') cui_input_mouse_button(ui, CUI_MOUSE_RIGHT, what == 'D');
+    else if (what == 'k') { int k = (int)strtol(e, &e, 10), m = (int)strtol(e, NULL, 10); cui_input_key(ui, (cui_key)k, true, m); cui_input_key(ui, (cui_key)k, false, m); }
+    else if (what == 't' && n > 1) {
+        char text[200];
+        yb_snprintf(text, sizeof text, "%.*s", (int)(n - 1 < 199 ? n - 1 : 199), e + 1);
+        cui_input_text(ui, text);
+    }
+    at = end ? end + 1 : NULL;
+}
+
 int main(int argc, char **argv) {
     yr_ident_set(&yremote_ident);   /* (libyremote: before anything of it runs) */
 #ifdef _WIN32
@@ -1729,6 +1760,10 @@ int main(int argc, char **argv) {
             char *sp2 = strchr(A.secret, ' ');
             if (sp2) { *sp2 = 0; yb_snprintf(A.access, sizeof A.access, "%s", sp2 + 1); }
         }
+        if (getenv("YREMOTE_TEST_OPEN_TAB")) {   /* (tests: that tab first, no picture) */
+            A.open_tab = (unsigned)atoi(getenv("YREMOTE_TEST_OPEN_TAB"));
+            yb_snprintf(A.open_tab_for, sizeof A.open_tab_for, "%s", A.target);
+        }
         app_connect();
         if (getenv("YREMOTE_CONNECT2")) {   /* (tests: a second computer, "address:port key") */
             yb_snprintf(A.target, sizeof A.target, "%s", getenv("YREMOTE_CONNECT2"));
@@ -1783,6 +1818,8 @@ int main(int argc, char **argv) {
             cui_input_scroll(ui, 0, -1.0f);
         }
         if (getenv("YREMOTE_TEST_SCROLL")) cui_request_wakeup(ui, 0.016f);
+        kit_tr_cui_strings(ui);   /* (CUI's own words, the file browser's, in the interface's language) */
+        test_input(ui);
         static int wheel_step;   /* (tests: YREMOTE_TEST_WHEEL: the pointer in the middle, a notch every 30 frames, 2 down 2 up) */
         if (getenv("YREMOTE_TEST_WHEEL") && video && A.desk.conns[A.desk.front].view.last_rect.w > 0) {
             cui_rect pr = A.desk.conns[A.desk.front].view.last_rect;
