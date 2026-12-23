@@ -2,7 +2,8 @@
  * synthetic desktop at a rate, decodes them, and compares each with its source: PSNR of the luma (BT.601 weights) over
  * the whole picture, the frame sizes, the encode time.
  *   yremote-lab bench [--codec h264|hevc] [--kbps 8000] [--max-qp 0] [--frame-cap 0] [--size 1920x1080] [--frames 300]
- *                     [--motion 1] */
+ *                     [--motion 1]
+ * YREMOTE_LAB_IMAGE's page (synth.c) in place of the drawing: text and photos, what a rate is really short for. */
 #include "lab.h"
 #include "yremote/base/yrutil.h"
 #include "yremote/os/video.h"
@@ -20,6 +21,7 @@ typedef struct {
     uint8_t params[1024];
     size_t params_len;
     bool key;
+    int n;                      /* which source it is of: an encoder short of rate gives frames up */
     uint64_t t_capture, t_out;
 } bframe;
 
@@ -36,6 +38,7 @@ static void got(void *u, const yr_venc_out *o) {
     f->params_len = o->params_len <= sizeof f->params ? o->params_len : 0;
     if (f->params_len) memcpy(f->params, o->params, f->params_len);
     f->key = o->key;
+    f->n = (int)o->input_seq - 1;
     f->t_capture = o->t_capture;
     f->t_out = yr_now_us();
 }
@@ -73,7 +76,7 @@ int lab_bench(const lab_opts *o) {
         if (!img) img = yr_image_from_bgra(px, w, h, w * 4);
         else yr_image_write(img, px, w * 4);
         if (i % keep_every == 0) { src[i / keep_every] = yb_malloc((size_t)w * h * 4); memcpy(src[i / keep_every], px, (size_t)w * h * 4); }
-        yr_venc_encode(e, img, yr_now_us(), 0, i == 0 ? YR_ENC_KEY : YR_ENC_NORMAL);
+        yr_venc_encode(e, img, yr_now_us(), (uint32_t)i + 1, i == 0 ? YR_ENC_KEY : YR_ENC_NORMAL);
         yr_venc_flush(e);   /* (one at a time: the encode time is the frame's own) */
     }
     yr_image_release(img);
@@ -91,19 +94,21 @@ int lab_bench(const lab_opts *o) {
         yr_vpic pic;
         int r = yr_vdec_decode(d, codec, YR_CHROMA_420, f->params, f->params_len, f->data, f->len, &pic);
         if (r != 0) { dfail++; continue; }
-        if (i % keep_every == 0 && i / keep_every < frames / keep_every + 1 && src[i / keep_every] && pic.w == w && pic.h == h &&
+        int n = f->n;   /* (its own source: compared by its place among the outputs, every frame after one given up read 21 dB,
+                         * and E4 took that for a cliff of the encoder's: 2026-12-23) */
+        if (n >= 0 && n < frames && n % keep_every == 0 && src[n / keep_every] && pic.w == w && pic.h == h &&
             yr_vpic_rgba(&pic, rgba, (size_t)w * h * 4)) {
-            double p = psnr_luma(src[i / keep_every], rgba, w, h);
+            double p = psnr_luma(src[n / keep_every], rgba, w, h);
             psum += p;
             pn++;
             if (p < pmin) pmin = p;
         }
         yr_vdec_release(&pic);
     }
-    double secs = (double)nbf / (o->fps ? o->fps : 60);
-    printf("bench %s %dx%d @%d %d kbps max-qp %d frame-cap %d motion %d: %d frames, %.2f Mbit/s real, key %zu B, largest P "
+    double secs = (double)frames / (o->fps ? o->fps : 60);
+    printf("bench %s %dx%d @%d %d kbps max-qp %d frame-cap %d motion %d: %d of %d frames, %.2f Mbit/s real, key %zu B, largest P "
            "%zu B, PSNR(Y) avg %.2f min %.2f dB, encode avg %.2f ms, decode failures %d\n",
-           codec == YR_CODEC_H264 ? "H.264" : "HEVC", w, h, o->fps, o->kbps, o->max_qp, o->frame_cap, o->motion, nbf,
+           codec == YR_CODEC_H264 ? "H.264" : "HEVC", w, h, o->fps, o->kbps, o->max_qp, o->frame_cap, o->motion, nbf, frames,
            (double)bytes * 8 / secs / 1e6, keyb, maxf, pn ? psum / pn : 0, pmin, nbf ? enc_sum / nbf : 0, dfail);
     yr_vdec_close(d);
     return 0;

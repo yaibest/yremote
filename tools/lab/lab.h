@@ -24,6 +24,8 @@ typedef struct {
     const char *src;                 /* host: synth | screen */
     int w, h, fps, motion, seconds, fec;
     bool relays_only, same_clock, input, log_input;
+    bool lan;                        /* netem: a viewer on another machine too (else this one's only) */
+    const char *to_ip;               /* netem: a host on another machine (NULL: this one) */
     bool moves;                      /* view: moves every 20 ms and a click every 0.5 s (plans/09 S2) */
     bool wheel;                      /* view: a wheel notch every 0.5 s, the scroll hint checked (plans/10 X1) */
     bool inject;                     /* host: the viewers' input into this computer (a test machine) */

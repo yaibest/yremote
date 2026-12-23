@@ -65,7 +65,7 @@ int lab_capcheck(const lab_opts *o) {
     int hz = EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &dm) ? (int)dm.dmDisplayFrequency : 60;
     char err[200] = "";
     uint16_t cw = 0, ch = 0;
-    yr_capture *c = yr_capture_start(0, 0, 0, (uint16_t)(o->fps ? o->fps : 60), cc_pic, NULL, &cw, &ch, err, sizeof err);
+    yr_capture *c = yr_capture_start(0, 0, 0, (uint16_t)(o->fps ? o->fps : 60), cc_pic, NULL, NULL, &cw, &ch, err, sizeof err);
     if (!c) { fprintf(stderr, "capcheck: capture: %s\n", err); return 2; }
     int secs = o->seconds ? o->seconds : 10;
     uint64_t t0 = yr_now_us(), from = 0;

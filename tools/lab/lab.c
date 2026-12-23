@@ -5,7 +5,7 @@
  *                     [--motion 1] [--fec -1|0|1] [--seconds N] [--dir D] [--relays-only]
  *   yremote-lab view  [--connect 127.0.0.1:7200 --key K | --platform cfg.json --number N [--code C]] [--seconds N]
  *                     [--dir D] [--same-clock] [--relays-only] [--display-at T:N (another display T s after live)] [--area WxH]
- *   yremote-lab netem --listen 7201 --to 7200 [--loss 2] [--delay 40] [--jitter 10] [--rate 20]
+ *   yremote-lab netem --listen 7201 --to 7200 [--to-ip 192.168.1.2] [--lan] [--loss 2] [--delay 40] [--jitter 10] [--rate 20]
  *
  * A line every 2 s and a summary at the end; --same-clock (host and viewer on one machine): capture -> decoded too. */
 #include "lab.h"
@@ -753,8 +753,11 @@ int main(int argc, char **argv) {
     if (argc < 2) usage();
     char un[1100];   /* (a test machine whose screen is locked: said by the environment, or for what a service starts by a file) */
     yr_self_path(un, sizeof un - 16);
+    size_t unl = strlen(un);
     strcat(un, ".unlocked");
     if (getenv("YREMOTE_LAB_UNLOCKED") || yr_exists(un)) yr_person_test_here();
+    strcpy(un + unl, ".screen");   /* (the service's agent shows the real screen, not the synthetic one: its arguments are the service's) */
+    bool scr = yr_exists(un);
     if (!strcmp(argv[1], "--user-host")) return yr_user_host_main(argc, argv);   /* (started by the host engine) */
     static char hostbuf[256];
     lab_opts o = { .mode = argv[1], .dir = "/tmp/yremote-lab", .host = "127.0.0.1", .port = 7200, .key = "yremote-lab",
@@ -816,6 +819,7 @@ int main(int argc, char **argv) {
         else if (ARG("--frames")) o.frames = atoi(v);
         else if (ARG("--listen")) o.listen = atoi(v);
         else if (ARG("--to")) o.to_port = atoi(v);
+        else if (ARG("--to-ip")) o.to_ip = v;
         else if (ARG("--loss")) o.loss = atof(v);
         else if (ARG("--delay")) o.delay_ms = atof(v);
         else if (ARG("--jitter")) o.jitter_ms = atof(v);
@@ -826,6 +830,7 @@ int main(int argc, char **argv) {
         else if (ARG("--outage-for")) o.outage_for = atof(v);
         else if (!strcmp(a, "--relays-only")) o.relays_only = true;
         else if (!strcmp(a, "--same-clock")) o.same_clock = true;
+        else if (!strcmp(a, "--lan")) o.lan = true;
         else if (!strcmp(a, "--input")) o.input = true;
         else if (!strcmp(a, "--moves")) o.moves = true;
         else if (!strcmp(a, "--wheel")) o.wheel = true;
@@ -875,7 +880,7 @@ int main(int argc, char **argv) {
         if (getenv("YREMOTE_AUTO_ALLOW")) yr_agent_decide_by(allow_all);   /* (service-check.sh: no person to ask) */
         char pipe[1100];
         if (!o.pipe) { yr_conf_agent_pipe(o.dir, pipe, sizeof pipe); o.pipe = pipe; }
-        yr_source *src = o.src && !strcmp(o.src, "screen") ? NULL : lab_synth_source(o.w, o.h, o.motion);
+        yr_source *src = scr || (o.src && !strcmp(o.src, "screen")) ? NULL : lab_synth_source(o.w, o.h, o.motion);
         return yr_agent_run(o.dir, o.pipe, src);
     }
     usage();

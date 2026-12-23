@@ -3,6 +3,7 @@
  * three pixels a frame (every frame changes), 2: everything moves. */
 #include "lab.h"
 #include "yremote/base/yrutil.h"
+#include "yremote/os/capture.h"
 #include "yremote/os/video.h"
 #include "yremote/os/time.h"
 
@@ -41,7 +42,6 @@ static inline void put(uint8_t *p, uint8_t r, uint8_t g, uint8_t b) { p[0] = b; 
  * frame; 2: everything moves (a video) */
 static void synth_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion);
 void lab_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion);
-void lab_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion) { synth_paint(px, w, h, stride, seq, motion); }
 /* motion 3: the editor scrolls by the wheel only (plans/10 X1): LAB_WHEEL_PX pixels a notch, the viewer's wheels given
  * by the lab host's inject hook (lab_synth_wheel); one frame late, as an app redraws */
 #define LAB_WHEEL_PX 54
@@ -119,7 +119,9 @@ static bool lab_resized(uint64_t born) {
 static const struct { int w, h; uint8_t r, g, b; } extra[2] = { { 1280, 720, 170, 40, 40 }, { 1024, 768, 40, 140, 60 } };
 
 typedef struct {
-    int w, h, motion;
+    yr_source *src;
+    int w, h, motion;               /* the pictures handed out; painted at pw x ph (the display's) */
+    int pw, ph;
     int base_w, base_h, display;
     uint64_t born;
     uv_thread_t t;
@@ -178,16 +180,41 @@ static void page_paint(const page_img *pg, uint8_t *px, int w, int h, uint32_t s
     }
 }
 
+void lab_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion) {   /* (bench: one thread) */
+    static page_img page;
+    static bool tried;
+    if (!tried) { tried = true; page = page_load(); }
+    if (page.px && stride == w * 4) page_paint(&page, px, w, h, seq);
+    else synth_paint(px, w, h, stride, seq, motion);
+}
+
+/* px (w x h BGRA) into out (ow x oh, smaller): each pixel the mean of the four around its place */
+static void shrink(const uint8_t *px, int w, int h, uint8_t *out, int ow, int oh) {
+    for (int y = 0; y < oh; y++) {
+        int sy = (int)((int64_t)y * h / oh), sy2 = sy + 1 < h ? sy + 1 : sy;
+        const uint8_t *a = px + (size_t)sy * w * 4, *b = px + (size_t)sy2 * w * 4;
+        uint8_t *o = out + (size_t)y * ow * 4;
+        for (int x = 0; x < ow; x++, o += 4) {
+            int sx = (int)((int64_t)x * w / ow) * 4, sx2 = sx + 4 < w * 4 ? sx + 4 : sx;
+            for (int c = 0; c < 3; c++) o[c] = (uint8_t)((a[sx + c] + a[sx2 + c] + b[sx + c] + b[sx2 + c] + 2) / 4);
+            o[3] = 255;
+        }
+    }
+}
+
 static void synth_run(void *arg) {
     synth *s = arg;
     static page_img page;   /* (loaded once for the process) */
     static bool page_tried;
     if (!page_tried) { page_tried = true; page = page_load(); }
-    uint8_t *px = yb_malloc((size_t)s->w * s->h * 4);
+    uint8_t *px = yb_malloc((size_t)s->pw * s->ph * 4);
+    uint8_t *out = s->w == s->pw && s->h == s->ph ? NULL : yb_malloc((size_t)s->w * s->h * 4);   /* (fitted: y_start) */
     /* four images in turn: the encoder may still hold the last one or two (a new IOSurface a frame costs ~10 ms) */
     void *imgs[4];
-    synth_paint(px, s->w, s->h, s->w * 4, 0, s->motion);
-    for (int i = 0; i < 4; i++) imgs[i] = yr_image_from_bgra(px, s->w, s->h, s->w * 4);
+    synth_paint(px, s->pw, s->ph, s->pw * 4, 0, s->motion);
+    if (out) shrink(px, s->pw, s->ph, out, s->w, s->h);
+    for (int i = 0; i < 4; i++) imgs[i] = yr_image_from_bgra(out ? out : px, s->w, s->h, s->w * 4);
+    uint64_t moved_at = 0, given_at = 0;   /* when the page last moved and a picture was last given (yr_source.more) */
     uint64_t period = 1000000u / (s->fps ? s->fps : 60), next = yr_now_us();
     /* YREMOTE_LAB_STILL_S=N: the first N seconds still (a picture every 0.5 s, as ScreenCaptureKit repeats one), then
      * the motion: a screen left alone, then scrolled (the rate controller's start from nothing) */
@@ -216,45 +243,62 @@ static void synth_run(void *arg) {
             still = in < (uint64_t)burst_s * 1000000u;
             jump = (uint32_t)((now - s->born) / cyc) * 7919u * 40u;   /* (a new page each burst: far from the last) */
         }
-        if (still && seq % 30) continue;
+        if (still && seq % 30) {   /* (a still screen: once more soon when the host asks, as the captures do) */
+            uint64_t t = yr_now_us(), since = t - moved_at;
+            if (!moved_at || since < YR_SHARPEN_FROM_US || since >= YR_SHARPEN_MAX_US || t - given_at < YR_SHARPEN_EVERY_US ||
+                !s->src->more || getenv("YREMOTE_LAB_NO_SHARPEN") || !s->src->more(s->u)) continue;
+        }
+        given_at = yr_now_us();
+        if (!still) moved_at = given_at;
         uint32_t pseq = still ? (burst_s ? painted : 0) : ++painted;
         if (burst_s) pseq += jump;
         int sc = lab_wheel_scroll;   /* (one read: painted at it, and its move said) */
         lab_paint_scroll = sc;
-        if (page.px) page_paint(&page, px, s->w, s->h, pseq);
+        if (page.px) page_paint(&page, px, s->pw, s->ph, pseq);
         else if (s->motion == 4) {   /* (two scenes a second each, as Alt+Tab between two windows: plans/10 X3) */
-            if (((yr_now_us() - s->born) / 1000000u) % 2) synth_paint(px, s->w, s->h, s->w * 4, 1234, 2);
-            else synth_paint(px, s->w, s->h, s->w * 4, pseq, 0);
-        } else synth_paint(px, s->w, s->h, s->w * 4, pseq, still && !burst_s ? 0 : s->motion);
+            if (((yr_now_us() - s->born) / 1000000u) % 2) synth_paint(px, s->pw, s->ph, s->pw * 4, 1234, 2);
+            else synth_paint(px, s->pw, s->ph, s->pw * 4, pseq, 0);
+        } else synth_paint(px, s->pw, s->ph, s->pw * 4, pseq, still && !burst_s ? 0 : s->motion);
         if (s->display > 0)   /* (another display: its title bar in its own color) */
-            for (int y = 0; y < 40 && y < s->h; y++)
-                for (int x = 0; x < s->w; x++) put(px + (size_t)y * s->w * 4 + (size_t)x * 4, extra[s->display - 1].r, extra[s->display - 1].g, extra[s->display - 1].b);
+            for (int y = 0; y < 40 && y < s->ph; y++)
+                for (int x = 0; x < s->pw; x++) put(px + (size_t)y * s->pw * 4 + (size_t)x * 4, extra[s->display - 1].r, extra[s->display - 1].g, extra[s->display - 1].b);
         s->nmoves = 0;
         if (s->motion == 3 && !page.px) {   /* (as Desktop Duplication says: the editor's part, moved by the scroll's change) */
             int d = sc - s->painted_scroll;
             s->painted_scroll = sc;
-            int side = s->w / 6, top = 40;
+            int side = s->pw / 6, top = 40;
             if (d) {
-                s->moves[0] = (yr_move){ (uint16_t)(side * 65535 / s->w), (uint16_t)(top * 65535 / s->h),
-                                         (uint16_t)((s->w - side) * 65535 / s->w), (uint16_t)((s->h - top) * 65535 / s->h),
-                                         (int32_t)((int64_t)-d * 65535 / s->h) };
+                s->moves[0] = (yr_move){ (uint16_t)(side * 65535 / s->pw), (uint16_t)(top * 65535 / s->ph),
+                                         (uint16_t)((s->pw - side) * 65535 / s->pw), (uint16_t)((s->ph - top) * 65535 / s->ph),
+                                         (int32_t)((int64_t)-d * 65535 / s->ph) };
                 s->nmoves = 1;
             }
         }
+        if (out) shrink(px, s->pw, s->ph, out, s->w, s->h);
         void *img = imgs[seq % 4];
-        if (img && yr_image_write(img, px, s->w * 4)) s->fn(s->u, img, yr_now_us());
+        if (img && yr_image_write(img, out ? out : px, s->w * 4)) s->fn(s->u, img, yr_now_us());
     }
     for (int i = 0; i < 4; i++) yr_image_release(imgs[i]);
     free(px);
+    free(out);
 }
 
 static int y_start(yr_source *src, int display, uint16_t max_w, uint16_t max_h, uint16_t fps, yr_source_fn fn, void *u, char *err,
                    size_t cap) {
     synth *s = src->impl;
-    (void)max_w; (void)max_h; (void)err; (void)cap;
+    (void)err; (void)cap;
     s->display = display > 0 && display <= 2 ? display : 0;
-    s->w = s->display ? extra[s->display - 1].w : lab_resized(s->born) ? 1600 : s->base_w;
-    s->h = s->display ? extra[s->display - 1].h : lab_resized(s->born) ? 900 : s->base_h;
+    s->pw = s->display ? extra[s->display - 1].w : lab_resized(s->born) ? 1600 : s->base_w;
+    s->ph = s->display ? extra[s->display - 1].h : lab_resized(s->born) ? 900 : s->base_h;
+    s->w = s->pw;
+    s->h = s->ph;
+    if (getenv("YREMOTE_LAB_FIT")) {   /* (fitted into the viewers' box, as the captures do; else always the whole size) */
+        double k = 1;
+        if (max_w && s->pw > max_w) k = (double)max_w / s->pw;
+        if (max_h && s->ph * k > max_h) k = (double)max_h / s->ph;
+        s->w = (int)(s->pw * k) & ~1;
+        s->h = (int)(s->ph * k) & ~1;
+    }
     s->fn = fn;
     s->u = u;
     s->fps = fps;
@@ -301,12 +345,13 @@ static void y_size(yr_source *src, uint16_t *w, uint16_t *h) {
 yr_source *lab_synth_source(int w, int h, int motion) {
     yr_source *src = yb_calloc(1, sizeof *src);
     synth *s = yb_calloc(1, sizeof *s);
-    s->w = s->base_w = w;
-    s->h = s->base_h = h;
+    s->w = s->pw = s->base_w = w;
+    s->h = s->ph = s->base_h = h;
     s->motion = motion;
     s->born = yr_now_us();
     uv_mutex_init(&s->lock);
     src->impl = s;
+    s->src = src;
     src->start = y_start;
     src->stop = y_stop;
     src->displays = y_displays;

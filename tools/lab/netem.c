@@ -1,6 +1,7 @@
 /* A UDP forwarder that impairs the path, for tests on one machine (from the P0 spike, ycode branch ycode/desk-p0):
  *   viewer -> 127.0.0.1:listen -> (loss, delay, jitter, a bottleneck rate with a router's queue) -> 127.0.0.1:to_port
- * and back. One viewer (the first address that sends). */
+ * and back. One viewer (the first address that sends). --lan: listens on every address, for a viewer on another machine;
+ * --to-ip: to a host there. */
 #include "lab.h"
 
 #include <arpa/inet.h>
@@ -80,10 +81,11 @@ static void flush(dirq *d, int fd, const struct sockaddr_in *to) {
 int lab_netem(const lab_opts *o) {
     int lfd = socket(AF_INET, SOCK_DGRAM, 0), ufd = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in la = { .sin_family = AF_INET, .sin_port = htons((uint16_t)o->listen) };
-    la.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    la.sin_addr.s_addr = htonl(o->lan ? INADDR_ANY : INADDR_LOOPBACK);
     if (bind(lfd, (struct sockaddr *)&la, sizeof la)) { perror("netem: bind"); return 2; }
     struct sockaddr_in host = { .sin_family = AF_INET, .sin_port = htons((uint16_t)o->to_port) };
     host.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (o->to_ip && inet_pton(AF_INET, o->to_ip, &host.sin_addr) != 1) { fprintf(stderr, "netem: --to-ip %s?\n", o->to_ip); return 2; }
     int big = 4 << 20;
     setsockopt(lfd, SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
     setsockopt(ufd, SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
