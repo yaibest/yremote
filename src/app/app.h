@@ -83,7 +83,7 @@ typedef struct {
     bool pw_old;                    /* the one set is from before the present rules */
     bool pw_editing;
     /* macOS permissions, asked every 2 s while the page shows them */
-    bool screen_ok, inject_ok;
+    bool screen_ok, inject_ok, auto_ok;
     double perms_t;
     yr_records *records;            /* this window's host's record (<data>/records.jsonl); the service keeps its own */
     /* the platform (plans/08 Y1): its config in A.platform; its name and id for the page */
@@ -182,6 +182,7 @@ int app_conn_add_display(int i, int display); /* that computer's other display i
 void app_front_set(int i);                    /* -1: none in front */
 void app_password_set(const char *pw);        /* this computer's access password (A.pw_bad: refused, why) */
 void app_password_clear(void);
+void app_power_ask(void);           /* macOS asks the person whether this program may restart this Mac */
 void app_tools_set(unsigned tools, bool fwd_lan);   /* the remote tools opened here (YR_PERM_TOOLS bits; off by default) */
 void app_owner_free_set(bool on);             /* my account's devices need no access password (off by default) */
 void app_key_renew(void);                     /* a new direct key: the old stops working at once */

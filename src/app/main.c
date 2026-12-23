@@ -13,6 +13,7 @@
 #include "yremote/os/files.h"
 #include "yremote/os/inject.h"
 #include "yremote/os/net.h"
+#include "yremote/os/power.h"
 #include "yremote/os/time.h"
 #include "yremote/os/desk.h"
 #include "yremote/session/auth.h"
@@ -376,7 +377,7 @@ void app_desk_init(void) {
     yr_desk_host h;
     memset(&h, 0, sizeof h);
     h.version = YR_DESK_HOST_VERSION;
-    h.features = YR_DESK_F_ALL | YR_DESK_F_FILES | YR_DESK_F_TERM | YR_DESK_F_PORTS;
+    h.features = YR_DESK_F_ALL | YR_DESK_F_FILES | YR_DESK_F_TERM | YR_DESK_F_PORTS | YR_DESK_F_RECORD | YR_DESK_F_POWER;
     h.keymap = &A.keymap;
     h.keymap_changed = desk_keymap_changed;
     h.sidebar = &A.sidebar;
@@ -507,7 +508,16 @@ void app_owner_free_set(bool on) {
     hosting_restart();
 }
 
+/* restarts are allowed from here on: macOS asks once whether this program may send them ("Automation"), now that someone is
+ * sitting here (it blocks until they answer: a thread of its own) */
+static void power_ask(void *u) { (void)u; yr_power_allowed(true); }
+void app_power_ask(void) {
+    uv_thread_t t;
+    if (!uv_thread_create(&t, power_ask, NULL)) uv_thread_detach(&t);
+}
+
 void app_tools_set(unsigned tools, bool fwd_lan) {
+    if ((tools & ~A.acc.tools) & YR_PERM_POWER) app_power_ask();
     if (A.by_service) {   /* (an administrator's: app_service_follow shows it once the service says so) */
         uv_mutex_lock(&A.prompt_lock);
         A.W.tools_want = tools;

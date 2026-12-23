@@ -178,6 +178,7 @@ int lab_host(const lab_opts *o) {
     c.access.tools = o->tools;
     c.access.fwd_lan = o->fwd_lan;
     if (o->privacy) c.privacy = lab_privacy(o->privacy, o->dir);
+    if (o->power) c.power = lab_power(o->dir);
     log_inputs = o->log_input;
     real_inject = o->inject;
     c.hooks.inject = lab_inject;
@@ -432,6 +433,7 @@ int lab_view(const lab_opts *o) {
     if (lab_term_wanted(o)) { lab_term_init(); c.want |= YR_PERM_TERM; c.hooks.term = lab_term_event; }
     if (o->fwd) c.want |= YR_PERM_FWD;
     if (o->privacy) c.want |= YR_PERM_PRIVACY;
+    if (o->power) c.want |= YR_PERM_POWER;
     c.no_pic = o->no_pic;
     c.hooks.fs = lab_fs_reply;
     c.play_audio = o->play;
@@ -542,6 +544,7 @@ int lab_view(const lab_opts *o) {
         }
         if (o->fwd) fwd_say(v, false);
         if (o->privacy) lab_privacy_tick(v);
+        lab_keep_tick(v, o, t_live);
         if (t_live && lab_tasks_wanted(o) && lab_tasks_tick(v, o)) break;
         if (t_live && lab_term_wanted(o) && lab_term_tick(v, o)) break;
         static uint32_t file_id;
@@ -587,6 +590,7 @@ int lab_view(const lab_opts *o) {
     yr_viewer_stats s;
     yr_viewer_stats_get(v, &s);
     if (o->fwd) fwd_say(v, true);
+    lab_keep_end(v, o);
     yr_viewer_close(v);
     uv_mutex_lock(&VS.lock);
     printf("\n=== view summary: %s, %llu frames in, %llu decoded, %llu failed, %llu skipped, %llu losses told, %llu decoded "
@@ -782,6 +786,8 @@ int main(int argc, char **argv) {
         else if (ARG("--fs-list")) o.fs_list = v;
         else if (ARG("--term")) o.term = v;
         else if (ARG("--fwd")) o.fwd = v;
+        else if (ARG("--power")) o.power = v;
+        else if (ARG("--record")) o.record = v;
         else if (ARG("--answer")) o.answer = !strcmp(v, "over") ? YR_TA_OVER : !strcmp(v, "both") ? YR_TA_BOTH : YR_TA_SKIP;
         else if (!strcmp(a, "--no-pic")) o.no_pic = true;
         else if (!strcmp(a, "--fwd-lan")) o.fwd_lan = true;

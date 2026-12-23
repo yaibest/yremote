@@ -20,7 +20,7 @@ K="yremote-lab-fw1"
 python3 "$ROOT/tools/lab/fwd_peer.py" serve 17340 & SERVER=$!
 disown -a
 trap 'pkill -f "$L host --port 7330"; pkill -f "$L netem --listen 733"; pkill -f "$L view --connect 127.0.0.1:733"; kill $SERVER 2>/dev/null' EXIT
-sleep 0.7; grep -q "listening on" "$S/h.log" || { echo "fwd-check: no host"; cat "$S/h.log"; exit 1; }
+for _ in $(seq 1 80); do grep -q "listening on" "$S/h.log" && break; sleep 0.1; done; sleep 0.3; grep -q "listening on" "$S/h.log" || { echo "fwd-check: no host"; cat "$S/h.log"; exit 1; }
 up() { for _ in $(seq 1 150); do grep -q "forwarding up" "$1" && return; sleep 0.1; done; bad "the channel did not come ($1)"; }
 back() { python3 - "$1" <<'P'   # an echo through the port, tried until it works
 import socket, sys, time

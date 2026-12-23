@@ -108,8 +108,9 @@ mac() {
         what=$(security find-identity -v -p codesigning | grep "$id" | sed 's/.*"\(.*\)".*/\1/')
         local ts=--timestamp
         case "$what" in "Developer ID"*) ;; *) ts=--timestamp=none ;; esac   # (Apple Development: no timestamp needed)
-        # the hardened runtime (notarization wants it); no entitlements: no JIT, no microphone, nothing sandboxed
-        codesign --force --options runtime $ts --sign "$id" "$app"
+        # the hardened runtime (notarization wants it); one entitlement (Apple events: restart and shut
+        # down); no JIT, no microphone, nothing sandboxed
+        codesign --force --options runtime --entitlements packaging/macos/YRemote.entitlements $ts --sign "$id" "$app"
         codesign --verify --strict --verbose=1 "$app"
         spctl --assess --type execute --verbose=2 "$app" 2>&1 | sed 's/^/package: spctl: /' || true   # (rejected until notarized: expected)
     else

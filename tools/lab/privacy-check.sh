@@ -19,7 +19,7 @@ python3 -c "import time; print(time.monotonic())" >/dev/null
 "$L" netem --listen 7342 --to 7340 --delay 20 --outage-at 6 --outage-for 8 > "$S/n.log" 2>&1 & N0=$(python3 -c "import time; print(time.clock_gettime(time.CLOCK_UPTIME_RAW if hasattr(time, 'CLOCK_UPTIME_RAW') else time.CLOCK_MONOTONIC))")
 disown -a
 trap 'pkill -f "$L host --port 734"; pkill -f "$L netem --listen 7342"; pkill -f "$L view --connect 127.0.0.1:734"' EXIT
-sleep 0.7; grep -q "listening on" "$S/h.log" || { echo "privacy-check: no host"; cat "$S/h.log"; exit 1; }
+for _ in $(seq 1 80); do grep -q "listening on" "$S/h.log" && break; sleep 0.1; done; sleep 0.3; grep -q "listening on" "$S/h.log" || { echo "privacy-check: no host"; cat "$S/h.log"; exit 1; }
 until_line() { for _ in $(seq 1 $((${3:-10} * 10))); do grep -q "$1" "$2" && return 0; sleep 0.1; done; return 1; }
 at() { sed -n "s/^lab [a-z]*: privacy $1.* at \([0-9.]*\)/\1/p" "$2" | sed -n "${3:-1}p"; }
 

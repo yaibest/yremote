@@ -79,6 +79,7 @@ static void record_text(const yr_rec *r, char *t, size_t cap, char *d, size_t dc
         break;
     case YR_REC_POWER:
         SF(t, cap, !strcmp(r->what, "shutdown") ? STR_rec_shutdown : !strcmp(r->what, "logout") ? STR_rec_logout : STR_rec_restart, KIT_TS("who", who));
+        if (r->why[0]) yb_snprintf(d, dcap, "%s", S(!strcmp(r->why, "failed") ? STR_rec_power_failed : !strcmp(r->why, "taken back") ? STR_rec_power_back : STR_rec_power_stopped));
         break;
     default: yb_snprintf(t, cap, "?"); break;
     }

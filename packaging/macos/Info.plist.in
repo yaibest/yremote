@@ -15,6 +15,7 @@
     <key>LSMinimumSystemVersion</key><string>12.3</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSAppleEventsUsageDescription</key><string>YRemote restarts, shuts down or logs out this Mac when a computer you allow asks for it.</string>
     <key>NSScreenCaptureUsageDescription</key><string>YRemote shows this screen to the computers you allow.</string>
 </dict>
 </plist>

@@ -16,6 +16,7 @@
 #include "yremote/base/keys.h"
 #include "yremote/os/capture.h"
 #include "yremote/os/inject.h"
+#include "yremote/os/power.h"
 #include "yremote/os/spawn.h"
 #include "yremote/os/svc.h"
 #include "yremote/os/time.h"
@@ -119,51 +120,6 @@ static void key_text(cui_ctx *ui, const char *id, const char *key, float size) {
     }
     float w = cui_measure_text(ui, CUI_FONT_MONO, size, k.text, -1).width + 2;
     cui_canvas(ui, id, CUI_PX(w), CUI_PX(size + 8), paint_key, &k, sizeof k);
-}
-
-/* a computer's row in the sidebar: an icon, the name, a line under it (a dot before it), a note at the right */
-typedef struct {
-    char name[128], sub[160], note[32];
-    const char *icon;
-    int tone;
-    bool selected, hovered;
-    bool closable;                /* an x at the right while hovered (a session's: disconnects only it) */
-} row_paint;
-
-static cui_rect row_close_rect(cui_rect r) { return (cui_rect){ r.x + r.w - 30, r.y + (r.h - 22) / 2, 22, 22 }; }
-static bool in_rect(cui_vec2 m, cui_rect r) { return m.x >= r.x && m.y >= r.y && m.x < r.x + r.w && m.y < r.y + r.h; }
-
-static void paint_row(cui_ctx *ui, cui_rect r, void *u) {
-    const row_paint *w = u;
-    const kit_palette *p = kit_pal();
-    kit_item_band(ui, r, w->selected, true, w->hovered);
-    float x = r.x + 10;
-    cui_draw_icon(ui, w->icon, (cui_rect){ x, r.y, 18, r.h }, 16, kit_c(w->selected ? p->accent : p->text_muted));
-    x += 28;
-    float right = r.x + r.w - 10;
-    if (w->closable && w->hovered) {
-        cui_rect cr = row_close_rect(r);
-        if (in_rect(cui_mouse_pos(ui), cr)) cui_draw_rect(ui, cr, CUI_CORNERS(5), kit_c(p->hover));
-        cui_draw_icon(ui, CUI_ICON_X, cr, 13, kit_c(p->text_muted));
-        right = cr.x - 4;
-    } else if (w->note[0]) {
-        float nw = cui_measure_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, w->note, -1).width;
-        cui_draw_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, (cui_vec2){ right - nw, kit_text_top(ui, CUI_FONT_BODY, KIT_FONT_SMALL, r.y, r.h) },
-                      kit_c(p->text_dim), w->note, -1);
-        right -= nw + 8;
-    }
-    char fit[160];
-    kit_fit_text(ui, CUI_FONT_MEDIUM, KIT_FONT, w->name, right - x, false, fit, sizeof fit);
-    cui_draw_text(ui, CUI_FONT_MEDIUM, KIT_FONT, (cui_vec2){ x, kit_text_top(ui, CUI_FONT_MEDIUM, KIT_FONT, r.y + 3, 20) }, kit_c(p->text), fit, -1);
-    float sx = x;
-    if (w->tone) {
-        float cy = r.y + 31;
-        cui_draw_rect(ui, (cui_rect){ sx, cy - 3, 6, 6 }, CUI_CORNERS(3), tone(w->tone));
-        sx += 11;
-    }
-    kit_fit_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, w->sub, right - sx, false, fit, sizeof fit);
-    cui_draw_text(ui, CUI_FONT_BODY, KIT_FONT_SMALL, (cui_vec2){ sx, kit_text_top(ui, CUI_FONT_BODY, KIT_FONT_SMALL, r.y + 21, 20) },
-                  kit_c(p->text_muted), fit, -1);
 }
 
 /* when, as a person says it: the time today, "Yesterday", else the day */
@@ -1111,6 +1067,7 @@ static void me_page(cui_ctx *ui) {
         A.perms_t = now;
         A.screen_ok = yr_capture_allowed(false);
         A.inject_ok = yr_inject_allowed(false);
+        A.auto_ok = !(A.acc.tools & YR_PERM_POWER) || yr_power_allowed(false) == 1;
     }
     cui_request_wakeup(ui, 2.0f);
     cui_scroll(ui, .id = "me-scroll", .width = CUI_FILL, .height = CUI_FILL) {
@@ -1397,6 +1354,15 @@ static void me_page(cui_ctx *ui) {
                         if (!yr_inject_allowed(true)) open_privacy("Privacy_Accessibility");
                     }
                     kit_setting_end(ui);
+                    if (A.acc.tools & YR_PERM_POWER) {   /* (asked when its switch goes on: main.c app_tools_set) */
+                        kit_setting_begin_ex(ui, "perm-auto", S(STR_perm_auto), &(kit_setting_opts){ .description = S(STR_perm_auto_desc) });
+                        status(ui, A.auto_ok ? S(STR_allowed) : S(STR_not_allowed), A.auto_ok ? 1 : 2);
+                        if (!A.auto_ok && kit_button(ui, "perm-auto-go", S(STR_open_settings), KIT_BUTTON_NEUTRAL, true)) {
+                            if (!yr_power_allowed(false)) open_privacy("Privacy_Automation");   /* (said no before) */
+                            else app_power_ask();
+                        }
+                        kit_setting_end(ui);
+                    }
                 }
 #endif
             }
@@ -1511,6 +1477,7 @@ static float banner(cui_ctx *ui, float w) {
         yb_snprintf(vs[i].peer, sizeof vs[i].peer, "%s", hv[i].peer);
         vs[i].grant = hv[i].grant;
         vs[i].mute = hv[i].mute;
+        vs[i].rec = hv[i].rec;
         vs[i].lock = hv[i].lock;
         int64_t t = (int64_t)time(NULL) - hv[i].since;
         vs[i].seconds = hv[i].since && t > 0 ? (int)t : 0;

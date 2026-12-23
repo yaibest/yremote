@@ -19,7 +19,7 @@ K="yremote-lab-tm1"
 "$L" netem --listen 7322 --to 7320 --delay 60 --rate 20 --outage-at 7 --outage-for "$OUT" > "$S/n2.log" 2>&1 &
 disown -a
 trap 'pkill -f "$L host --port 7320"; pkill -f "$L netem --listen 732"' EXIT
-sleep 0.7; grep -q "listening on" "$S/h.log" || { echo "term-check: no host"; cat "$S/h.log"; exit 1; }
+for _ in $(seq 1 80); do grep -q "listening on" "$S/h.log" && break; sleep 0.1; done; sleep 0.3; grep -q "listening on" "$S/h.log" || { echo "term-check: no host"; cat "$S/h.log"; exit 1; }
 "$L" view --connect 127.0.0.1:7322 --key $K --password "$K" --dir "$S/v2" --seconds $((OUT + 60)) --no-pic --term outage > "$S/v2.log" 2>&1 &
 V2=$!
 "$L" view --connect 127.0.0.1:7321 --key $K --password "$K" --dir "$S/v1" --seconds 60 --term bench > "$S/v1.log" 2>&1

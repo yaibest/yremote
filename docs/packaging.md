@@ -18,7 +18,7 @@
 - 这台 Mac 上有两个身份（2026-12-19）：`Developer ID Application: xiaoxiang Li (K3A8GL65N8)`、`Apple Development: yuworm@163.com (XR5XTC2Q2D)`；`make package-signed` 用前者，签出来的程序在 hardened runtime 下照常运行（截图验过）。
 - 第三方许可证：根目录 `THIRD-PARTY-LICENSES.txt`，`tools/gen-third-party-licenses.py` 生成（加了库就改它的 `PARTS`，`tests/run.sh` 用 `--check` 查）；macOS 放在 app 的 `Resources` 里和 zip 里，Windows 放在程序旁边。
 - 大小（第 13 批 T3 加了终端，`libghostty-vt`）：macOS 可执行文件 4.43 → 7.09 MB，zip 2.40 → 3.61 MB；Windows 的 exe 3.29 → 5.45 MB，压缩后 1.58 → 2.60 MB。
-- 没有 entitlements：不用 JIT、不用麦克风（系统声音经 ScreenCaptureKit）、不进沙盒。屏幕录制、辅助功能权限按签名的身份记：换了签名身份，系统设置里要重新允许。
+- entitlements 只有一条 `com.apple.security.automation.apple-events`（`packaging/macos/YRemote.entitlements`）：重启、关机、注销是发给 loginwindow 的 Apple 事件，第一次要用户在系统的“自动化”提示里允许（`Info.plist` 的 `NSAppleEventsUsageDescription`）。不用 JIT、不用麦克风（系统声音经 ScreenCaptureKit）、不进沙盒。屏幕录制、辅助功能权限按签名的身份记：换了签名身份，系统设置里要重新允许。
 ## macOS 的 dmg
 
 `YRemote-<版本>-macos.dmg`：打开是 640×400 的窗口，背景上一个箭头和“把 YRemote 拖进‘应用程序’”，左边 YRemote.app、右边“应用程序”的替身，卷有 YRemote 的图标。做法（`tools/package.sh` 的 `make_dmg`）：可写的镜像（`-size` 多留 16 MB，`-srcfolder` 本身留的空间放不下卷图标）里由 Finder 的 AppleScript 摆好窗口和图标，**之后**才放 `.VolumeIcon.icns`（Finder 那一步会把之前放的删掉），再压成 UDZO。Finder 不能被脚本控制时（没权限、没有图形会话）照样出 dmg，只是没有摆放。签名时 dmg 也签。

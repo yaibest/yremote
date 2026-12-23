@@ -33,7 +33,7 @@ K="yremote-lab-tk1"
 "$L" netem --listen 7312 --to 7310 --delay 60 --rate "$RATE" --outage-at 4 --outage-for 14 > "$S/n2.log" 2>&1 &
 disown -a
 trap 'pkill -f "$L host --port 7310"; pkill -f "$L netem --listen 731"' EXIT
-sleep 0.7; grep -q "listening on" "$S/h.log" || { echo "tasks-check: no host"; cat "$S/h.log"; exit 1; }
+for _ in $(seq 1 80); do grep -q "listening on" "$S/h.log" && break; sleep 0.1; done; sleep 0.3; grep -q "listening on" "$S/h.log" || { echo "tasks-check: no host"; cat "$S/h.log"; exit 1; }
 "$L" view --connect 127.0.0.1:7312 --key $K --password "$K" --dir "$S/v3" --seconds 600 --no-pic --put "$S/in/big.bin" --into "$S/up" > "$S/v3.log" 2>&1 &
 BIGV=$!
 "$L" view --connect 127.0.0.1:7311 --key $K --password "$K" --dir "$S/v1" --seconds 120 --put "$S/in/many" --into "$S/up" > "$S/v1.log" 2>&1

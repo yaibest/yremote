@@ -18,6 +18,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/yremote-tests.XXXXXX")
 one() { local n=$1; shift; if "$@" > "$T/$n.log" 2>&1; then echo ok > "$T/$n.rc"; else echo FAILED > "$T/$n.rc"; fi; }
 (one reconnect tools/lab/reconnect-check.sh build-rel
  one revoke tools/lab/revoke-check.sh build-rel
+ one keep tools/lab/keep-check.sh build-rel
  one tasks tools/lab/tasks-check.sh build-rel) &
 (one app-unit build/yremote_app_unit
  one fuzz-seeds third_party/libyremote/tools/fuzz.sh replay   # (libyremote built on its own: the libraries beside it here)
@@ -34,7 +35,7 @@ one() { local n=$1; shift; if "$@" > "$T/$n.log" 2>&1; then echo ok > "$T/$n.rc"
  one privacy tools/lab/privacy-check.sh build-rel) &
 wait
 bad=0
-for n in unit app-unit fuzz-seeds service reconnect files tasks user-host audio displays term fwd privacy password grant revoke; do
+for n in unit app-unit fuzz-seeds service reconnect files tasks user-host audio displays term fwd privacy keep password grant revoke; do
     rc=$(cat "$T/$n.rc" 2>/dev/null || echo "not run")
     echo "== $n $rc"
     if [ "$rc" = ok ]; then tail -2 "$T/$n.log"; else bad=1; cat "$T/$n.log" 2>/dev/null; fi
