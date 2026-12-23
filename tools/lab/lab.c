@@ -30,6 +30,7 @@
 #include "yremote/os/clipboard.h"
 #include "yremote/os/cursor.h"
 #include "yremote/os/time.h"
+#include "yremote/os/wol.h"
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -433,7 +434,7 @@ int lab_view(const lab_opts *o) {
     if (lab_term_wanted(o)) { lab_term_init(); c.want |= YR_PERM_TERM; c.hooks.term = lab_term_event; }
     if (o->fwd) c.want |= YR_PERM_FWD;
     if (o->privacy) c.want |= YR_PERM_PRIVACY;
-    if (o->power) c.want |= YR_PERM_POWER;
+    if (o->power || o->wake) c.want |= YR_PERM_POWER;
     c.no_pic = o->no_pic;
     c.hooks.fs = lab_fs_reply;
     c.play_audio = o->play;
@@ -788,6 +789,7 @@ int main(int argc, char **argv) {
         else if (ARG("--fwd")) o.fwd = v;
         else if (ARG("--power")) o.power = v;
         else if (ARG("--record")) o.record = v;
+        else if (ARG("--wake")) o.wake = v;
         else if (ARG("--answer")) o.answer = !strcmp(v, "over") ? YR_TA_OVER : !strcmp(v, "both") ? YR_TA_BOTH : YR_TA_SKIP;
         else if (!strcmp(a, "--no-pic")) o.no_pic = true;
         else if (!strcmp(a, "--fwd-lan")) o.fwd_lan = true;
@@ -841,6 +843,14 @@ int main(int argc, char **argv) {
     if (!strcmp(o.mode, "view")) return lab_view(&o);
     if (!strcmp(o.mode, "netem")) return lab_netem(&o);
     if (!strcmp(o.mode, "bench")) return lab_bench(&o);
+    if (!strcmp(o.mode, "wake")) {   /* (this computer's networks; --wake MAC: the packet, for real) */
+        yr_lan l[YR_LANS_MAX];
+        uint8_t m[6];
+        int n = yr_lans_here(l, YR_LANS_MAX);
+        for (int i = 0; i < n; i++) printf("a %s card, its network %02x%02x%02x..\n", l[i].wired ? "wired" : "Wi-Fi", l[i].net[0], l[i].net[1], l[i].net[2]);
+        if (!o.wake) return 0;
+        return yr_mac_text(o.wake, m) ? -yr_wake_send(m) : 2;
+    }
     if (!strcmp(o.mode, "oscheck")) return lab_oscheck();
     if (!strcmp(o.mode, "audiocheck")) return lab_audiocheck();
     if (!strcmp(o.mode, "capcheck")) return lab_capcheck(&o);

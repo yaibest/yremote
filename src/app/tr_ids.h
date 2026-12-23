@@ -36,6 +36,7 @@ enum {
     STR_card_rename,
     STR_card_term,
     STR_card_try_anyway,
+    STR_card_wake,
     STR_cards_full,
     STR_change,
     STR_clear,
@@ -236,6 +237,7 @@ enum {
     STR_rec_term,
     STR_rec_term_open,
     STR_rec_trash,
+    STR_rec_wake,
     STR_rec_wrong,
     STR_recent,
     STR_recent_title,
@@ -321,6 +323,10 @@ enum {
     STR_updated_now,
     STR_use,
     STR_viewers_n,
+    STR_wake_failed,
+    STR_wake_nobody,
+    STR_wake_sent,
+    STR_wake_via,
     STR_yesterday,
     STR_COUNT
 };

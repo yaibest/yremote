@@ -1,10 +1,11 @@
 /* Recording and power in the lab (docs/plans/13-remote-tools.md T6). Host: --power fake: this computer is not restarted,
  * what would have been is printed; in --dir the files pw-no (the system has not allowed it) and pw-fail play the system's
- * answers. View: --record DIR: the picture recorded there from the first one on, what came of it printed; --power
+ * answers. View: --record DIR: the picture recorded there from the first one on, what came of it printed; --wake MAC: that card started from the host. --power
  * restart|shutdown|logout[,back=S]: asked for 1 s after live, taken back after S seconds; what the host says printed. */
 #include "lab.h"
 #include "yremote/base/yrutil.h"
 #include "yremote/os/files.h"
+#include "yremote/os/wol.h"
 #include "yremote/viewer/viewer.h"
 
 #include <stdio.h>
@@ -25,8 +26,13 @@ static int run(int what) {
     fflush(stdout);
     return file("pw-fail") ? -1 : 0;
 }
+static int wake(const uint8_t mac[6]) {
+    printf("lab host: wake %02x:%02x:%02x:%02x:%02x:%02x\n", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    fflush(stdout);
+    return 0;
+}
 const void *lab_power(const char *d) {
-    static const yr_power_ops ops = { can, allowed, run };
+    static const yr_power_ops ops = { can, allowed, run, wake };
     dir = d;
     return &ops;
 }
@@ -50,6 +56,21 @@ static void power_tick(yr_viewer *v, const char *how, uint64_t live) {
     n0 = n;
 }
 
+/* another computer started from the host (--wake MAC), where the host said it is printed */
+static void wake_tick(yr_viewer *v, const char *mac) {
+    static const char *const st[] = { "none", "asked", "sent", "denied", "failed" };
+    static int s0 = -2;
+    uint8_t m[6];
+    if (s0 == -2) {
+        yr_lan l[YR_LANS_MAX];
+        printf("lab view: networks %d\n", yr_viewer_lans(v, l));
+        if (yr_mac_text(mac, m)) yr_viewer_wake(v, m);
+    }
+    int s = yr_viewer_wake_get(v);
+    if (s != s0) { printf("lab view: wake %s\n", st[s + 1]); fflush(stdout); }
+    s0 = s;
+}
+
 static int m_state = -1, m_files;
 static void movie_say(yr_viewer *v) {
     static const char *const st[] = { "off", "waiting", "on", "ending", "done", "failed" }, *const why[] = { "", ": the disk", ": too slow", ": the codec" };
@@ -66,6 +87,7 @@ static void movie_say(yr_viewer *v) {
 void lab_keep_tick(yr_viewer *v, const lab_opts *o, uint64_t live) {
     static bool started;
     if (o->power && live) power_tick(v, o->power, live);
+    if (o->wake && live) wake_tick(v, o->wake);
     if (!o->record) return;
     if (!started && live) { started = true; if (!yr_viewer_movie(v, o->record, "lab / host")) printf("lab view: cannot record\n"); }
     movie_say(v);

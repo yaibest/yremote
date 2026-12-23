@@ -220,7 +220,7 @@ static void me_card(cui_ctx *ui) {
             cui_gap(ui, 4);
             kit_text(ui, S(STR_key), .tone = KIT_TONE_DIM, .small = true);
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER) {
-                cui_box(ui, .width = CUI_FILL, .clip = true) key_text(ui, "me-key", A.key, 17);
+                cui_box(ui, .width = CUI_FILL, .clip = true) key_text(ui, "me-key", A.key, 14);   /* (four fours beside two buttons) */
                 kit_copy_button(ui, "copy-key", A.key);
                 if (kit_icon_button(ui, CUI_ICON_REFRESH_CW, S(STR_new_key))) app_key_renew();
             }
@@ -652,6 +652,7 @@ static void device_card(cui_ctx *ui, const dev_entry *e, int idx) {
                 static const str_id acts2[] = { STR_act_return, STR_act_connect, STR_act_check, STR_act_try, STR_act_key, STR_act_pair };
                 if (kit_menu_item(ui, S(acts2[e->act]), .icon = CUI_ICON_ARROW_RIGHT)) dev_open(ui, e, false);
                 if (e->online == ON_NO && e->session < 0 && kit_menu_item(ui, S(STR_card_try_anyway))) dev_open(ui, e, true);
+                if (!A.demo && e->online != ON_YES && e->session < 0 && app_wake_can(e->recent) && kit_menu_item(ui, S(STR_card_wake), .icon = CUI_ICON_ZAP)) app_wake(e->recent);
                 if (!A.demo && kit_menu_item(ui, S(STR_card_files), .icon = CUI_ICON_FOLDER)) dev_open_tab(ui, e, false, YR_DTAB_FILES);
                 if (!A.demo && yr_desk_has_term() && kit_menu_item(ui, S(STR_card_term), .icon = CUI_ICON_TERMINAL)) dev_open_tab(ui, e, false, YR_DTAB_TERM);
                 kit_menu_separator(ui);
@@ -1443,6 +1444,8 @@ static void recent_note(void) {   /* (a connection first live: into the recent l
         yb_snprintf(name, sizeof name, "%s", c->name);
         uv_mutex_unlock(&A.desk.lock);
         yr_recent_touch(&A.recent, name, c->target, (int64_t)time(NULL), st.path);
+        yr_lan lan[YR_LANS_MAX];
+        if (c->v) yr_recent_lans(&A.recent, c->target, lan, yr_viewer_lans(c->v, lan));
         app_recent_save();
         if (!c->demo) app_saved_note(i);
         if (x->save_key[0]) {   /* (the form's box: kept by the system only now that the key proved right) */
@@ -1551,5 +1554,6 @@ void app_window(cui_ctx *ui, float w, float h) {
     }
     }
     rename_dialog(ui);
+    app_wake_frame(ui);
     prompt(ui);
 }

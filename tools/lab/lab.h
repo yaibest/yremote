@@ -62,6 +62,7 @@ typedef struct {
     bool fwd_lan;                    /* host: --fwd-lan: the forwarded ports may go to the local network too */
     const char *privacy;             /* host: --privacy fake|system[,stuck=S]; view: --privacy (privacy.c) */
     const char *power;               /* host: --power fake; view: --power restart|shutdown|logout[,back=S] (keep.c) */
+    const char *wake;                /* view: --wake MAC (keep.c); mode wake: --wake MAC sent from here */
     const char *record;              /* view: --record DIR (keep.c) */
     const char *put, *get, *into, *fs_list;   /* view: tasks.c */
     int answer;                      /* view: YR_TA_* for what is there already (0: the task stays asking) */

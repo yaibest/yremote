@@ -63,8 +63,13 @@ grep -q "power logout: not allowed" "$S/v5.log" || bad "the system's no not told
 view v6 7351 --seconds 3 --no-pic --power restart
 grep -q "power restart: denied" "$S/v6.log" || bad "not denied without the permission"
 [ "$(grep -c "lab host: power" "$S/h.log")" = 2 ] && ! grep -q "lab host: power" "$S/g.log" || bad "done though it was not to be"
+# another computer started from it; where it is said only to one who may
+view v8 7350 --seconds 3 --no-pic --wake 02:00:00:00:00:01
+grep -q "wake sent" "$S/v8.log" && grep -q "lab host: wake 02:00:00:00:00:01" "$S/h.log" || bad "not started from there"
+view v9 7351 --seconds 3 --no-pic --wake 02:00:00:00:00:01
+grep -q "wake denied" "$S/v9.log" && grep -q "networks 0" "$S/v9.log" || bad "wake without the permission"
 sleep 0.5
-[ "$(grep -c '"k":"power"' "$S/h/records.jsonl")" = 3 ] && grep '"what":"shutdown"' "$S/h/records.jsonl" | grep -q 'taken back' || bad "the record: $(grep '"power"' "$S/h/records.jsonl")"
+[ "$(grep '"k":"power"' "$S/h/records.jsonl" | grep -vc '"what":"wake"')" = 3 ] && grep '"what":"shutdown"' "$S/h/records.jsonl" | grep -q 'taken back' || bad "the record: $(grep '"power"' "$S/h/records.jsonl")"
 [ $status = 0 ] || { grep -h "power\|recording" "$S"/*.log; [ -n "${KEEP:-}" ] && echo "$S"; exit 1; }
 echo "keep-check ok (a recording over an outage: $n frames, $secs s; one cut short: $n2 frames; $fps fps beside it)"
 [ -n "${KEEP:-}" ] || rm -rf "$S"

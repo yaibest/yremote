@@ -498,5 +498,7 @@ CUI `2ac8d91`、libnpf `e78cac8`。独立目录构建 ycode，5,739 项单元检
 
 - `view --no-pic`：不要画面；`--put`、`--get`、`--fs-list`（`tasks-check.sh`）；`--term run:命令|bench|outage`（`term-check.sh`，数字在 [`terminal.md`](terminal.md)）；`--fwd 本机端口:主机:端口[,…]`，被控端 `--fwd-lan`（`fwd-check.sh`，数字在 [`forward.md`](forward.md)）。
 - `view --privacy`，被控端 `--privacy fake`（不碰屏幕，`--dir` 里放 `pv-esc`、`pv-hole`、`pv-not` 演本机按 Esc、盖不住、不支持）或 `--privacy system[,stuck=秒]`（真的遮；到时间让主循环卡死，看门狗要结束进程）；`privacy-check.sh`，数字在 [`privacy.md`](privacy.md)。
+- `view --record 目录`、`--power restart|shutdown|logout[,back=秒]`、`--wake 网卡地址`，被控端 `--power fake`（只打印，不真的重启；`--dir` 里放 `pw-no`、`pw-fail` 演系统不允许、失败）；`keep-check.sh`，`mp4_look.py` 看文件结构。`YREMOTE_TEST_H264=1` 让控制端只会解 H.264。`yremote-lab wake [--wake 地址]` 列出本机所在的网络、真的发一次唤醒包。
+- 断网 5 s 之后，画面要再过约 5 s 才回到 60 fps（录不录像都一样，2026-12-23）：恢复的头几秒只有 1–3 fps。没有改。
 - `yremote-lab service --console`：和正式服务一样把会话进程起到控制台会话里（Windows，SYSTEM 下跑）。
 - 锁着屏的测试机：`YREMOTE_LAB_UNLOCKED=1`，或在 `yremote-lab.exe` 旁边放一个 `yremote-lab.exe.unlocked` 空文件（服务起的进程拿不到环境变量时用）。只有实验台认。

@@ -182,6 +182,9 @@ int app_conn_add_display(int i, int display); /* that computer's other display i
 void app_front_set(int i);                    /* -1: none in front */
 void app_password_set(const char *pw);        /* this computer's access password (A.pw_bad: refused, why) */
 void app_password_clear(void);
+bool app_wake_can(int recent);      /* wake_page.c: that recent computer's card is known: it can be started */
+void app_wake(int recent);
+void app_wake_frame(cui_ctx *ui);
 void app_power_ask(void);           /* macOS asks the person whether this program may restart this Mac */
 void app_tools_set(unsigned tools, bool fwd_lan);   /* the remote tools opened here (YR_PERM_TOOLS bits; off by default) */
 void app_owner_free_set(bool on);             /* my account's devices need no access password (off by default) */
