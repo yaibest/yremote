@@ -354,7 +354,7 @@ void app_desk_init(void) {
     yr_desk_host h;
     memset(&h, 0, sizeof h);
     h.version = YR_DESK_HOST_VERSION;
-    h.features = YR_DESK_F_ALL | YR_DESK_F_FILES;
+    h.features = YR_DESK_F_ALL | YR_DESK_F_FILES | YR_DESK_F_TERM;
     h.keymap = &A.keymap;
     h.keymap_changed = desk_keymap_changed;
     h.sidebar = &A.sidebar;
@@ -1654,6 +1654,7 @@ static void test_input(cui_ctx *ui) {
     if (!begun) { begun = true; at = getenv("YREMOTE_TEST_INPUT"); t0 = cui_time(ui); }
     if (!at || !*at) return;
     cui_request_wakeup(ui, 0.016f);
+    cui_input_focus(ui, true);   /* (a test's window is not the front one: as if it were) */
     char *e, what;
     double t = strtod(at, &e);
     if (cui_time(ui) - t0 < t) return;   /* (one a frame: a press and its release are never the same one) */
@@ -1716,6 +1717,7 @@ int main(int argc, char **argv) {
     A.app = app;
     kit_look_install(cui_app_ui(app));   /* (ykit's palette: its Day and Night themes, following the system) */
     yr_wake_window(cui_app_native_window(app));   /* (Windows: where the wake message goes) */
+    yr_desk_install(cui_app_ui(app));
     {   /* the characters CUI's fonts lack (Chinese): the system's font behind every role */
         cui_ctx *ui = cui_app_ui(app);
         yr_font_file reg, med;

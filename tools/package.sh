@@ -101,6 +101,7 @@ mac() {
     rm -rf dist/mac && mkdir -p dist/mac
     cp -R "$BUILD/YRemote.app" dist/mac/
     local app=dist/mac/YRemote.app id="" what="ad hoc"
+    mkdir -p "$app/Contents/Resources" && cp THIRD-PARTY-LICENSES.txt "$app/Contents/Resources/"   # (before signing; the dmg has only the app)
     if [ -n "$sign" ]; then
         id=$(pick_identity "$sign")
         [ -n "$id" ] || { echo "package: no code signing identity \"$sign\" in this Mac's keychain (security find-identity -v -p codesigning)"; exit 1; }
@@ -115,17 +116,17 @@ mac() {
         codesign --force --deep --sign - "$app"
     fi
     cp LICENSE dist/mac/LICENSE
-    cp third_party/libyremote/third_party/opus/COPYING dist/mac/OPUS-COPYING
+    cp THIRD-PARTY-LICENSES.txt dist/mac/
     local zip="dist/YRemote-$VER-macos.zip" dmg="dist/YRemote-$VER-macos.dmg"
     rm -f "$zip" "$dmg"
-    (cd dist/mac && ditto -c -k --keepParent YRemote.app "../$(basename "$zip")" && zip -q "../$(basename "$zip")" LICENSE OPUS-COPYING)
+    (cd dist/mac && ditto -c -k --keepParent YRemote.app "../$(basename "$zip")" && zip -q "../$(basename "$zip")" LICENSE THIRD-PARTY-LICENSES.txt)
     make_dmg "$app" "$dmg"
     [ -n "$id" ] && codesign --force $([ "$what" != "${what#Developer ID}" ] && echo --timestamp) --sign "$id" "$dmg"
     if [ -n "$notarize" ]; then
         case "$what" in "Developer ID"*) ;; *) echo "package: notarizing needs a Developer ID Application identity (this is $what)"; exit 1 ;; esac
         xcrun notarytool submit "$dmg" --keychain-profile "$notarize" --wait
         xcrun stapler staple "$dmg"
-        xcrun stapler staple "$app" && (cd dist/mac && rm -f "../$(basename "$zip")" && ditto -c -k --keepParent YRemote.app "../$(basename "$zip")" && zip -q "../$(basename "$zip")" LICENSE OPUS-COPYING)
+        xcrun stapler staple "$app" && (cd dist/mac && rm -f "../$(basename "$zip")" && ditto -c -k --keepParent YRemote.app "../$(basename "$zip")" && zip -q "../$(basename "$zip")" LICENSE THIRD-PARTY-LICENSES.txt)
         spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg" 2>&1 | sed 's/^/package: spctl: /' || true
     fi
     echo "package: $what"
@@ -144,7 +145,7 @@ win() {
         signtool verify /pa dist/win/YRemote/YRemote.exe
     fi
     cp LICENSE dist/win/YRemote/LICENSE.txt
-    cp third_party/libyremote/third_party/opus/COPYING dist/win/YRemote/OPUS-COPYING.txt
+    cp THIRD-PARTY-LICENSES.txt dist/win/YRemote/
     printf 'YRemote %s%s\r\n\r\nRun YRemote.exe. To take connections with nobody logged in, from an administrator prompt:\r\n  YRemote.exe --install-service\r\n  YRemote.exe --set-platform ycc.yai.best\r\n  YRemote.exe --set-password <access password>\r\nand to remove it:\r\n  YRemote.exe --uninstall-service\r\n' \
         "$VER" "$([ -n "$sign" ] || echo ' (unsigned)')" > dist/win/YRemote/README.txt
     rm -f "dist/YRemote-$VER-windows.zip"

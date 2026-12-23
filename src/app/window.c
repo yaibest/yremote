@@ -697,6 +697,7 @@ static void device_card(cui_ctx *ui, const dev_entry *e, int idx) {
                 if (kit_menu_item(ui, S(acts2[e->act]), .icon = CUI_ICON_ARROW_RIGHT)) dev_open(ui, e, false);
                 if (e->online == ON_NO && e->session < 0 && kit_menu_item(ui, S(STR_card_try_anyway))) dev_open(ui, e, true);
                 if (!A.demo && kit_menu_item(ui, S(STR_card_files), .icon = CUI_ICON_FOLDER)) dev_open_tab(ui, e, false, YR_DTAB_FILES);
+                if (!A.demo && yr_desk_has_term() && kit_menu_item(ui, S(STR_card_term), .icon = CUI_ICON_TERMINAL)) dev_open_tab(ui, e, false, YR_DTAB_TERM);
                 kit_menu_separator(ui);
                 if (kit_menu_item(ui, S(STR_card_rename), .icon = CUI_ICON_PENCIL)) rename_open(e->target, e->name);
                 if (kit_menu_item(ui, S(e->pinned ? STR_star_remove : STR_star_add), .icon = CUI_ICON_STAR)) star_toggle(ui, e);

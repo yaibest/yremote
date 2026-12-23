@@ -493,3 +493,9 @@ CUI `2ac8d91`、libnpf `e78cac8`。独立目录构建 ycode，5,739 项单元检
 | | NVIDIA / AMD、Windows 10、多屏 | 没测 | 没有机器 |
 
 窗口不要加 `WS_EX_LAYERED`：加了以后 `WDA_MONITOR` 截出来也不是黑的，说明那种窗口的标志不可靠。
+
+## 实验台的工具开关（第 13 批）
+
+- `view --no-pic`：不要画面；`--put`、`--get`、`--fs-list`（`tasks-check.sh`）；`--term run:命令|bench|outage`（`term-check.sh`，数字在 [`terminal.md`](terminal.md)）。
+- `yremote-lab service --console`：和正式服务一样把会话进程起到控制台会话里（Windows，SYSTEM 下跑）。
+- 锁着屏的测试机：`YREMOTE_LAB_UNLOCKED=1`，或在 `yremote-lab.exe` 旁边放一个 `yremote-lab.exe.unlocked` 空文件（服务起的进程拿不到环境变量时用）。只有实验台认。

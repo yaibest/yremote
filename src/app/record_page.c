@@ -57,7 +57,11 @@ static void record_text(const yr_rec *r, char *t, size_t cap, char *d, size_t dc
         yb_snprintf(d, dcap, "%s", r->what);
         break;
     case YR_REC_MKDIR: SF(t, cap, STR_rec_mkdir, KIT_TS("who", who), KIT_TS("what", base_of(r->what))); yb_snprintf(d, dcap, "%s", r->what); break;
-    case YR_REC_TERM: SF(t, cap, STR_rec_term, KIT_TS("who", who), KIT_TS("time", len)); break;
+    case YR_REC_TERM: 
+        if (r->out) SF(t, cap, STR_rec_term_open, KIT_TS("who", who));
+        else SF(t, cap, STR_rec_term, KIT_TS("who", who), KIT_TS("time", len));
+        yb_snprintf(d, dcap, "%s", r->what);
+        break;
     case YR_REC_FWD:
         SF(t, cap, STR_rec_fwd, KIT_TS("who", who), KIT_TS("what", r->what));
         SF(d, dcap, STR_rec_fwd_d, KIT_TN("n", r->count), KIT_TS("size", size));

@@ -23,6 +23,7 @@
 #include "yremote/service/conf.h"
 #include "yremote/os/inject.h"
 #include "yremote/os/person.h"
+#include "yremote/os/spawn.h"
 #include "yremote/os/mark.h"
 #include "yremote/os/audio.h"
 #include <math.h>
@@ -370,6 +371,10 @@ static void print_pct(const char *name, float *v, int from, int n) {
 }
 
 void lab_fs_reply(void *u, const yr_fs_reply *r);   /* tasks.c */
+void lab_term_event(void *u, const yr_term_ev *e);  /* terms.c */
+void lab_term_init(void);
+bool lab_term_wanted(const lab_opts *o);
+bool lab_term_tick(yr_viewer *v, const lab_opts *o);
 
 int lab_view(const lab_opts *o) {
     yr_viewer_cfg c;
@@ -394,6 +399,7 @@ int lab_view(const lab_opts *o) {
     c.node.pipe = o->via ? via : NULL;
     if (o->audio) c.want |= YR_PERM_AUDIO;
     if (lab_tasks_wanted(o)) c.want |= YR_PERM_FS;
+    if (lab_term_wanted(o)) { lab_term_init(); c.want |= YR_PERM_TERM; c.hooks.term = lab_term_event; }
     c.no_pic = o->no_pic;
     c.hooks.fs = lab_fs_reply;
     c.play_audio = o->play;
@@ -417,7 +423,7 @@ int lab_view(const lab_opts *o) {
     int warm = 0;
     uint64_t lb = 0, ld = 0, last_in = 0;
     for (;;) {
-        yr_sleep_us(o->input || o->moves || o->wheel ? 20000 : 100000);
+        yr_sleep_us(o->input || o->moves || o->wheel || o->term ? 20000 : 100000);
         uint64_t now = yr_now_us();
         if (VS.nb < BSAMPLES && (!VS.nb || now - VS.b_t[VS.nb - 1] >= 100000u)) {   /* (bytes in, every 100 ms) */
             yr_viewer_stats bs;
@@ -502,6 +508,7 @@ int lab_view(const lab_opts *o) {
             yr_viewer_display(v, o->display_to);
         }
         if (t_live && lab_tasks_wanted(o) && lab_tasks_tick(v, o)) break;
+        if (t_live && lab_term_wanted(o) && lab_term_tick(v, o)) break;
         static uint32_t file_id;
         if (o->send && t_live && !file_id && now - t_live > 500000u) {   /* (the files channel opens with the answer) */
             file_id = yr_viewer_send_file(v, o->send);
@@ -703,7 +710,10 @@ static unsigned allow_all(void *u, const yr_hello *h, const yr_caller *c) {
 int main(int argc, char **argv) {
     yr_ident_set(&yremote_ident);   /* (YRemote's: the lab runs its service and agent) */
     if (argc < 2) usage();
-    if (getenv("YREMOTE_LAB_UNLOCKED")) yr_person_test_here();   /* (a test machine whose screen is locked) */
+    char un[1100];   /* (a test machine whose screen is locked: said by the environment, or for what a service starts by a file) */
+    yr_self_path(un, sizeof un - 16);
+    strcat(un, ".unlocked");
+    if (getenv("YREMOTE_LAB_UNLOCKED") || yr_exists(un)) yr_person_test_here();
     if (!strcmp(argv[1], "--user-host")) return yr_user_host_main(argc, argv);   /* (started by the host engine) */
     static char hostbuf[256];
     lab_opts o = { .mode = argv[1], .dir = "/tmp/yremote-lab", .host = "127.0.0.1", .port = 7200, .key = "yremote-lab",
@@ -734,8 +744,10 @@ int main(int argc, char **argv) {
         else if (ARG("--get")) o.get = v;
         else if (ARG("--into")) o.into = v;
         else if (ARG("--fs-list")) o.fs_list = v;
+        else if (ARG("--term")) o.term = v;
         else if (ARG("--answer")) o.answer = !strcmp(v, "over") ? YR_TA_OVER : !strcmp(v, "both") ? YR_TA_BOTH : YR_TA_SKIP;
         else if (!strcmp(a, "--no-pic")) o.no_pic = true;
+        else if (!strcmp(a, "--console")) o.console = true;
         else if (ARG("--platform")) o.platform = v;
         else if (ARG("--number")) o.number = strtoull(v, NULL, 10);
         else if (ARG("--code")) o.code = v;
@@ -801,7 +813,7 @@ int main(int argc, char **argv) {
         return yr_conf_set_password(o.dir, o.password, strlen(o.password), NULL) ? 0 : 1;
     }
     if (!strcmp(o.mode, "service")) {   /* the service (service.h) on a direct port, its pipe in --dir */
-        yr_service_opts so = { o.dir, o.spawn, false, false, (uint16_t)o.port, true };
+        yr_service_opts so = { .dir = o.dir, .spawn_agent = o.spawn, .console_session = o.console, .port = (uint16_t)o.port, .verbose = true };
         return yr_service_run(&so);
     }
     if (!strcmp(o.mode, "agent") || !strcmp(o.mode, "--agent")) {   /* (--agent: started by the service above) */

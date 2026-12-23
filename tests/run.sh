@@ -6,6 +6,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 third_party/libyremote/tools/check-deps.sh
 tools/check-secrets.sh
+tools/gen-third-party-licenses.py --check
 tools/gen-i18n.sh --check   # (the text tables are what the .ftl files make)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON >/dev/null
 cmake --build build -j8 >/dev/null
@@ -27,10 +28,11 @@ one() { local n=$1; shift; if "$@" > "$T/$n.log" 2>&1; then echo ok > "$T/$n.rc"
  one files tools/lab/files-check.sh build-rel
  one user-host tools/lab/user-host-check.sh build-rel
  one audio tools/lab/audio-check.sh build-rel
- one displays tools/lab/displays-check.sh build-rel) &
+ one displays tools/lab/displays-check.sh build-rel
+ one term tools/lab/term-check.sh build-rel) &
 wait
 bad=0
-for n in unit app-unit fuzz-seeds service reconnect files tasks user-host audio displays password grant revoke; do
+for n in unit app-unit fuzz-seeds service reconnect files tasks user-host audio displays term password grant revoke; do
     rc=$(cat "$T/$n.rc" 2>/dev/null || echo "not run")
     echo "== $n $rc"
     if [ "$rc" = ok ]; then tail -2 "$T/$n.log"; else bad=1; cat "$T/$n.log" 2>/dev/null; fi

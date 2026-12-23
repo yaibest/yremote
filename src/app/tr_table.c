@@ -2,7 +2,7 @@
 #include "app/tr_ids.h"
 
 /* the ids in order (sorted: kit_tr_find searches them) */
-static const char *const names[305] = {
+static const char *const names[307] = {
     "access-pw",
     "account-n",
     "act-check",
@@ -32,6 +32,7 @@ static const char *const names[305] = {
     "card-files",
     "card-note",
     "card-rename",
+    "card-term",
     "card-try-anyway",
     "cards-full",
     "change",
@@ -221,6 +222,7 @@ static const char *const names[305] = {
     "rec-start",
     "rec-taken",
     "rec-term",
+    "rec-term-open",
     "rec-trash",
     "rec-wrong",
     "recent",
@@ -311,21 +313,21 @@ static const char *const names[305] = {
 };
 
 /* 0 plain text, 1 only $platform in it, 2 other variables */
-static const unsigned char kinds[305] = {
+static const unsigned char kinds[307] = {
     0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 2, 2, 2, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 2, 2, 2, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
+    2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 0, 2, 2, 2, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 2, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2, 0,
+    0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 0, 2, 2, 2, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 2, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2, 0,
 };
 
 /* en-US */
-static const char *const t_en_US[305] = {
+static const char *const t_en_US[307] = {
     "Access password",
     "Account \001account\002",
     "Check again",
@@ -355,6 +357,7 @@ static const char *const t_en_US[305] = {
     "Files",
     "A name for it",
     "Rename\342\200\246",
+    "Terminal",
     "Connect anyway",
     "128 cards saved: remove one first",
     "Change",
@@ -544,6 +547,7 @@ static const char *const t_en_US[305] = {
     "\001who\002 connected",
     "Taken back from \001who\002: \001what\002",
     "\001who\002 used the terminal for \001time\002",
+    "\001who\002 opened a terminal",
     "\001who\002 moved \001what\002 to the trash",
     "\001who\002 gave a wrong access password",
     "Recent",
@@ -634,7 +638,7 @@ static const char *const t_en_US[305] = {
 };
 
 /* zh-CN: NULL where it has none (the next table down gives it) */
-static const char *const t_zh_CN[305] = {
+static const char *const t_zh_CN[307] = {
     "\350\256\277\351\227\256\345\257\206\347\240\201",
     "\350\264\246\345\217\267 \001account\002",
     "\346\243\200\346\237\245\347\212\266\346\200\201",
@@ -664,6 +668,7 @@ static const char *const t_zh_CN[305] = {
     "\346\226\207\344\273\266",
     "\345\244\207\346\263\250\345\220\215",
     "\351\207\215\345\221\275\345\220\215\342\200\246",
+    "\347\273\210\347\253\257",
     "\344\273\215\345\260\235\350\257\225\350\277\236\346\216\245",
     "\345\267\262\344\277\235\345\255\230 128 \345\274\240\345\215\241\347\211\207\357\274\214\345\205\210\347\247\273\351\231\244\344\270\200\345\274\240",
     "\344\277\256\346\224\271",
@@ -853,6 +858,7 @@ static const char *const t_zh_CN[305] = {
     "\001who\002 \350\277\236\350\277\233\346\235\245\344\272\206",
     "\346\224\266\345\233\236\344\272\206 \001who\002 \347\232\204\346\235\203\351\231\220\357\274\232\001what\002",
     "\001who\002 \347\224\250\344\272\206\347\273\210\347\253\257 \001time\002",
+    "\001who\002 \346\211\223\345\274\200\344\272\206\347\273\210\347\253\257",
     "\001who\002 \346\212\212 \001what\002 \347\247\273\345\210\260\344\272\206\345\272\237\347\272\270\347\257\223",
     "\001who\002 \350\276\223\351\224\231\344\272\206\350\256\277\351\227\256\345\257\206\347\240\201",
     "\346\234\200\350\277\221",
@@ -951,4 +957,4 @@ static const kit_tr_lang langs[] = {
 
 static kit_tr_state state;   /* (i18n.c's: the tables in use, the packs, the text kept) */
 
-const kit_tr_catalog kit_tr_yremote = { "yremote", 305, names, kinds, langs, (int)(sizeof langs / sizeof langs[0]), &state };
+const kit_tr_catalog kit_tr_yremote = { "yremote", 307, names, kinds, langs, (int)(sizeof langs / sizeof langs[0]), &state };

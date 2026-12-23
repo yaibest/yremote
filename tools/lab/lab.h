@@ -56,6 +56,8 @@ typedef struct {
     const char *revoke;              /* host: T:MASK[,T:MASK...]: at T s these permissions (YR_PERM_*) taken back from every viewer */
     unsigned tools;                  /* host: the remote tools open to who gives the password (YR_PERM_*) */
     bool no_pic;                     /* view: the tools only, no picture */
+    bool console;                    /* service: as the installed one (run as SYSTEM, its session process in the console's session) */
+    const char *term;                 /* --term: terms.c */
     const char *put, *get, *into, *fs_list;   /* view: tasks.c */
     int answer;                      /* view: YR_TA_* for what is there already (0: the task stays asking) */
     double send_again;              /* view: --send once more this many seconds in */
