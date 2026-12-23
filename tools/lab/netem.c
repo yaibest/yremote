@@ -32,11 +32,13 @@ static double frand(void) { return (double)rand() / RAND_MAX; }
 static volatile sig_atomic_t stop_now;   /* SIGTERM: the last line printed, then out (run.sh's kill) */
 static void on_term(int sig) { (void)sig; stop_now = 1; }
 
-static uint64_t t_start_us;   /* (the outage's and the steps' clock) */
+static uint64_t t_start_us;   /* (the outage's and the steps' clock: from the first packet, so that a host slow to start
+                                * does not put the connecting itself into the outage) */
 
 
 static void enq(dirq *d, const lab_opts *o, const uint8_t *b, int len) {
     d->in++;
+    if (!t_start_us) t_start_us = yr_now_us();
     if (o->outage_for > 0) {   /* (the network gone: nothing passes, both ways) */
         double t = (double)(yr_now_us() - t_start_us) / 1e6;
         if (t >= o->outage_at && t < o->outage_at + o->outage_for) { d->lost++; return; }
@@ -98,7 +100,6 @@ int lab_netem(const lab_opts *o) {
     for (int i = 0; i < o->nsteps; i++) fprintf(stderr, "netem: at %.1f s: rate %.1f Mbit/s\n", o->step_at[i], o->step_rate[i]);
     uint64_t last = (yr_now_us() * 1000);
     uint8_t b[2048];
-    t_start_us = yr_now_us();
     signal(SIGTERM, on_term);
     for (;;) {
         struct pollfd pf[2] = { { lfd, POLLIN, 0 }, { ufd, POLLIN, 0 } };
