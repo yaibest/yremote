@@ -173,6 +173,7 @@ int lab_host(const lab_opts *o) {
     static char limits[1100];
     yb_snprintf(limits, sizeof limits, "%s/access-limits", o->dir);
     c.limits_path = limits;
+    c.access.tools = o->tools;
     log_inputs = o->log_input;
     real_inject = o->inject;
     c.hooks.inject = lab_inject;
@@ -367,6 +368,8 @@ static void print_pct(const char *name, float *v, int from, int n) {
     free(t);
 }
 
+void lab_fs_reply(void *u, const yr_fs_reply *r);   /* tasks.c */
+
 int lab_view(const lab_opts *o) {
     yr_viewer_cfg c;
     memset(&c, 0, sizeof c);
@@ -389,6 +392,9 @@ int lab_view(const lab_opts *o) {
     else if (o->via) yb_snprintf(via, sizeof via, "%s", o->via);
     c.node.pipe = o->via ? via : NULL;
     if (o->audio) c.want |= YR_PERM_AUDIO;
+    if (lab_tasks_wanted(o)) c.want |= YR_PERM_FS;
+    c.no_pic = o->no_pic;
+    c.hooks.fs = lab_fs_reply;
     c.play_audio = o->play;
     c.hooks.file = file_ev;
     c.hooks.u = "lab view";
@@ -494,6 +500,7 @@ int lab_view(const lab_opts *o) {
             printf("lab view: asking for display %d\n", o->display_to);
             yr_viewer_display(v, o->display_to);
         }
+        if (t_live && lab_tasks_wanted(o) && lab_tasks_tick(v, o)) break;
         static uint32_t file_id;
         if (o->send && t_live && !file_id && now - t_live > 500000u) {   /* (the files channel opens with the answer) */
             file_id = yr_viewer_send_file(v, o->send);
@@ -720,6 +727,13 @@ int main(int argc, char **argv) {
         else if (ARG("--area")) { if (sscanf(v, "%dx%d", &o.area_w, &o.area_h) != 2) usage(); }
         else if (ARG("--display-at")) { o.display_at = atof(v); const char *c = strchr(v, ':'); o.display_to = c ? atoi(c + 1) : 1; }
         else if (ARG("--files-dir")) o.files_dir = v;
+        else if (ARG("--tools")) o.tools = (unsigned)atoi(v);
+        else if (ARG("--put")) o.put = v;
+        else if (ARG("--get")) o.get = v;
+        else if (ARG("--into")) o.into = v;
+        else if (ARG("--fs-list")) o.fs_list = v;
+        else if (ARG("--answer")) o.answer = !strcmp(v, "over") ? YR_TA_OVER : !strcmp(v, "both") ? YR_TA_BOTH : YR_TA_SKIP;
+        else if (!strcmp(a, "--no-pic")) o.no_pic = true;
         else if (ARG("--platform")) o.platform = v;
         else if (ARG("--number")) o.number = strtoull(v, NULL, 10);
         else if (ARG("--code")) o.code = v;

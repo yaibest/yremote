@@ -38,7 +38,7 @@ ssh "$HOST" "cd /d %USERPROFILE%\\$WDIR && (for %d in (src tests tools third_par
   (if not exist build\\CMakeCache.txt cmake -S . -B build -G \"Visual Studio 17 2022\" -A x64 > cfg.log 2>&1) && \
   (cmake --build build --config Release --target YRemote yremote_unit -- /m /v:minimal > build.log 2>&1 || \
    (findstr /r /c:\"error C\" /c:\"error LNK\" /c:\"fatal error\" /c:\"error MSB\" build.log & exit 1)) && \
-  build\\Release\\yremote_unit.exe > unit.log 2>&1 & findstr /c:\"tests,\" /c:\"FAIL\" unit.log" > "$T.out"; rc=$?
+  build\\Release\\yremote_unit.exe > unit.log 2>&1 & findstr /c:\"tests,\" /c:\"FAIL\" unit.log" > "$T.out" && rc=0 || rc=$?   # (not set -e's: said below)
 cat "$T.out"
 # (what it built and tested, or nothing is fetched: an old program must not pass for this one)
 if [ $rc != 0 ] || ! grep -q ' 0 failures' "$T.out" || grep -q 'error C\|error LNK\|fatal error\|error MSB' "$T.out"; then rm -f "$T.out"; echo "win-build: FAILED"; exit 1; fi

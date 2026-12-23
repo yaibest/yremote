@@ -52,6 +52,7 @@
 | [`host.md`](host.md) | 被控端：Windows 的服务和会话进程、macOS 的守护进程和代理、权限、开机自启 |
 | [`security.md`](security.md) | 有人值守和无人值守、确认、权限分项、被控标志、记录、威胁模型 |
 | [`tools.md`](tools.md) | 文件（双栏）、终端、端口映射、防窥、虚拟屏、电源和录像；用户进程 |
+| [`virtual-display.md`](virtual-display.md) | Windows 虚拟屏的调研：驱动、签名、费用；建议现在不做 |
 | [`platform.md`](platform.md) | 平台要加的：型号 `yremote`、套餐和中转速率、设备的远控属性 |
 | [`app.md`](app.md) | 程序壳：设备列表、连接、控制窗口、托盘、设置；CUI 要加的东西 |
 | [`device-home.md`](device-home.md) | 设计提案：设备卡片、本地保存、在线状态和一键重连 |

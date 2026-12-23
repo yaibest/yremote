@@ -54,6 +54,10 @@ typedef struct {
     int wait;                       /* view: gives up when not live after this many seconds (0: 60) */
     bool mark;                       /* host: the mark on this screen while a viewer is here */
     const char *revoke;              /* host: T:MASK[,T:MASK...]: at T s these permissions (YR_PERM_*) taken back from every viewer */
+    unsigned tools;                  /* host: the remote tools open to who gives the password (YR_PERM_*) */
+    bool no_pic;                     /* view: the tools only, no picture */
+    const char *put, *get, *into, *fs_list;   /* view: tasks.c */
+    int answer;                      /* view: YR_TA_* for what is there already (0: the task stays asking) */
     double send_again;              /* view: --send once more this many seconds in */
 } lab_opts;
 
@@ -74,6 +78,10 @@ typedef struct {
 } lab_meas;
 void lab_measures(const lab_opts *o, const lab_meas *m);
 
+/* the view's files and folders (tasks.c) */
+struct yr_viewer;
+bool lab_tasks_wanted(const lab_opts *o);
+bool lab_tasks_tick(struct yr_viewer *v, const lab_opts *o);
 int lab_host(const lab_opts *o);
 int lab_view(const lab_opts *o);
 int lab_netem(const lab_opts *o);
