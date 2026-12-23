@@ -31,6 +31,7 @@ void app_demo_open(const char *target, const char *name) {
     c->view.keymap = &A.keymap;
     c->view.control = true;
     c->used = c->demo = true;
+    c->tabs = c->page = YR_DTAB_PIC;
     A.cx[slot].in_recent = true;   /* (never into recent.json) */
     yb_snprintf(c->name, sizeof c->name, "%s", name && name[0] ? name : target);
     yb_snprintf(c->target, sizeof c->target, "%s", target);

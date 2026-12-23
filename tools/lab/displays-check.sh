@@ -1,7 +1,8 @@
 #!/bin/bash
 # Several displays (docs/design/video.md "多显示器"): the lab's host with two (synth: 1920x1080 and 1280x720), a viewer
 # that asks for the second at 3 s; the second unplugged at 9 s (the viewer back on the first, 1920x1080), the first's
-# resolution 1600x900 at 15 s. Each picture size must come, no frame fail. Usage: tools/lab/displays-check.sh [build]
+# resolution 1600x900 at 15 s. Each picture size must come, no frame fail. At the same time another pair: the second
+# display chosen, the host gone and started again: the viewer is back on the second, not on the main one. Usage: tools/lab/displays-check.sh [build]
 set -u
 export YREMOTE_NO_CLIP=1   # (the person's clipboard left alone)
 B=${1:-build-rel}
@@ -10,10 +11,17 @@ S=$(mktemp -d "${TMPDIR:-/tmp}/yremote-displays.XXXXXX")
 YREMOTE_LAB_DISPLAYS=2 YREMOTE_LAB_UNPLUG_S=9 YREMOTE_LAB_RESIZE_S=15 "$L" host --port 7263 --key yremote-displays --seconds 40 \
     --dir "$S/h" > "$S/h.log" 2>&1 &
 HP=$!
+(   YREMOTE_LAB_DISPLAYS=2 "$L" host --port 7264 --key yremote-displays --seconds 7 --dir "$S/h2" > "$S/h2.log" 2>&1
+    YREMOTE_LAB_DISPLAYS=2 "$L" host --port 7264 --key yremote-displays --seconds 11 --dir "$S/h2" > "$S/h3.log" 2>&1 ) &
+RP=$!
+(   sleep 1.5; "$L" view --connect 127.0.0.1:7264 --key yremote-displays --seconds 16 --dir "$S/v2" --display-at 2:1 > "$S/v2.log" 2>&1 ) &
+KP=$!
 sleep 1.5
 "$L" view --connect 127.0.0.1:7263 --key yremote-displays --seconds 21 --dir "$S/v" --display-at 3:1 > "$S/v.log" 2>&1
 kill $HP 2>/dev/null; wait $HP 2>/dev/null
+wait $KP; wait $RP 2>/dev/null
 ok=1
+grep -q "the picture is 1280x720 now" "$S/h3.log" || { echo "displays-check: after a reconnect not on the display chosen"; tail -5 "$S/h3.log" "$S/v2.log"; ok=0; }
 for want in "displays 2, showing 0" "picture 1920x1080" "picture 1280x720" "displays 1, showing 0" "picture 1600x900"; do
     grep -q "lab view: $want" "$S/v.log" || { echo "displays-check: missing \"$want\""; ok=0; }
 done

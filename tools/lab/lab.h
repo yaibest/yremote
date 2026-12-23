@@ -55,6 +55,7 @@ typedef struct {
     int src_fps;                     /* view: the source's frame rate (default 60), for the frames that never came */
     int wait;                       /* view: gives up when not live after this many seconds (0: 60) */
     bool mark;                       /* host: the mark on this screen while a viewer is here */
+    double bye;                      /* host: at this many seconds every viewer is disconnected, as its person would (0: not) */
     const char *revoke;              /* host: T:MASK[,T:MASK...]: at T s these permissions (YR_PERM_*) taken back from every viewer */
     unsigned tools;                  /* host: the remote tools open to who gives the password (YR_PERM_*) */
     bool no_pic;                     /* view: the tools only, no picture */

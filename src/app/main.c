@@ -321,8 +321,15 @@ static void desk_title(void *u, const yr_desk_conn *c, char *out, size_t cap) {
     uv_mutex_unlock(&A.desk.lock);
 }
 static void desk_new_device(void *u) { (void)u; A.page = PAGE_NEW; A.focus_target = true; }
+/* the ended card's "connect again": where it is, with its tabs, when it was connected before (its keys are pinned, the
+ * direct key and the access password are the slot's); else, or when they are what was wrong, the form with the target in it */
 static void desk_try_again(void *u, int slot) {
     (void)u;
+    const yr_desk_conn *c = &A.desk.conns[slot];
+    if (c->was_live && strcmp(c->why, "password") && strcmp(c->why, "locked") && strcmp(c->why, "impostor")) {
+        yr_desk_reopen(&A.desk, slot, c->relayed);
+        return;
+    }
     yb_snprintf(A.target, sizeof A.target, "%s", A.desk.conns[slot].target);
     yr_desk_close_later(&A.desk, slot);
     A.page = PAGE_NEW;
@@ -457,7 +464,6 @@ void app_connect(void) {
 
 void app_conn_close(int i) { yr_desk_close(&A.desk, i); }
 void app_conn_reopen(int i, bool relay) { yr_desk_reopen(&A.desk, i, relay); }
-int app_conn_add_display(int i, int display) { return yr_desk_add_display(&A.desk, i, display); }
 void app_conn_close_later(int i) { yr_desk_close_later(&A.desk, i); }
 
 /* ---- what the window changes: this computer's password and key, the recent list, the prompt's answer ---- */

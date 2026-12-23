@@ -34,7 +34,7 @@
 | 被控端先 Windows 和 macOS；Windows 有 SYSTEM 服务（无人值守、登录界面、UAC） | 12-18 | [`host.md`](host.md) |
 | 一台电脑一个 libnpf 实例：放在常驻的进程里（装了服务就在服务里，没装就在界面进程里），控制端也用它，不另开 | 12-19 | [`architecture.md`](architecture.md)、[`security.md`](security.md) |
 | macOS 的 bundle id 用 `best.yai.yremote` | 12-19 | [`host.md`](host.md) |
-| 控制画面是主窗口里的全屏内容页（和 ycode 的会话页一样：左边侧栏、右边内容），不单开窗口；内容区顶上是标签页（一台设备的一块屏一个标签，以后的终端、文件也是标签），12-21 由“不用标签”改成用标签 | 12-19、12-21 | [`app.md`](app.md) |
+| 控制画面是主窗口里的全屏内容页（和 ycode 的会话页一样：左边侧栏、右边内容），不单开窗口；内容区顶上是标签页，12-21 由“不用标签”改成用标签；12-24 定：前台设备的每块屏、文件、端口映射直接就是标签，断开放在标签条最右边 | 12-19、12-21、12-24 | [`app.md`](app.md) |
 | 中转速率的参考数字：中转档 12 Mbit/s（1080p60 清楚），保底 3 Mbit/s；套餐的具体数字在平台上配 | 12-19 | [`platform.md`](platform.md) |
 | 接进 ycode：第一版发出以后再做；YRemote 拆成独立的库 `yaibest/libyremote`；被控端是 ycode 里的 `--desk-agent`（Windows 可选装 SYSTEM 服务），控制端在 ycode 的标签页里；两边各开 `yremote` 型号的节点，经 ycode 的连接交一次性凭据；SSH 和 Linux 的环境不做 | 12-22 | [`embed.md`](embed.md) |
 | 常规功能补齐（第 13 批）：文件、剪贴板文件、终端、端口映射都在登录用户身份的单独进程里做；每项一个新权限、默认关；只给凭访问密码或账号进来的 | 12-23 | [`tools.md`](tools.md)、[`security.md`](security.md) |

@@ -15,7 +15,7 @@
 ## 控制端
 
 - `viewer/termc.c`：开、输入、确认、凭证；断线后等通道回来自动接。没有连接时输入不收，也不攒着。没发出去的输入最多 1 MB。
-- 标签 `ui/term_page.c`：`kit_term`。标题跟着程序走，`.exe` 路径只显示程序名。多行粘贴先问。`+` 菜单和控制中心“工具”里有“终端”，设备卡片菜单也有（只开终端，不要画面）。
+- 标签 `ui/term_page.c`：`kit_term`。标题跟着程序走，`.exe` 路径只显示程序名。多行粘贴先问。标签条的 `+` 里有新终端，关掉就回到上一个标签，设备卡片菜单也有（只开终端，不要画面）。
 - 按键：终端拿着键盘时，窗口只截 ⌘（Windows 上 Ctrl+Shift）开头的；程序在自己的输入钩子里先问 `yr_desk_term_key`，YRemote 用 `yr_desk_install`。
 - 只在有 `libghostty-vt` 的平台编进来（`YR_HAVE_TERM`）：macOS arm64、Windows x64。别的平台没有入口，仍然能当被控端。
 - ycode 默认不显示：要在 `yr_desk_host.features` 里写 `YR_DESK_F_TERM`。

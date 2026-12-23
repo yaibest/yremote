@@ -49,7 +49,7 @@
 
 `ui/files_page.{h,c}`，`desk.c` 给每个会话留一份（按槽位复用，不随会话释放：本机那边的回答可能还在路上）。
 
-- 标签：`yr_desk_conn.tabs` / `.page`，`yr_desk_tab` 打开并切过去，`yr_desk_tab_close` 关（最后一个就断开）。不在前面的画面发 `view{pause}`。入口：`+`、控制中心“工具”、设备卡片菜单的“文件”（`yr_desk_open_tab`：不要画面地连，打开“画面”标签时才向被控端要，`yr_viewer_picture`）。程序要在 `yr_desk_host.features` 里写 `YR_DESK_F_FILES` 才有，`YR_DESK_F_ALL` 不含它（ycode 默认不显示）。
+- 标签：`yr_desk_conn.tabs` / `.page`，`yr_desk_tab` 打开并切过去，`yr_desk_tab_close` 关（文件标签一直在：关它是回到画面，没有画面的会话就断开）。不在前面的画面发 `view{pause}`。入口：标签条上固定的“文件”、设备卡片菜单的“文件”（`yr_desk_open_tab`：不要画面地连，打开“画面”标签时才向被控端要，`yr_viewer_picture`）。程序要在 `yr_desk_host.features` 里写 `YR_DESK_F_FILES` 才有，`YR_DESK_F_ALL` 不含它（ycode 默认不显示）。
 - 两栏问的是同一种引擎：远端走 `yr_viewer_fs`，本机走 `viewer/local_fs.c`（同一个 `session/fsrv.c`，回答在内存里绕回来），所以界面线程从不碰磁盘，坏掉的网络盘也卡不住窗口。`kit_file_browser` 的 `list` 回调先答 `CUI_FILE_LIST_PENDING`，回答到了再给一次。
 - 指向文件夹的链接能点进去（`YR_FE_TODIR`），但复制时还是不跟着走。
 - 上限：一次移到废纸篓最多 2000 项（8 个 8 个地问），超过 1000 项的任务没有“重试”，记住最近 8 个任务的来源；目录最多 20000 条，超出的写“还有 N 项没列出”。

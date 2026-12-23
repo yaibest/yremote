@@ -22,7 +22,7 @@
 ## 控制端
 
 - 只听 `127.0.0.1`。Windows 上用 `SO_EXCLUSIVEADDRUSE`，别的程序抢不走。
-- 界面 `ui/ports_card.c`：控制中心“工具”和 `+` 菜单里的“端口映射…”。一个对话框：规则、开关、连接数和字节、复制地址、常用一键填；端口被占时直接给一个能用的。
+- 界面 `ui/ports_card.c`（`yr_ports_page`）：标签条上固定的“端口映射”，标签上写着开着几条（2026-12-24 前是对话框）。一页：规则、开关、连接数和字节、复制地址、常用一键填；端口被占时直接给一个能用的。
 - 规则按设备存在 `<数据目录>/forwards.json`（只有自己能读，最多 32 台、每台 8 条，`proto/lists.h`，`fuzz_lists`），下次连上自动打开。同一台电脑开了几个会话时，第一个管端口，它关了下一个接手。
 - 连上并且对方给了权限才开始听；对方收回就不听。断线时继续听，新连接等通道回来（最多 10 s）。
 - ycode 默认不显示：要在 `yr_desk_host.features` 里写 `YR_DESK_F_PORTS`，并给 `ports_load`、`ports_save`。
@@ -30,7 +30,7 @@
 ## 测试和实测
 
 - 单元测试 `proto_fwd`、`session_fwd`、`proto_lists`；`tools/lab/fwd-check.sh`（`tests/run.sh` 里传 40 MB，`MB=1024` 是验收用的）。
-- 实验台：`yremote-lab view --fwd 本机端口:主机:端口[,…]`，被控端 `--tools 256`，加 `--fwd-lan` 开局域网。界面：`YREMOTE_TEST_PORTS=1`。
+- 实验台：`yremote-lab view --fwd 本机端口:主机:端口[,…]`，被控端 `--tools 256`，加 `--fwd-lan` 开局域网。界面：`YREMOTE_TEST_TAB=64`。
 
 | 项 | 要求 | 量到（Release，M4） |
 |---|---|---|

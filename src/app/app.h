@@ -178,7 +178,6 @@ void app_connect(void);                       /* to A.target with A.secret, A.ac
 void app_conn_close(int i);
 void app_conn_close_later(int i);             /* from the window's build: closed after the frame (the frame uses it) */
 void app_conn_reopen(int i, bool relay);      /* the same computer again (relay: through the relay only, this time) */
-int app_conn_add_display(int i, int display); /* that computer's other display in a tab of its own: the new index, or -1 */
 void app_front_set(int i);                    /* -1: none in front */
 void app_password_set(const char *pw);        /* this computer's access password (A.pw_bad: refused, why) */
 void app_password_clear(void);

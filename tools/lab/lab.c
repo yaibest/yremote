@@ -219,6 +219,7 @@ int lab_host(const lab_opts *o) {
     uint64_t t0 = yr_now_us(), last = t0, lb = 0, lf = 0;
     uint32_t sent_id = 0;
     const char *revoke = o->revoke;
+    bool said_bye = false;
 #ifndef _WIN32
     signal(SIGTERM, host_on_term);
 #endif
@@ -244,6 +245,12 @@ int lab_host(const lab_opts *o) {
             fflush(stdout);
             revoke = strchr(revoke, ',');
             if (revoke) revoke++;
+        }
+        if (o->bye > 0 && !said_bye && now - t0 >= (uint64_t)(o->bye * 1e6)) {
+            yr_host_viewer vs[YR_HOST_CONNS];
+            int nv = yr_host_viewers(h, vs, YR_HOST_CONNS);
+            for (int i = 0; i < nv; i++) yr_host_drop(h, vs[i].slot);
+            said_bye = nv > 0;
         }
         if (now - last >= 2000000u || stopping) {
             yr_host_stats s;
@@ -779,6 +786,7 @@ int main(int argc, char **argv) {
         else if (ARG("--send")) o.send = v;
         else if (ARG("--wait")) o.wait = atoi(v);
         else if (ARG("--revoke")) o.revoke = v;
+        else if (ARG("--bye")) o.bye = atof(v);
         else if (ARG("--send-again")) o.send_again = atof(v);
         else if (ARG("--area")) { if (sscanf(v, "%dx%d", &o.area_w, &o.area_h) != 2) usage(); }
         else if (ARG("--display-at")) { o.display_at = atof(v); const char *c = strchr(v, ':'); o.display_to = c ? atoi(c + 1) : 1; }

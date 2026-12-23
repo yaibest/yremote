@@ -402,9 +402,15 @@ libnpf `e78cac8` 的 `npf_media_stats` 在同一会话内按方向累计，所�
 
 ### T1、T6：截图
 
-`YREMOTE_SHOT` 截的（实验台被控端在本机）：两台设备加一台的第二块屏共三个标签、侧栏“已连接 3”且不在前面的标“已暂停”；控制中心的画质页、工具页；安全卡；被控横幅展开（“lab viewer · 操作 · 断开后锁屏 · 已 5s”）。“断开所有远控”按下后，控制端收到 `BYE` 停下（状态“the host ended it”，不再重连），横幅马上消失。测试开关：`YREMOTE_TEST_ADD_DISPLAY=N`、`YREMOTE_TEST_CC=N`、`YREMOTE_TEST_SECURITY=1`、`YREMOTE_TEST_BANNER=1`、`YREMOTE_TEST_DROP_ALL=1`、`YREMOTE_CONNECT2`；没有屏幕权限的 Mac 上当被控端：`YREMOTE_TEST_SOURCE=1`（一张移动色带的测试画面，`host/source_test.c`）、`YREMOTE_TEST_NO_SCREEN_CHECK=1`、`YREMOTE_TEST_NO_ASK=1`（不弹辅助功能的授权框）。
+`YREMOTE_SHOT` 截的（实验台被控端在本机）：两台设备加一台的第二块屏共三个标签、侧栏“已连接 3”且不在前面的标“已暂停”；控制中心的画质页、工具页；安全卡；被控横幅展开（“lab viewer · 操作 · 断开后锁屏 · 已 5s”）。“断开所有远控”按下后，控制端收到 `BYE` 停下（状态“the host ended it”，不再重连），横幅马上消失。测试开关：`YREMOTE_TEST_CC=N`、`YREMOTE_TEST_SECURITY=1`、`YREMOTE_TEST_BANNER=1`、`YREMOTE_TEST_DROP_ALL=1`、`YREMOTE_CONNECT2`；没有屏幕权限的 Mac 上当被控端：`YREMOTE_TEST_SOURCE=1`（一张移动色带的测试画面，`host/source_test.c`）、`YREMOTE_TEST_NO_SCREEN_CHECK=1`、`YREMOTE_TEST_NO_ASK=1`（不弹辅助功能的授权框）。
 
 **F8 与 Mac 静音复测**。测试平台临时数据目录，合成双屏被控端，Mac 应用无服务，首个标签用编号和临时码连接，`YREMOTE_TEST_ADD_DISPLAY=2` 加屏。被控端收到两次请求，第二屏变为 1280×720，未再输码。另在 Mac 上用合成被控端和 `view --ask 0,0,0,1,0` 连接 4 s，`yremote-lab mute` 依次读到 on、muted、on，断开后自动恢复。
+
+### 屏直接作标签、重连页（2026-12-24）
+
+- 标签条上直接列出每块屏以后，`YREMOTE_TEST_ADD_DISPLAY` 去掉了（不再为另一块屏另开连接，上面两段说的是旧做法）；点标签用 `YREMOTE_TEST_INPUT`，开着文件 / 端口映射截图用 `YREMOTE_TEST_TAB=2 / 64`。
+- 实验台被控端加 `--bye T`：T 秒时断开所有控制端，看“已结束”的卡片和“重新连接”。实测：切到第二块屏，被断开，点“重新连接”，回来还是第二块屏。
+- `displays-check.sh` 加了一对：选第二块屏，重启被控端，新的被控端要送第二块屏的画面。它查出一个老问题：近的路径上，控制端连上后的第一条 `VIEW` 有时比被控端记下通道（`c->chan`）还早到，被丢掉，重连后要的屏、画质、尺寸就都没了。现在应答一成功就在锁里记下通道（`host/host.c`）。
 
 ### X3：来回切换时参考旧帧（初版实验）
 
