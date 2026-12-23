@@ -63,6 +63,11 @@ static void record_text(const yr_rec *r, char *t, size_t cap, char *d, size_t dc
         yb_snprintf(d, dcap, "%s", r->what);
         break;
     case YR_REC_FWD:
+        if (r->why[0]) {   /* (session/fwd.h's: service/user_host.c fwd_did) */
+            SF(t, cap, STR_rec_fwd_no, KIT_TS("who", who), KIT_TS("what", r->what));
+            yb_snprintf(d, dcap, "%s", S(!strcmp(r->why, "lan") ? STR_rec_fwd_lan : !strcmp(r->why, "ours") ? STR_rec_fwd_ours : !strcmp(r->why, "many") ? STR_rec_fwd_many : STR_rec_fwd_public));
+            break;
+        }
         SF(t, cap, STR_rec_fwd, KIT_TS("who", who), KIT_TS("what", r->what));
         SF(d, dcap, STR_rec_fwd_d, KIT_TN("n", r->count), KIT_TS("size", size));
         break;

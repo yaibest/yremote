@@ -58,6 +58,8 @@ typedef struct {
     bool no_pic;                     /* view: the tools only, no picture */
     bool console;                    /* service: as the installed one (run as SYSTEM, its session process in the console's session) */
     const char *term;                 /* --term: terms.c */
+    const char *fwd;                  /* view: --fwd LOCAL:HOST:PORT[,...]: those ports forwarded (YR_PERM_FWD) */
+    bool fwd_lan;                    /* host: --fwd-lan: the forwarded ports may go to the local network too */
     const char *put, *get, *into, *fs_list;   /* view: tasks.c */
     int answer;                      /* view: YR_TA_* for what is there already (0: the task stays asking) */
     double send_again;              /* view: --send once more this many seconds in */

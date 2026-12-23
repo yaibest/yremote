@@ -350,11 +350,33 @@ static yr_viewer *desk_open_viewer(void *u, yr_viewer_cfg *vc, char *err, size_t
     return v ? v : yr_viewer_open(vc, err, cap);
 }
 
+/* the ports opened towards other computers: <data>/forwards.json */
+static int ports_read(yr_ports_kept *l) {
+    static char text[YR_LIST_FILE_MAX + 1];
+    int n = 0;
+    long len = file_get("forwards.json", text, sizeof text);
+    if (len > 0) yr_ports_parse(text, (size_t)len, l, YR_PORTS_TARGETS, &n);
+    return n;
+}
+static void desk_ports_load(void *u, yr_ports_kept *k) {
+    (void)u;
+    static yr_ports_kept l[YR_PORTS_TARGETS];
+    int n = ports_read(l);
+    for (int i = 0; i < n; i++) if (!strcmp(l[i].target, k->target)) { *k = l[i]; return; }
+}
+static void desk_ports_save(void *u, const yr_ports_kept *k) {
+    (void)u;
+    static yr_ports_kept l[YR_PORTS_TARGETS];
+    static char json[YR_LIST_FILE_MAX];
+    int n = yr_ports_put(l, ports_read(l), YR_PORTS_TARGETS, k);
+    if (yr_ports_json(l, n, json, sizeof json)) file_put("forwards.json", json, true);   /* (true: what this person reaches is nobody else's) */
+}
+
 void app_desk_init(void) {
     yr_desk_host h;
     memset(&h, 0, sizeof h);
     h.version = YR_DESK_HOST_VERSION;
-    h.features = YR_DESK_F_ALL | YR_DESK_F_FILES | YR_DESK_F_TERM;
+    h.features = YR_DESK_F_ALL | YR_DESK_F_FILES | YR_DESK_F_TERM | YR_DESK_F_PORTS;
     h.keymap = &A.keymap;
     h.keymap_changed = desk_keymap_changed;
     h.sidebar = &A.sidebar;
@@ -371,6 +393,8 @@ void app_desk_init(void) {
     h.clip_dir = A.dir;
     h.key_first = km_key;
     h.grab_wanted = km_grab;
+    h.ports_load = desk_ports_load;
+    h.ports_save = desk_ports_save;
     yr_desk_init(&A.desk, &h);
 }
 

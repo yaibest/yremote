@@ -2,7 +2,7 @@
 #include "app/tr_ids.h"
 
 /* the ids in order (sorted: kit_tr_find searches them) */
-static const char *const names[307] = {
+static const char *const names[312] = {
     "access-pw",
     "account-n",
     "act-check",
@@ -208,6 +208,11 @@ static const char *const names[307] = {
     "rec-files-out",
     "rec-fwd",
     "rec-fwd-d",
+    "rec-fwd-lan",
+    "rec-fwd-many",
+    "rec-fwd-no",
+    "rec-fwd-ours",
+    "rec-fwd-public",
     "rec-less",
     "rec-locked",
     "rec-logout",
@@ -313,21 +318,21 @@ static const char *const names[307] = {
 };
 
 /* 0 plain text, 1 only $platform in it, 2 other variables */
-static const unsigned char kinds[307] = {
+static const unsigned char kinds[312] = {
     0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 2, 2, 2, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
     2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 0, 2, 2, 2, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 2, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2, 0,
+    0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 2, 0, 0, 0, 2, 2, 2, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2, 0,
 };
 
 /* en-US */
-static const char *const t_en_US[307] = {
+static const char *const t_en_US[312] = {
     "Access password",
     "Account \001account\002",
     "Check again",
@@ -533,6 +538,11 @@ static const char *const t_en_US[307] = {
     "Sent \001who\002 \001n\002 more files",
     "\001who\002 reached \001what\002 from this computer",
     "\001n\002 times, \001size\002",
+    "The local network is not open",
+    "Too many different targets",
+    "\001who\002 tried to reach \001what\002 from this computer and was not let",
+    "YRemote's own port",
+    "Not an address of this computer or its local network",
     "Show less",
     "Locked for \001time\002",
     "\001who\002 logged this computer out",
@@ -638,7 +648,7 @@ static const char *const t_en_US[307] = {
 };
 
 /* zh-CN: NULL where it has none (the next table down gives it) */
-static const char *const t_zh_CN[307] = {
+static const char *const t_zh_CN[312] = {
     "\350\256\277\351\227\256\345\257\206\347\240\201",
     "\350\264\246\345\217\267 \001account\002",
     "\346\243\200\346\237\245\347\212\266\346\200\201",
@@ -844,6 +854,11 @@ static const char *const t_zh_CN[307] = {
     "\345\217\210\345\217\221\347\273\231 \001who\002 \001n\002 \344\270\252\346\226\207\344\273\266",
     "\001who\002 \344\273\216\350\277\231\345\217\260\347\224\265\350\204\221\350\277\236\344\272\206 \001what\002",
     "\001n\002 \346\254\241\357\274\214\001size\002",
+    "\346\262\241\346\234\211\345\274\200\346\224\276\345\261\200\345\237\237\347\275\221",
+    "\344\270\215\345\220\214\347\232\204\347\233\256\346\240\207\345\244\252\345\244\232",
+    "\001who\002 \346\203\263\344\273\216\350\277\231\345\217\260\347\224\265\350\204\221\350\277\236 \001what\002\357\274\214\346\262\241\346\234\211\350\256\251\345\256\203\350\277\236",
+    "\346\230\257 YRemote \350\207\252\345\267\261\347\232\204\347\253\257\345\217\243",
+    "\344\270\215\346\230\257\350\277\231\345\217\260\347\224\265\350\204\221\346\210\226\345\261\200\345\237\237\347\275\221\347\232\204\345\234\260\345\235\200",
     "\346\224\266\350\265\267",
     "\001time\002 \345\206\205\344\270\215\350\203\275\345\206\215\350\257\225",
     "\001who\002 \346\263\250\351\224\200\344\272\206\347\231\273\345\275\225",
@@ -957,4 +972,4 @@ static const kit_tr_lang langs[] = {
 
 static kit_tr_state state;   /* (i18n.c's: the tables in use, the packs, the text kept) */
 
-const kit_tr_catalog kit_tr_yremote = { "yremote", 307, names, kinds, langs, (int)(sizeof langs / sizeof langs[0]), &state };
+const kit_tr_catalog kit_tr_yremote = { "yremote", 312, names, kinds, langs, (int)(sizeof langs / sizeof langs[0]), &state };

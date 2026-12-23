@@ -176,6 +176,7 @@ int lab_host(const lab_opts *o) {
     yb_snprintf(limits, sizeof limits, "%s/access-limits", o->dir);
     c.limits_path = limits;
     c.access.tools = o->tools;
+    c.access.fwd_lan = o->fwd_lan;
     log_inputs = o->log_input;
     real_inject = o->inject;
     c.hooks.inject = lab_inject;
@@ -376,6 +377,34 @@ void lab_term_init(void);
 bool lab_term_wanted(const lab_opts *o);
 bool lab_term_tick(yr_viewer *v, const lab_opts *o);
 
+static void fwd_rules(yr_viewer *v, const char *s) {   /* LOCAL:HOST:PORT[,...] */
+    for (int i = 0; s && *s && i < YR_FWD_RULES; i++) {
+        yr_fwd_rule r = { .on = true, .local = (uint16_t)atoi(s) };
+        const char *e = strchr(s, ','), *h = strchr(s, ':');
+        if (!e) e = s + strlen(s);
+        const char *p = e;
+        while (p > s && *p != ':') p--;   /* (an IPv6 address has some too: the last one) */
+        if (!h || p <= h) { fprintf(stderr, "lab view: --fwd LOCAL:HOST:PORT\n"); return; }
+        yb_snprintf(r.host, sizeof r.host, "%.*s", (int)(p - h - 1), h + 1);
+        r.port = (uint16_t)atoi(p + 1);
+        yr_viewer_fwd_set(v, i, &r);
+        s = *e ? e + 1 : e;
+    }
+}
+static void fwd_say(yr_viewer *v, bool end) {   /* what changed, or all of it */
+    static yr_fwd_looks was;
+    yr_fwd_looks l;
+    if (!yr_viewer_fwd_look(v, &l)) return;
+    static const char *const no[YR_FW_END] = { "", "no such name", "not allowed", "the local network is closed", "a port of its own", "nothing there", "timed out", "too many", "locked", "failed" };
+    if (l.up != was.up || l.refused != was.refused) printf("lab view: forwarding %s\n", l.up ? "up" : l.refused == YR_TOOL_DENIED ? "denied" : l.refused == YR_TOOL_LOCKED ? "locked" : l.refused ? "refused" : "down");
+    for (int i = 0; i < YR_FWD_RULES; i++) {
+        if (l.r[i].state != was.r[i].state) printf("lab view: rule %d %s\n", i, l.r[i].state == YR_FR_ON ? "listens" : l.r[i].state == YR_FR_TAKEN ? "its port is taken" : l.r[i].state ? "failed" : "off");
+        if (l.r[i].whys != was.r[i].whys) printf("lab view: rule %d: %s\n", i, no[l.r[i].why]);
+        if (end && l.r[i].bytes) printf("lab view: rule %d carried %llu bytes\n", i, (unsigned long long)l.r[i].bytes);
+    }
+    was = l;
+}
+
 int lab_view(const lab_opts *o) {
     yr_viewer_cfg c;
     memset(&c, 0, sizeof c);
@@ -400,6 +429,7 @@ int lab_view(const lab_opts *o) {
     if (o->audio) c.want |= YR_PERM_AUDIO;
     if (lab_tasks_wanted(o)) c.want |= YR_PERM_FS;
     if (lab_term_wanted(o)) { lab_term_init(); c.want |= YR_PERM_TERM; c.hooks.term = lab_term_event; }
+    if (o->fwd) c.want |= YR_PERM_FWD;
     c.no_pic = o->no_pic;
     c.hooks.fs = lab_fs_reply;
     c.play_audio = o->play;
@@ -419,6 +449,7 @@ int lab_view(const lab_opts *o) {
     yr_viewer *v = yr_viewer_open(&c, err, sizeof err);
     if (!v) { fprintf(stderr, "lab view: %s\n", err); return 2; }
     VIEWER = v;
+    fwd_rules(v, o->fwd);
     uint64_t t0 = yr_now_us(), last = t0, t_live = 0;
     int warm = 0;
     uint64_t lb = 0, ld = 0, last_in = 0;
@@ -507,6 +538,7 @@ int lab_view(const lab_opts *o) {
             printf("lab view: asking for display %d\n", o->display_to);
             yr_viewer_display(v, o->display_to);
         }
+        if (o->fwd) fwd_say(v, false);
         if (t_live && lab_tasks_wanted(o) && lab_tasks_tick(v, o)) break;
         if (t_live && lab_term_wanted(o) && lab_term_tick(v, o)) break;
         static uint32_t file_id;
@@ -551,6 +583,7 @@ int lab_view(const lab_opts *o) {
     }
     yr_viewer_stats s;
     yr_viewer_stats_get(v, &s);
+    if (o->fwd) fwd_say(v, true);
     yr_viewer_close(v);
     uv_mutex_lock(&VS.lock);
     printf("\n=== view summary: %s, %llu frames in, %llu decoded, %llu failed, %llu skipped, %llu losses told, %llu decoded "
@@ -745,8 +778,10 @@ int main(int argc, char **argv) {
         else if (ARG("--into")) o.into = v;
         else if (ARG("--fs-list")) o.fs_list = v;
         else if (ARG("--term")) o.term = v;
+        else if (ARG("--fwd")) o.fwd = v;
         else if (ARG("--answer")) o.answer = !strcmp(v, "over") ? YR_TA_OVER : !strcmp(v, "both") ? YR_TA_BOTH : YR_TA_SKIP;
         else if (!strcmp(a, "--no-pic")) o.no_pic = true;
+        else if (!strcmp(a, "--fwd-lan")) o.fwd_lan = true;
         else if (!strcmp(a, "--console")) o.console = true;
         else if (ARG("--platform")) o.platform = v;
         else if (ARG("--number")) o.number = strtoull(v, NULL, 10);
