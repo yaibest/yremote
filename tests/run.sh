@@ -30,10 +30,11 @@ one() { local n=$1; shift; if "$@" > "$T/$n.log" 2>&1; then echo ok > "$T/$n.rc"
  one audio tools/lab/audio-check.sh build-rel
  one displays tools/lab/displays-check.sh build-rel
  one term tools/lab/term-check.sh build-rel
- one fwd tools/lab/fwd-check.sh build-rel) &
+ one fwd tools/lab/fwd-check.sh build-rel
+ one privacy tools/lab/privacy-check.sh build-rel) &
 wait
 bad=0
-for n in unit app-unit fuzz-seeds service reconnect files tasks user-host audio displays term fwd password grant revoke; do
+for n in unit app-unit fuzz-seeds service reconnect files tasks user-host audio displays term fwd privacy password grant revoke; do
     rc=$(cat "$T/$n.rc" 2>/dev/null || echo "not run")
     echo "== $n $rc"
     if [ "$rc" = ok ]; then tail -2 "$T/$n.log"; else bad=1; cat "$T/$n.log" 2>/dev/null; fi

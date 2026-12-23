@@ -489,13 +489,14 @@ CUI `2ac8d91`、libnpf `e78cac8`。独立目录构建 ycode，5,739 项单元检
 | | 硬件光标 | 没法从截屏看出来；按盖不住算（黑屏上看得见指针在动） | 要用手机拍 |
 | | 锁本机输入，放过我们注入的 | **没测**：要“辅助功能”权限，终端没有 | 要用户给权限 |
 | Windows 11（26300），Intel UHD | `WDA_EXCLUDEFROMCAPTURE` 的黑窗口在 Desktop Duplication 里 | 行：截出来没有它（亮度 78 → 78），不带标志时是全黑（0），说明窗口真的盖着 | SYSTEM 进程，在 Winlogon 桌面上（密码页），`DuplicateOutput` 每次重开取整帧 |
-| | 锁屏的第一页（LockApp，还没到密码） | **盖不住**：它在更高的一层，普通的置顶窗口在它下面 | 同上 |
+| | 锁屏的第一页（LockApp，还没到密码） | 普通进程盖不住：它在更高的一层。进程带 `UIAccess` 就盖得住（T5 时补测，会话进程现在都带） | 同上 |
 | | NVIDIA / AMD、Windows 10、多屏 | 没测 | 没有机器 |
 
-窗口不要加 `WS_EX_LAYERED`：加了以后 `WDA_MONITOR` 截出来也不是黑的，说明那种窗口的标志不可靠。
+分层窗口（`WS_EX_LAYERED`）也行，要先调 `SetLayeredWindowAttributes`。P1 时写过“不要加”，T5 重测后作废：两种窗口都盖得住，截屏里也都没有。
 
 ## 实验台的工具开关（第 13 批）
 
 - `view --no-pic`：不要画面；`--put`、`--get`、`--fs-list`（`tasks-check.sh`）；`--term run:命令|bench|outage`（`term-check.sh`，数字在 [`terminal.md`](terminal.md)）；`--fwd 本机端口:主机:端口[,…]`，被控端 `--fwd-lan`（`fwd-check.sh`，数字在 [`forward.md`](forward.md)）。
+- `view --privacy`，被控端 `--privacy fake`（不碰屏幕，`--dir` 里放 `pv-esc`、`pv-hole`、`pv-not` 演本机按 Esc、盖不住、不支持）或 `--privacy system[,stuck=秒]`（真的遮；到时间让主循环卡死，看门狗要结束进程）；`privacy-check.sh`，数字在 [`privacy.md`](privacy.md)。
 - `yremote-lab service --console`：和正式服务一样把会话进程起到控制台会话里（Windows，SYSTEM 下跑）。
 - 锁着屏的测试机：`YREMOTE_LAB_UNLOCKED=1`，或在 `yremote-lab.exe` 旁边放一个 `yremote-lab.exe.unlocked` 空文件（服务起的进程拿不到环境变量时用）。只有实验台认。

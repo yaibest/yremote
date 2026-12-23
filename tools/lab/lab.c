@@ -177,6 +177,7 @@ int lab_host(const lab_opts *o) {
     c.limits_path = limits;
     c.access.tools = o->tools;
     c.access.fwd_lan = o->fwd_lan;
+    if (o->privacy) c.privacy = lab_privacy(o->privacy, o->dir);
     log_inputs = o->log_input;
     real_inject = o->inject;
     c.hooks.inject = lab_inject;
@@ -430,6 +431,7 @@ int lab_view(const lab_opts *o) {
     if (lab_tasks_wanted(o)) c.want |= YR_PERM_FS;
     if (lab_term_wanted(o)) { lab_term_init(); c.want |= YR_PERM_TERM; c.hooks.term = lab_term_event; }
     if (o->fwd) c.want |= YR_PERM_FWD;
+    if (o->privacy) c.want |= YR_PERM_PRIVACY;
     c.no_pic = o->no_pic;
     c.hooks.fs = lab_fs_reply;
     c.play_audio = o->play;
@@ -539,6 +541,7 @@ int lab_view(const lab_opts *o) {
             yr_viewer_display(v, o->display_to);
         }
         if (o->fwd) fwd_say(v, false);
+        if (o->privacy) lab_privacy_tick(v);
         if (t_live && lab_tasks_wanted(o) && lab_tasks_tick(v, o)) break;
         if (t_live && lab_term_wanted(o) && lab_term_tick(v, o)) break;
         static uint32_t file_id;
@@ -782,6 +785,7 @@ int main(int argc, char **argv) {
         else if (ARG("--answer")) o.answer = !strcmp(v, "over") ? YR_TA_OVER : !strcmp(v, "both") ? YR_TA_BOTH : YR_TA_SKIP;
         else if (!strcmp(a, "--no-pic")) o.no_pic = true;
         else if (!strcmp(a, "--fwd-lan")) o.fwd_lan = true;
+        else if (!strcmp(a, "--privacy")) o.privacy = i + 1 < argc && argv[i + 1][0] != '-' ? argv[++i] : "";
         else if (!strcmp(a, "--console")) o.console = true;
         else if (ARG("--platform")) o.platform = v;
         else if (ARG("--number")) o.number = strtoull(v, NULL, 10);

@@ -70,6 +70,7 @@
 | `docs/files.md` | 文件传输：通道、消息、引擎、续传、名字的清理、测试 |
 | `docs/forward.md` | 端口映射：目标检查、窗口和在途量、界面、实测 |
 | `docs/terminal.md` | 终端：用户进程里的 shell、限速、断线接回、标签、实测 |
+| `docs/privacy.md` | 防窥：黑窗口、锁输入、看门狗、核对截屏、实测和没测的 |
 | `docs/security-review-2.md` | 第二次安全审查（V0–V15）、各种攻击者能做到什么；改认证、权限、服务、收文件的代码前 |
 | `docs/decisions.md` | 等用户决定的事（产品行为、平台和发布、以后做不做） |
 | `docs/blockers.md` | 卡住的和要用户做的 |

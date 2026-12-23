@@ -60,6 +60,7 @@ typedef struct {
     const char *term;                 /* --term: terms.c */
     const char *fwd;                  /* view: --fwd LOCAL:HOST:PORT[,...]: those ports forwarded (YR_PERM_FWD) */
     bool fwd_lan;                    /* host: --fwd-lan: the forwarded ports may go to the local network too */
+    const char *privacy;             /* host: --privacy fake|system[,stuck=S]; view: --privacy (privacy.c) */
     const char *put, *get, *into, *fs_list;   /* view: tasks.c */
     int answer;                      /* view: YR_TA_* for what is there already (0: the task stays asking) */
     double send_again;              /* view: --send once more this many seconds in */
@@ -84,6 +85,8 @@ void lab_measures(const lab_opts *o, const lab_meas *m);
 
 /* the view's files and folders (tasks.c) */
 struct yr_viewer;
+const void *lab_privacy(const char *how, const char *dir);   /* (the host's yr_privacy_ops) */
+void lab_privacy_tick(struct yr_viewer *v);
 bool lab_tasks_wanted(const lab_opts *o);
 bool lab_tasks_tick(struct yr_viewer *v, const lab_opts *o);
 int lab_host(const lab_opts *o);
