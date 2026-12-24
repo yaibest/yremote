@@ -59,6 +59,9 @@
 #else
 #include <unistd.h>
 #endif
+#ifdef __APPLE__
+#include <objc/message.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1678,7 +1681,15 @@ static void test_input(cui_ctx *ui) {
     static const char *at;
     static double t0;
     static bool begun, behind;
-    if (!begun) { begun = true; at = getenv("YREMOTE_TEST_INPUT"); t0 = cui_time(ui); }
+    if (!begun) {
+        begun = true;
+        at = getenv("YREMOTE_TEST_INPUT");
+        t0 = cui_time(ui);
+#ifdef __APPLE__
+        if (at)   /* (the person's own mouse goes through the window: it neither disturbs the test nor is caught by it) */
+            ((void (*)(id, SEL, BOOL))objc_msgSend)((id)cui_app_native_window(A.app), sel_registerName("setIgnoresMouseEvents:"), YES);
+#endif
+    }
     if (!at || !*at) return;
     cui_request_wakeup(ui, 0.016f);
     cui_input_focus(ui, !behind);   /* (a test's window is not the front one: as if it were) */

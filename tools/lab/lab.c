@@ -116,6 +116,10 @@ static void log_inject(void *u, const yr_input *e) {
                                           !(e->locks & YR_LOCK_CAPS_KNOWN) ? "?" : e->locks & YR_LOCK_CAPS ? "on" : "off");
         if (e->type == YR_IN_TEXT) fprintf(stderr, "lab host: text %.*s\n", (int)e->text_len, e->text);
     }
+    if (getenv("YREMOTE_LAB_LOG_POINTS")) {   /* (every move and click, and the display it falls on: displays-check.sh, point-check.sh) */
+        if (e->type == YR_IN_MOVE) fprintf(stderr, "lab host: point move on %u at %u,%u\n", e->display, e->x, e->y);
+        if (e->type == YR_IN_BUTTON) fprintf(stderr, "lab host: point %s on %u at %u,%u\n", e->down ? "down" : "up", e->display, e->x, e->y);
+    }
     float d = (float)(uint32_t)((uint32_t)(yr_now_us() / 1000) - e->ms);
     uv_mutex_lock(&inj_lock);
     if (e->type == YR_IN_MOVE && ninj_move < INJ_N) inj_move[ninj_move++] = d;
