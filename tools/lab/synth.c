@@ -123,6 +123,7 @@ typedef struct {
     int w, h, motion;               /* the pictures handed out; painted at pw x ph (the display's) */
     int pw, ph;
     int base_w, base_h, display;
+    yr_dmode put[3];                /* (the host's tick) a viewer's resolution on each display, 0 none */
     uint64_t born;
     uv_thread_t t;
     uv_mutex_t lock;
@@ -290,6 +291,7 @@ static int y_start(yr_source *src, int display, uint16_t max_w, uint16_t max_h, 
     s->display = display > 0 && display <= 2 ? display : 0;
     s->pw = s->display ? extra[s->display - 1].w : lab_resized(s->born) ? 1600 : s->base_w;
     s->ph = s->display ? extra[s->display - 1].h : lab_resized(s->born) ? 900 : s->base_h;
+    if (s->put[s->display].w) { s->pw = s->put[s->display].w; s->ph = s->put[s->display].h; }
     s->w = s->pw;
     s->h = s->ph;
     if (getenv("YREMOTE_LAB_FIT")) {   /* (fitted into the viewers' box, as the captures do; else always the whole size) */
@@ -326,7 +328,33 @@ static int y_displays(yr_source *src, yr_display *out, int max) {
     out[0] = (yr_display){ 10, 0, 0, (uint16_t)(rz ? 1600 : s->base_w), (uint16_t)(rz ? 900 : s->base_h), 1, true };
     for (int i = 1; i < n; i++)
         out[i] = (yr_display){ (uint8_t)(10 + i), s->base_w + (i - 1) * 1280, 0, (uint16_t)extra[i - 1].w, (uint16_t)extra[i - 1].h, 1, false };
+    for (int i = 0; i < n; i++) if (s->put[i].w) { out[i].w = s->put[i].w; out[i].h = s->put[i].h; }
     return n;
+}
+
+/* the resolutions its displays take (dmode-check.sh) */
+static const yr_dmode takes[] = { { 1920, 1080 }, { 1600, 900 }, { 1280, 800 }, { 1280, 720 }, { 1024, 768 } };
+static bool y_modes(yr_source *src, uint8_t id, yr_dmodes *out) {
+    synth *s = src->impl;
+    yr_display d[YR_DISPLAYS_MAX];
+    int n = y_displays(src, d, YR_DISPLAYS_MAX), i = id - 10;
+    if (i < 0 || i >= n || i > 2) return false;
+    memset(out, 0, sizeof *out);
+    out->display = id;
+    out->key = 1000u + (unsigned)i;
+    out->set = s->put[i].w != 0;
+    out->now = (yr_dmode){ d[i].w, d[i].h };
+    out->own = i ? (yr_dmode){ (uint16_t)extra[i - 1].w, (uint16_t)extra[i - 1].h } : (yr_dmode){ (uint16_t)s->base_w, (uint16_t)s->base_h };
+    for (size_t k = 0; k < sizeof takes / sizeof takes[0]; k++) yr_dmodes_add(out, takes[k].w, takes[k].h);
+    yr_dmodes_add(out, out->own.w, out->own.h);
+    return true;
+}
+static int y_mode(yr_source *src, uint8_t id, uint16_t w, uint16_t h) {
+    synth *s = src->impl;
+    yr_dmodes m;
+    if (!y_modes(src, id, &m) || (w && !yr_dmodes_has(&m, w, h))) return -1;
+    s->put[id - 10] = (yr_dmode){ w, h };
+    return 0;
 }
 
 static int y_moves(yr_source *src, yr_move *out, int max) {
@@ -357,6 +385,8 @@ yr_source *lab_synth_source(int w, int h, int motion) {
     src->displays = y_displays;
     src->size = y_size;
     src->moves = y_moves;
+    src->modes = y_modes;
+    src->mode = y_mode;
     return src;
 }
 

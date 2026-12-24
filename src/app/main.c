@@ -369,6 +369,13 @@ static void desk_ports_save(void *u, const yr_ports_kept *k) {
     if (yr_ports_json(l, n, json, sizeof json)) file_put("forwards.json", json, true);   /* (true: what this person reaches is nobody else's) */
 }
 
+/* the resolutions chosen for other computers' displays: <data>/resolutions.json */
+static void desk_dmodes_load(void *u, char *out, size_t cap) {
+    (void)u;
+    if (file_get("resolutions.json", out, cap) <= 0) out[0] = 0;
+}
+static void desk_dmodes_save(void *u, const char *json) { (void)u; file_put("resolutions.json", json, false); }
+
 void app_desk_init(void) {
     yr_desk_host h;
     memset(&h, 0, sizeof h);
@@ -392,6 +399,8 @@ void app_desk_init(void) {
     h.grab_wanted = km_grab;
     h.ports_load = desk_ports_load;
     h.ports_save = desk_ports_save;
+    h.dmodes_load = desk_dmodes_load;
+    h.dmodes_save = desk_dmodes_save;
     yr_desk_init(&A.desk, &h);
 }
 

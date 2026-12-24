@@ -38,6 +38,8 @@ typedef struct {
     double display_at;
     int area_w, area_h;           /* view: the picture area told to the host once live (--area WxH; 0 none) */               /* view: at this second after live, show display display_to (0: never) */
     int display_to;
+    double mode_at;                  /* view: --mode-at T:WxH[:D]: at T s after live display D (the one shown) to that resolution (0x0: its own) */
+    int mode_w, mode_h, mode_d;
     bool audio, play;                /* host: the tone as sound; view: want sound, and play it */
     double outage_at, outage_for;    /* netem: seconds after its first packet, nothing passes for outage_for seconds */
     bool spawn;                      /* service: start the agent itself */

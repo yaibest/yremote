@@ -5,6 +5,7 @@
  *                     [--motion 1] [--fec -1|0|1] [--seconds N] [--dir D] [--relays-only]
  *   yremote-lab view  [--connect 127.0.0.1:7200 --key K | --platform cfg.json --number N [--code C]] [--seconds N]
  *                     [--dir D] [--same-clock] [--relays-only] [--display-at T:N (another display T s after live)] [--area WxH]
+ *                     [--mode-at T:WxH[:D] (that resolution there T s after live, on display D or the one shown; 0x0 its own)]
  *   yremote-lab netem --listen 7201 --to 7200 [--to-ip 192.168.1.2] [--lan] [--loss 2] [--delay 40] [--jitter 10] [--rate 20]
  *
  * A line every 2 s and a summary at the end; --same-clock (host and viewer on one machine): capture -> decoded too. */
@@ -350,6 +351,11 @@ static void on_displays(void *u) {
     yr_display d[YR_DISPLAYS_MAX];
     int cur = 0, n = VIEWER ? yr_viewer_displays(VIEWER, d, YR_DISPLAYS_MAX, &cur) : 0;
     printf("lab view: displays %d, showing %d\n", n, cur);
+    for (int i = 0; VIEWER && i < n; i++) {   /* (their resolutions: dmode-check.sh) */
+        yr_dmodes m;
+        if (yr_viewer_dmodes(VIEWER, i, &m))
+            printf("lab view: display %d at %ux%u, its own %ux%u%s, %d to choose from\n", i, m.now.w, m.now.h, m.own.w, m.own.h, m.set ? ", set" : "", m.n);
+    }
     fflush(stdout);
 }
 
@@ -548,6 +554,14 @@ int lab_view(const lab_opts *o) {
             switched = true;
             printf("lab view: asking for display %d\n", o->display_to);
             yr_viewer_display(v, o->display_to);
+        }
+        static bool mode_asked;
+        if (o->mode_at > 0 && t_live && !mode_asked && now - t_live > (uint64_t)(o->mode_at * 1e6)) {
+            mode_asked = true;
+            int cur = o->mode_d;
+            if (cur < 0) yr_viewer_displays(v, NULL, 0, &cur);
+            printf("lab view: asking for %dx%d on display %d\n", o->mode_w, o->mode_h, cur);
+            yr_viewer_dmode(v, cur, (uint16_t)o->mode_w, (uint16_t)o->mode_h);
         }
         if (o->fwd) fwd_say(v, false);
         if (o->privacy) lab_privacy_tick(v);
@@ -789,6 +803,7 @@ int main(int argc, char **argv) {
         else if (ARG("--bye")) o.bye = atof(v);
         else if (ARG("--send-again")) o.send_again = atof(v);
         else if (ARG("--area")) { if (sscanf(v, "%dx%d", &o.area_w, &o.area_h) != 2) usage(); }
+        else if (ARG("--mode-at")) { o.mode_d = -1; if (sscanf(v, "%lf:%dx%d:%d", &o.mode_at, &o.mode_w, &o.mode_h, &o.mode_d) < 3) usage(); }
         else if (ARG("--display-at")) { o.display_at = atof(v); const char *c = strchr(v, ':'); o.display_to = c ? atoi(c + 1) : 1; }
         else if (ARG("--files-dir")) o.files_dir = v;
         else if (ARG("--tools")) o.tools = (unsigned)atoi(v);
