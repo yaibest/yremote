@@ -1256,6 +1256,9 @@ static void me_page(cui_ctx *ui) {
                             if (kit_menu_item(ui, S(kn[i]), .checked = i == p) && i != p) { A.keymap.preset = (uint8_t)i; app_keymap_save(); }
                     }
                     kit_setting_end(ui);
+                    kit_setting_begin_ex(ui, "km-text", S(STR_km_text), &(kit_setting_opts){ .description = S(STR_km_text_desc) });
+                    if (kit_switch(ui, "km-text-sw", A.keymap.text)) { A.keymap.text = !A.keymap.text; app_keymap_save(); }
+                    kit_setting_end(ui);
 #ifdef __APPLE__
                     const bool mac = true;
 #else

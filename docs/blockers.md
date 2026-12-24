@@ -18,7 +18,7 @@
 | 4 / 6 | ~~Mac ↔ 102windev 跨机器测试~~ 已解决：局域网直连（防火墙规则，12-19）和经平台（编号 + 临时码 + 访问密码，P2P 11 ms）都通了 | — | — |
 | 4 / 3 | NVENC、AMF 自己的接口（超低延迟、LTR / RFI、HEVC 4:4:4）：102windev 只有 Intel 核显 | 一台 NVIDIA、一台 AMD 显卡的 Windows | Media Foundation 的硬件编码器（三家都在它后面）；恢复用关键帧 |
 | 4 / 5 | Windows 控制端不拷贝上屏：做了（DXVA + 共享纹理 + CUI 的 D3D12 `cui_image_wrap`，`docs/lab.md`）；CUI 的改动已在 `yaibest/CUI` 的 `ycode` 分支（同 2 / 4） | — | — |
-| 4 / 4 | Windows 上的按键注入没在真机上验（会往前台窗口里打字）：要一个人在 102windev 前面，或者 4 / 6 通了以后从 Mac 控它 | 同 4 / 6 | `yremote-lab oscheck` 在控制台会话里验过：鼠标移动落点准确（1/4、3/4 处误差 0）、剪贴板中文来回一致、光标种类能读；键码表有单元测试，`SendInput` 用扫描码 |
+| 4 / 4 | 键盘：真的键盘和真的输入法没验（2026-12-24 重写了抓键和“用本机输入法打字”）；Windows 上两个锁的 8 种组合只验了 3 种（102windev 锁着屏） | 用户：装上新版后，Windows 控制端按 Win、Alt+Tab、Ctrl+Alt+Del 后再打字，两个系统上各用中文输入法打几句；102windev 解锁时跑一次 `yremote-lab keycheck` | 注入和抓键用注入的键在两个系统上验过（`docs/lab.md` 的“键盘”）；`yremote-lab oscheck` 在控制台会话里验过：鼠标移动落点准确（1/4、3/4 处误差 0）、剪贴板中文来回一致、光标种类能读；键码表有单元测试，`SendInput` 用扫描码 |
 | 4 / 2 | WGC（Windows.Graphics.Capture）没做：它是 WinRT 接口，C 里要手写 COM 的 vtable；Desktop Duplication 够用（不带光标、只在变化时出帧） | — | Desktop Duplication；按控制端窗口缩小做了（2026-12-20，D3D11 视频处理器，`capture_dxgi.c`） |
 | 5 / 3 | 安全桌面（登录界面、UAC、锁屏）上截屏和注入没验：要锁一次 102windev 的屏、再用密码解开，或者弹一次 UAC；远程只能锁、解不开（解锁要那台机器的登录密码，不该由我输） | 用户：在 102windev 前面（或给一台可以随便锁的 Windows 虚拟机） | 截屏和注入的线程都跟着输入桌面走（`OpenInputDesktop` + `SetThreadDesktop`），代码已在；`SendSAS`（Ctrl+Alt+Del）没做 |
 | 5 / 2 | 装了服务时窗口经服务去控别人：做了（`docs/service.md`），Mac 和 Windows 上用实验台的服务测过；真装上的服务 + 真窗口没测（Mac 要 root，Windows 测完要卸） | 用户在场装一次服务时一起看 | — |

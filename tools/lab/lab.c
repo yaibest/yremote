@@ -111,6 +111,11 @@ static uv_mutex_t inj_lock;
 static void log_inject(void *u, const yr_input *e) {
     (void)u;
     if (inputs_got++ < 5) fprintf(stderr, "lab host: input %u type %u usage %#x down %u\n", e->seq, e->type, e->usage, e->down);
+    if (getenv("YREMOTE_LAB_LOG_KEYS")) {   /* (every key and text to be injected, in order: keys-check.sh) */
+        if (e->type == YR_IN_KEY) fprintf(stderr, "lab host: key %02x %s mods %02x caps %s\n", e->usage, e->down ? "down" : "up", e->mods,
+                                          !(e->locks & YR_LOCK_CAPS_KNOWN) ? "?" : e->locks & YR_LOCK_CAPS ? "on" : "off");
+        if (e->type == YR_IN_TEXT) fprintf(stderr, "lab host: text %.*s\n", (int)e->text_len, e->text);
+    }
     float d = (float)(uint32_t)((uint32_t)(yr_now_us() / 1000) - e->ms);
     uv_mutex_lock(&inj_lock);
     if (e->type == YR_IN_MOVE && ninj_move < INJ_N) inj_move[ninj_move++] = d;
@@ -123,17 +128,7 @@ static void lab_inject(void *u, const yr_input *e) {   /* (the synthetic editor 
     if (e->type == YR_IN_WHEEL && !e->precise) lab_synth_wheel(e->dy);
     if (log_inputs) log_inject(u, e);
     if (!real_inject) return;   /* (--inject: into this computer, as the session process does: a test machine's desktop) */
-    yr_inj j;
-    memset(&j, 0, sizeof j);
-    j.display = e->display;
-    switch (e->type) {
-    case YR_IN_MOVE: j.kind = YR_INJ_MOVE; j.x = e->x; j.y = e->y; break;
-    case YR_IN_BUTTON: j.kind = YR_INJ_BUTTON; j.button = e->button; j.down = e->down; break;
-    case YR_IN_WHEEL: j.kind = YR_INJ_WHEEL; j.dx = e->dx; j.dy = e->dy; j.precise = e->precise; break;
-    case YR_IN_KEY: j.kind = YR_INJ_KEY; j.usage = e->usage; j.down = e->down; break;
-    default: return;
-    }
-    yr_inject(&j);
+    yr_host_inject(e);
 }
 
 static int cmpf_h(const void *a, const void *b) {
@@ -650,6 +645,7 @@ bool lab_steps_parse(lab_opts *o, const char *v) {
 
 /* yremote-lab oscheck: this machine's injection, clipboard and pointer kind, in the person's own session (moves the
  * pointer twice and puts it back; sets the clipboard's text and puts it back). 0 when all worked */
+int lab_keycheck(void);   /* keycheck.m, keycheck.c */
 static int lab_oscheck(void) {
     int bad = 0;
 #ifdef _WIN32
@@ -746,7 +742,7 @@ static int lab_audiocheck(void) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: yremote-lab host|view|netem|bench|oscheck [options] (see tools/lab/lab.c)\n");
+    fprintf(stderr, "usage: yremote-lab host|view|netem|bench|oscheck|keycheck [options] (see tools/lab/lab.c)\n");
     exit(2);
 }
 
@@ -865,6 +861,7 @@ int main(int argc, char **argv) {
         return yr_mac_text(o.wake, m) ? -yr_wake_send(m) : 2;
     }
     if (!strcmp(o.mode, "oscheck")) return lab_oscheck();
+    if (!strcmp(o.mode, "keycheck")) return lab_keycheck();
     if (!strcmp(o.mode, "audiocheck")) return lab_audiocheck();
     if (!strcmp(o.mode, "capcheck")) return lab_capcheck(&o);
     if (!strcmp(o.mode, "mute-on") || !strcmp(o.mode, "mute-off"))   /* (a test machine's output set: the checks' start) */

@@ -105,6 +105,8 @@ enum {
     STR_km_sys_mac,
     STR_km_sys_no,
     STR_km_sys_win,
+    STR_km_text,
+    STR_km_text_desc,
     STR_km_tip,
     STR_km_wait_from,
     STR_km_wait_to,

@@ -148,6 +148,7 @@ static void data_dir(void) {
     {   /* the key mapping (its parser takes any bytes: fuzz_keymap) */
         static char km[YR_KEYMAP_FILE_MAX + 1];
         yr_keymap_init(&A.keymap);
+        A.keymap.preset = YR_KM_AUTO;   /* (none kept yet: Ctrl+C copies on a Mac, ⌘C on a PC; a kept file says its own) */
         long kn = file_get("keymap.txt", km, sizeof km);
         if (kn > 0) yr_keymap_parse(km, (size_t)kn, &A.keymap);
     }
@@ -215,22 +216,7 @@ static void host_viewers(void *u, int n) {
 }
 
 /* a viewer's input (granted control: host.c checks), as the system's events */
-static void host_inject(void *u, const yr_input *e) {
-    (void)u;
-    yr_inj j;
-    memset(&j, 0, sizeof j);
-    j.display = e->display;
-    switch (e->type) {
-    case YR_IN_MOVE: j.kind = YR_INJ_MOVE; j.x = e->x; j.y = e->y; break;
-    case YR_IN_BUTTON: j.kind = YR_INJ_BUTTON; j.button = e->button; j.down = e->down; break;
-    case YR_IN_WHEEL: j.kind = YR_INJ_WHEEL; j.dx = e->dx; j.dy = e->dy; j.precise = e->precise; break;
-    case YR_IN_KEY: j.kind = YR_INJ_KEY; j.usage = e->usage; j.down = e->down; break;
-    case YR_IN_TEXT: j.kind = YR_INJ_TEXT; j.text = e->text; j.len = (int)e->text_len; break;
-    case YR_IN_RELEASE_ALL: yr_inject_release_all(); return;
-    default: return;
-    }
-    yr_inject(&j);
-}
+static void host_inject(void *u, const yr_input *e) { (void)u; yr_host_inject(e); }
 
 void app_hosting_set(bool on) {
     if (on && !A.host) {
@@ -1686,15 +1672,16 @@ static void present_measure(cui_app *app) {
 }
 
 /* (tests: YREMOTE_TEST_INPUT="SECONDS WHAT ..;..": a person's hand, in order: "3 m 200 300" the pointer there, "d" / "u"
- * the left button, "D" / "U" the right one, "k CODE MODS" a key (cui_key, CUI_MOD_*), "t TEXT" typed) */
+ * the left button, "D" / "U" the right one, "k CODE MODS" a key (cui_key, CUI_MOD_*), "t TEXT" typed, "K CODE DOWN MODS" a
+ * key as the system says it (its own code) to the picture, "f 0" another window in front, "f 1" this one again) */
 static void test_input(cui_ctx *ui) {
     static const char *at;
     static double t0;
-    static bool begun;
+    static bool begun, behind;
     if (!begun) { begun = true; at = getenv("YREMOTE_TEST_INPUT"); t0 = cui_time(ui); }
     if (!at || !*at) return;
     cui_request_wakeup(ui, 0.016f);
-    cui_input_focus(ui, true);   /* (a test's window is not the front one: as if it were) */
+    cui_input_focus(ui, !behind);   /* (a test's window is not the front one: as if it were) */
     char *e, what;
     double t = strtod(at, &e);
     if (cui_time(ui) - t0 < t) return;   /* (one a frame: a press and its release are never the same one) */
@@ -1706,6 +1693,8 @@ static void test_input(cui_ctx *ui) {
     else if (what == 'd' || what == 'u') cui_input_mouse_button(ui, CUI_MOUSE_LEFT, what == 'd');
     else if (what == 'D' || what == 'U') cui_input_mouse_button(ui, CUI_MOUSE_RIGHT, what == 'D');
     else if (what == 'k') { int k = (int)strtol(e, &e, 10), m = (int)strtol(e, NULL, 10); cui_input_key(ui, (cui_key)k, true, m); cui_input_key(ui, (cui_key)k, false, m); }
+    else if (what == 'K') { int c = (int)strtol(e, &e, 10), down = (int)strtol(e, &e, 10), m = (int)strtol(e, NULL, 10); yr_desk_key(&A.desk, c, down != 0, m); }
+    else if (what == 'f') behind = strtol(e, NULL, 10) == 0;
     else if (what == 't' && n > 1) {
         char text[200];
         yb_snprintf(text, sizeof text, "%.*s", (int)(n - 1 < 199 ? n - 1 : 199), e + 1);
