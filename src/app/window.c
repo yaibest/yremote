@@ -951,7 +951,7 @@ static void admin_note(cui_ctx *ui, unsigned job) {
     char buf[300];
     const char *t = admin_text(job, buf, sizeof buf);
     if (t) kit_section_note(ui, t);
-    else if (A.by_service) kit_section_note(ui, S(STR_svc_admin_note));
+    else if (A.by_service) kit_section_note(ui, S(A.svc_ready ? STR_svc_admin_note : STR_svc_waiting));
 }
 
 static void admin_note_of(cui_ctx *ui, unsigned job) {   /* (only while and after it ran) */
@@ -1199,7 +1199,7 @@ static void me_page(cui_ctx *ui) {
                     admin_note(ui, ADMIN_PASSWORD);
                     if (A.acc.has_password && A.platform) {   /* (without a password they come in anyway: they are the owner's) */
                         kit_setting_begin_ex(ui, "owner-free", S(STR_owner_free), &(kit_setting_opts){ .description = S(STR_owner_free_desc) });
-                        if (kit_switch(ui, "owner-free-sw", A.acc.owner_free) && !admin_busy()) app_owner_free_set(!A.acc.owner_free);
+                        if (kit_switch(ui, "owner-free-sw", A.acc.owner_free) && A.svc_ready && !admin_busy()) app_owner_free_set(!A.acc.owner_free);
                         kit_setting_end(ui);
                         admin_note(ui, ADMIN_OWNER_FREE | ADMIN_OWNER_PW);
                     }
@@ -1221,7 +1221,7 @@ static void me_page(cui_ctx *ui) {
                         { YR_PERM_FS, "tool-fs", STR_tool_fs, STR_tool_fs_d }, { YR_PERM_TERM, "tool-term", STR_tool_term, STR_tool_term_d },
                         { YR_PERM_FWD, "tool-fwd", STR_tool_fwd, STR_tool_fwd_d }, { YR_PERM_PRIVACY, "tool-privacy", STR_tool_privacy, STR_tool_privacy_d },
                         { YR_PERM_POWER, "tool-power", STR_tool_power, STR_tool_power_d } };
-                    bool can = !n && !admin_busy();   /* (someone connected could open them by the mouse they were given) */
+                    bool can = !n && A.svc_ready && !admin_busy();   /* (someone connected could open them by the mouse they were given) */
                     unsigned have = yr_host_tools();
                     for (size_t i = 0; i < sizeof tr / sizeof tr[0]; i++) {
                         if (!(have & tr[i].bit)) continue;

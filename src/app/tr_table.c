@@ -2,7 +2,7 @@
 #include "app/tr_ids.h"
 
 /* the ids in order (sorted: kit_tr_find searches them) */
-static const char *const names[325] = {
+static const char *const names[327] = {
     "access-pw",
     "account-n",
     "act-check",
@@ -287,9 +287,11 @@ static const char *const names[325] = {
     "svc-failed-code",
     "svc-install",
     "svc-move-first",
+    "svc-no-answer",
     "svc-offline",
     "svc-synced",
     "svc-uninstall",
+    "svc-waiting",
     "svc-working",
     "tab-close",
     "this-computer",
@@ -331,7 +333,7 @@ static const char *const names[325] = {
 };
 
 /* 0 plain text, 1 only $platform in it, 2 other variables */
-static const unsigned char kinds[325] = {
+static const unsigned char kinds[327] = {
     0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -341,12 +343,12 @@ static const unsigned char kinds[325] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 2, 0, 0, 0, 2, 2, 2, 0, 0, 0, 0, 0,
     0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 2,
-    0, 0, 0, 2, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0,
+    0, 2, 0, 0, 0, 2, 0,
 };
 
 /* en-US */
-static const char *const t_en_US[325] = {
+static const char *const t_en_US[327] = {
     "Access password",
     "Account \001account\002",
     "Check again",
@@ -631,9 +633,11 @@ static const char *const t_en_US[325] = {
     "It did not work (exit code \001code\002)",
     "Install",
     "Move YRemote to Applications first (it runs from a temporary place now)",
+    "the background service does not answer",
     "The background service is not connected to the platform; try again later",
     "The background service uses it too",
     "Uninstall",
+    "Connecting to the background service\342\200\246",
     "Waiting for the administrator's approval\342\200\246",
     "Close tab",
     "This computer",
@@ -675,7 +679,7 @@ static const char *const t_en_US[325] = {
 };
 
 /* zh-CN: NULL where it has none (the next table down gives it) */
-static const char *const t_zh_CN[325] = {
+static const char *const t_zh_CN[327] = {
     "\350\256\277\351\227\256\345\257\206\347\240\201",
     "\350\264\246\345\217\267 \001account\002",
     "\346\243\200\346\237\245\347\212\266\346\200\201",
@@ -960,9 +964,11 @@ static const char *const t_zh_CN[325] = {
     "\346\262\241\346\234\211\346\210\220\345\212\237\357\274\210\351\200\200\345\207\272\347\240\201 \001code\002\357\274\211",
     "\345\256\211\350\243\205",
     "\350\257\267\345\205\210\346\212\212 YRemote \346\213\226\350\277\233\342\200\234\345\272\224\347\224\250\347\250\213\345\272\217\342\200\235\357\274\210\347\216\260\345\234\250\346\230\257\344\273\216\344\270\264\346\227\266\344\275\215\347\275\256\350\277\220\350\241\214\347\232\204\357\274\211",
+    "\345\220\216\345\217\260\346\234\215\345\212\241\346\262\241\346\234\211\345\233\236\345\272\224",
     "\345\220\216\345\217\260\346\234\215\345\212\241\346\262\241\346\234\211\350\277\236\344\270\212\345\271\263\345\217\260\357\274\214\347\250\215\345\220\216\345\206\215\350\257\225",
     "\345\220\216\345\217\260\346\234\215\345\212\241\344\271\237\347\224\250\344\270\212\344\272\206",
     "\345\215\270\350\275\275",
+    "\346\255\243\345\234\250\350\277\236\346\216\245\345\220\216\345\217\260\346\234\215\345\212\241\342\200\246",
     "\347\255\211\345\276\205\347\256\241\347\220\206\345\221\230\346\211\271\345\207\206\342\200\246",
     "\345\205\263\351\227\255\346\240\207\347\255\276",
     "\346\234\254\346\234\272",
@@ -1012,4 +1018,4 @@ static const kit_tr_lang langs[] = {
 
 static kit_tr_state state;   /* (i18n.c's: the tables in use, the packs, the text kept) */
 
-const kit_tr_catalog kit_tr_yremote = { "yremote", 325, names, kinds, langs, (int)(sizeof langs / sizeof langs[0]), &state };
+const kit_tr_catalog kit_tr_yremote = { "yremote", 327, names, kinds, langs, (int)(sizeof langs / sizeof langs[0]), &state };

@@ -82,6 +82,7 @@ typedef struct {
     int pw_bad;                     /* why the password typed was refused (YR_PW_*, session/auth.h) */
     bool pw_old;                    /* the one set is from before the present rules */
     bool pw_editing;
+    bool svc_ready;                 /* A.acc is the service's as it is now, and no run is changing it (app_service_follow): a switch may go by it */
     /* macOS permissions, asked every 2 s while the page shows them */
     bool screen_ok, inject_ok, auto_ok;
     double perms_t;
@@ -139,7 +140,7 @@ typedef struct {
         unsigned tools_want;       /* ADMIN_TOOLS: what to open, and how far the ports go */
         bool lan_want;
         yr_access_conf svc_acc;    /* the service's own (over its pipe): what the page shows */
-        bool svc_acc_known;
+        bool svc_acc_known;        /* it came, and the pipe it came over is still there */
         /* who is here (the window's host's, or the service's), and what the person asked for them (slot, YR_PERM_* or 0
          * ended): the worker's to pass on */
         yr_who who[YR_WHO_MAX];

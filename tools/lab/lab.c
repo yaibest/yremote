@@ -907,6 +907,25 @@ int main(int argc, char **argv) {
         yr_mkdir(o.dir);
         return yr_conf_set_password(o.dir, o.password, strlen(o.password), NULL) ? 0 : 1;
     }
+    if (!strcmp(o.mode, "svc-conf")) {   /* the service's settings as a window's one connection hears them, a line at each change */
+        static const yr_node_hooks none;
+        char up[1100], e2[200] = "", last[100] = "";
+        yr_conf_ui_pipe(up, sizeof up);
+        yr_node *n = yr_node_open(&(yr_node_cfg){ .pipe = up, .hooks = &none }, e2, sizeof e2);
+        if (!n) { fprintf(stderr, "svc-conf: %s\n", e2); return 1; }
+        for (uint64_t end = yr_now_us() + (uint64_t)o.seconds * 1000000u; yr_now_us() < end && !yr_node_lost(n); yr_sleep_us(20000)) {
+            yr_access_conf ac;
+            char t[YR_TOOLS_TEXT], line[100];
+            if (!yr_node_pipe_conf(n, &ac)) continue;
+            yr_tools_text(ac.tools, ac.fwd_lan, t);
+            yb_snprintf(line, sizeof line, "tools [%s] owner_free %d", t, ac.owner_free);
+            if (strcmp(line, last)) { puts(line); fflush(stdout); }
+            strcpy(last, line);
+        }
+        if (yr_node_lost(n)) puts("lost");
+        yr_node_close(n);
+        return 0;
+    }
     if (!strcmp(o.mode, "service")) {   /* the service (service.h) on a direct port, its pipe in --dir */
         yr_service_opts so = { .dir = o.dir, .spawn_agent = o.spawn, .console_session = o.console, .port = (uint16_t)o.port, .verbose = true };
         return yr_service_run(&so);

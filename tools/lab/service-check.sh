@@ -48,5 +48,37 @@ out=$(YREMOTE_SERVICE_DIR="$S/d" "$B/yremote-lab" view --via service --connect 1
 echo "$out"
 echo "$out" | grep -qE "summary: [a-z0-9-]+, [1-9][0-9]* frames in, [1-9]" || { echo "service-check: no pictures through the service's instance"; status=1; }
 kill $HP 2>/dev/null
+# who may come in changed with everyone in place (conf.h yr_conf_reread): a window hears it over the connection it has, a
+# viewer loses a tool that was closed and not its picture, a new password has everyone come in again; the service, its
+# number and the window's connection stay
+reread() { : > "$S/d/reread"; for i in $(seq 60); do [ -e "$S/d/reread" ] || return 0; sleep 0.05; done; echo "service-check: not read again"; status=1; }
+ups() { grep -c 'service: up' "$S/service.log"; }
+was=$(ups)
+"$B/yremote-lab" setpw --dir "$S/d" --password "right password 1" > /dev/null
+YREMOTE_SERVICE_DIR="$S/d" "$B/yremote-lab" svc-conf --seconds 30 > "$S/conf.log" 2>&1 &
+CP=$!
+printf fs > "$S/d/tools"; reread
+sleep 1.5   # (the password is new too: the session process starts again)
+printf 'fs term' > "$S/d/tools"; reread
+printf 'fs term fwd privacy power' > "$S/d/tools"; reread
+sleep 0.5
+"$B/yremote-lab" view --connect 127.0.0.1:$PORT --key "$key" --password "right password 1" --seconds 7 --dir "$S/v" --same-clock --fwd 9 > "$S/v3.log" 2>&1 &
+VP=$!
+sleep 3.5
+ends=$(grep -c "session process ended" "$S/service.log")
+printf 'fs term' > "$S/d/tools"; reread
+wait $VP
+grep -qE "summary: [a-z0-9-]+, [1-9][0-9]* frames in, [1-9]" "$S/v3.log" || { echo "service-check: no pictures with the password"; status=1; }
+grep -q "taken back 0x" "$S/service.log" || { echo "service-check: the closed tool was not taken from the viewer"; status=1; }
+[ "$(grep -c "session process ended" "$S/service.log")" = "$ends" ] || { echo "service-check: tools changed, and the session process ended"; status=1; }
+"$B/yremote-lab" setpw --dir "$S/d" --password "another password 2" > /dev/null; reread
+sleep 1.5
+[ "$(grep -c "session process ended" "$S/service.log")" -gt "$ends" ] || { echo "service-check: a new password, and nobody came in again"; status=1; }
+"$B/yremote-lab" view --connect 127.0.0.1:$PORT --key "$key" --password "right password 1" --seconds 1 --wait 8 --dir "$S/v" > "$S/v4.log" 2>&1
+grep -q "state 3 password" "$S/v4.log" || { echo "service-check: the old password was not refused"; status=1; }
+kill $CP 2>/dev/null; wait $CP 2>/dev/null
+[ "$(sed 's/ owner.*//' "$S/conf.log" | tr '\n' ';')" = "tools [];tools [fs];tools [fs term];tools [fs term fwd privacy power];tools [fs term];" ] ||
+    { echo "service-check: the window heard: $(cat "$S/conf.log")"; status=1; }
+[ "$(ups)" = "$was" ] || { echo "service-check: the service started again"; status=1; }
 [ $status = 0 ] && echo "service-check ok"
 exit $status

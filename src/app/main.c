@@ -1034,6 +1034,36 @@ static void take_hash(const char *name, char out[65]) {
     memset(buf, 0, (size_t)n);
 }
 
+/* the pipe to the service opened, closed, or opened again when the service started again (a pipe that ended still says what
+ * it was told at first), and its settings for the page. known: they are the service's as it is now, into *sa */
+static bool svc_follow(yr_access_conf *sa) {
+    bool inst = yr_svc_installed(SVC_NAME);
+    uv_mutex_lock(&A.host_lock);
+    if (A.svc && (!inst || yr_node_lost(A.svc))) {
+        yr_node_close(A.svc);
+        A.svc = NULL;
+    }
+    if (inst && !A.svc) {   /* (just installed, starting again, or not up yet: tried again each round) */
+        static const yr_node_hooks none;
+        static char upipe[1100];
+        yr_conf_ui_pipe(upipe, sizeof upipe);
+        char e2[200] = "";
+        A.svc = yr_node_open(&(yr_node_cfg){ .pipe = upipe, .hooks = &none }, e2, sizeof e2);
+    }
+    bool known = A.svc && yr_node_pipe_conf(A.svc, sa) && !yr_node_lost(A.svc);   /* (told when the pipe opens and at each change) */
+    uv_mutex_unlock(&A.host_lock);
+    uv_mutex_lock(&A.prompt_lock);
+    bool changed = A.W.svc_installed != inst || A.W.svc_acc_known != known || (known && memcmp(sa, &A.W.svc_acc, sizeof *sa));
+    if (known) A.W.svc_acc = *sa;
+    A.W.svc_acc_known = known;
+    A.W.svc_installed = inst;
+    uv_mutex_unlock(&A.prompt_lock);
+    if (changed) yb_wake_ui();
+    return known;
+}
+
+#define SVC_TAKES_MS 10000         /* after a run that changed the service: this long for it to be there with the new settings */
+
 static void admin_work(void) {
     uv_mutex_lock(&A.prompt_lock);
     unsigned want = A.W.admin_want;
@@ -1044,7 +1074,9 @@ static void admin_work(void) {
     A.W.admin_want &= ~(unsigned)job;
     A.W.admin_running = job;
     char tools[YR_TOOLS_TEXT];
-    yr_tools_text(A.W.tools_want, A.W.lan_want, tools);
+    unsigned tools_want = A.W.tools_want;
+    bool lan_want = A.W.lan_want;
+    yr_tools_text(tools_want, lan_want, tools);
     for (char *q = tools; *q; q++) if (*q == ' ') *q = ',';   /* (one argument) */
     uv_mutex_unlock(&A.prompt_lock);
     if (job) {
@@ -1063,6 +1095,23 @@ static void admin_work(void) {
         if (job == ADMIN_RECORDS) args[n++] = "--clear-records";
         if (yr_self_path(self, sizeof self)) code = yr_run_admin(self, args, n, err, sizeof err);
         else yb_snprintf(err, sizeof err, "this program's path");
+        /* (the run is over once the page has what it changed: until then its switches wait, or the next one would be
+         * reckoned from the old settings and undo this) */
+        for (uint64_t end = yr_now_us() + SVC_TAKES_MS * 1000u; code == 0 && job != ADMIN_UNINSTALL && job != ADMIN_RECORDS; yr_sleep_us(100000)) {
+            yr_access_conf sa;
+            if (svc_follow(&sa)) {
+                if (job == ADMIN_TOOLS ? sa.tools == tools_want && (sa.fwd_lan == lan_want || !(tools_want & YR_PERM_FWD))
+                    : job == ADMIN_OWNER_FREE || job == ADMIN_OWNER_PW ? sa.owner_free == (job == ADMIN_OWNER_FREE) : true) break;
+            }
+            uv_mutex_lock(&A.prompt_lock);
+            bool stop = WK.stop;
+            uv_mutex_unlock(&A.prompt_lock);
+            if (stop) break;
+            if (yr_now_us() >= end) {   /* (what else it changed is not told here: the page only waits for the pipe) */
+                if (job == ADMIN_TOOLS || job == ADMIN_OWNER_FREE || job == ADMIN_OWNER_PW) { code = -1; yb_snprintf(err, sizeof err, "%s", S(STR_svc_no_answer)); }
+                break;
+            }
+        }
         uv_mutex_lock(&A.prompt_lock);
         A.W.admin_running = 0;
         A.W.admin_last = job;
@@ -1070,28 +1119,10 @@ static void admin_work(void) {
         if (code > 0 && !err[0]) yb_snprintf(err, sizeof err, "#%d", code);
         yb_snprintf(A.W.admin_err, sizeof A.W.admin_err, "%s", code == 0 ? "" : err);
         uv_mutex_unlock(&A.prompt_lock);
-    }
-    bool inst = yr_svc_installed(SVC_NAME);
-    uv_mutex_lock(&A.host_lock);
-    if (inst && !A.svc) {   /* (just installed, or it was not up yet at the start: tried again each round) */
-        static const yr_node_hooks none;
-        static char upipe[1100];
-        yr_conf_ui_pipe(upipe, sizeof upipe);
-        char e2[200] = "";
-        A.svc = yr_node_open(&(yr_node_cfg){ .pipe = upipe, .hooks = &none }, e2, sizeof e2);
-    } else if (!inst && A.svc) {
-        yr_node_close(A.svc);
-        A.svc = NULL;
+        yb_wake_ui();
     }
     yr_access_conf sa;
-    bool known = A.svc && yr_node_pipe_conf(A.svc, &sa);   /* (told when the pipe opens: a changed service starts again) */
-    uv_mutex_unlock(&A.host_lock);
-    uv_mutex_lock(&A.prompt_lock);
-    bool changed = A.W.svc_installed != inst || job || (known && memcmp(&sa, &A.W.svc_acc, sizeof sa));
-    if (known) { A.W.svc_acc = sa; A.W.svc_acc_known = true; }
-    A.W.svc_installed = inst;
-    uv_mutex_unlock(&A.prompt_lock);
-    if (changed) yb_wake_ui();
+    svc_follow(&sa);
 }
 
 /* the viewers of this computer and its record, from the service when it hosts (the worker's; A.host under host_lock) */
@@ -1172,6 +1203,7 @@ void app_service_follow(void) {
     uv_mutex_lock(&A.prompt_lock);
     bool inst = A.W.svc_installed;
     if (inst && A.W.svc_acc_known) { A.acc.owner_free = A.W.svc_acc.owner_free; A.acc.tools = A.W.svc_acc.tools; A.acc.fwd_lan = A.W.svc_acc.fwd_lan; }
+    A.svc_ready = !inst || (A.W.svc_acc_known && !A.W.admin_running && !A.W.admin_want);
     uv_mutex_unlock(&A.prompt_lock);
     if (inst == A.by_service) return;
     A.by_service = inst;
@@ -1397,6 +1429,15 @@ static void slog_reply(void *u, bool ok, const char *reply) {
     uv_mutex_unlock(&SLOG.lock);
 }
 
+/* who may come in was changed in the service's folder: read again by it, its number, code and windows as they were. Only one
+ * that does not (stopped, or an older one) is started again */
+#define REREAD_MS 3000
+static void service_reread(const char *dir) {
+    char err[200] = "";
+    if (yr_conf_reread(dir, REREAD_MS)) return;
+    if (!yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
+}
+
 static int service_login(const char *file, const char *hash) {
     static char f[LOGIN_FILE_MAX + 1];
     const char *body = "{}";
@@ -1562,7 +1603,7 @@ static int service_command(int argc, char **argv) {
         yr_conf pc;
         memset(&pc, 0, sizeof pc);
         if (!yr_conf_set_password(to, pw, strlen(pw), &pc)) { fprintf(stderr, "yremote: cannot write %s (an administrator?)\n", to); return 1; }
-        if (svc && !yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
+        if (svc) service_reread(dir);
         printf("yremote: the access password is set (%s)\n", to);
         return 0;
     }
@@ -1591,7 +1632,7 @@ static int service_command(int argc, char **argv) {
         if (!on && strcmp(argv[2], "off")) { fprintf(stderr, "yremote: --owner-password on|off\n"); return 1; }
         if (!yr_svc_installed(SVC_NAME)) { fprintf(stderr, "yremote: no service\n"); return 1; }
         if (!yr_conf_set_owner_free(dir, !on)) { fprintf(stderr, "yremote: cannot write %s (an administrator?)\n", dir); return 1; }
-        if (!yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
+        service_reread(dir);
         return 0;
     }
     if (!strcmp(cmd, "--remote-tools") && argc > 2) {   /* what a viewer with the access password (or my account's) may use: fs,term,fwd|fwd-lan,privacy,power or none */
@@ -1600,7 +1641,7 @@ static int service_command(int argc, char **argv) {
         if (strcmp(argv[2], "none") && !yr_tools_parse(argv[2], &tools, &lan)) { fprintf(stderr, "yremote: --remote-tools none | fs,term,fwd,fwd-lan,privacy,power\n"); return 1; }
         if (!yr_svc_installed(SVC_NAME)) { fprintf(stderr, "yremote: no service\n"); return 1; }
         if (!yr_conf_set_tools(dir, tools, lan)) { fprintf(stderr, "yremote: cannot write %s (an administrator?)\n", dir); return 1; }
-        if (!yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
+        service_reread(dir);
         return 0;
     }
     if ((!strcmp(cmd, "--take-password") || !strcmp(cmd, "--take-platform")) && argc > 3) {
@@ -1609,7 +1650,8 @@ static int service_command(int argc, char **argv) {
         if (!yr_svc_installed(SVC_NAME)) { fprintf(stderr, "yremote: no service\n"); return 1; }
         const char *name = !strcmp(cmd, "--take-password") ? "access" : "platform.json";
         if (!copy_one(argv[2], dir, name, argv[3])) { fprintf(stderr, "yremote: cannot write %s/%s (an administrator?)\n", dir, name); return 1; }
-        if (!yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
+        if (!strcmp(name, "access")) service_reread(dir);   /* (the platform is its libnpf's: started again with it) */
+        else if (!yr_svc_restart(SVC_NAME, err, sizeof err)) fprintf(stderr, "yremote: restart the service: %s\n", err);
         printf("yremote: the service's %s is the same as %s's\n", name, argv[2]);
         return 0;
     }
