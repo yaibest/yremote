@@ -1,18 +1,31 @@
 /* A UDP forwarder that impairs the path, for tests on one machine (from the P0 spike, ycode branch ycode/desk-p0):
- *   viewer -> 127.0.0.1:listen -> (loss, delay, jitter, a bottleneck rate with a router's queue) -> 127.0.0.1:to_port
+ *   viewer -> 127.0.0.1:listen -> (loss, delay, jitter, stalls, a bottleneck rate with a router's queue) -> 127.0.0.1:to_port
  * and back. One viewer (the first address that sends). --lan: listens on every address, for a viewer on another machine;
  * --to-ip: to a host there. */
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
 #include "lab.h"
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define poll WSAPoll
+#define MSG_DONTWAIT 0            /* (no_wait instead) */
+typedef SOCKET sock;
+static void no_wait(sock s) { u_long on = 1; ioctlsocket(s, FIONBIO, &on); }
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
-#include <signal.h>
 #include <unistd.h>
+typedef int sock;
+static void no_wait(sock s) { (void)s; }
+#endif
 
 #define NQ 8192                   /* datagrams held per direction; full: dropped (counted) */
 #define QBYTES (384 * 1024)       /* the bottleneck's queue in bytes (a home router's); past it: tail drop */
@@ -26,6 +39,7 @@ typedef struct dirq {
     uint64_t link_free;           /* when the bottleneck finishes the last packet put on it */
     uint64_t in, out, lost, tail;
     uint64_t bytes_out;           /* the datagrams' bytes passed on (UDP payload: the wire, less IP and UDP headers) */
+    uint64_t stall_next, stall_until;
 } dirq;
 
 static double frand(void) { return (double)rand() / RAND_MAX; }
@@ -56,6 +70,14 @@ static void enq(dirq *d, const lab_opts *o, const uint8_t *b, int len) {
     uint64_t tx = rate > 0 ? (uint64_t)(len * 8 / (rate * 1e6) * 1e9) : 0;
     d->link_free = start + tx;
     double j = o->jitter_ms > 0 ? (frand() * 2 - 1) * o->jitter_ms : 0;
+    if (o->stall_every > 0) {   /* (each way by itself; what comes meanwhile goes on when it is over: none is lost) */
+        uint64_t t = yr_now_us();
+        if (t >= d->stall_next) {
+            d->stall_until = t + (uint64_t)(frand() * o->stall_max * 1000);
+            d->stall_next = t + (uint64_t)((0.5 + frand()) * o->stall_every * 1000);
+        }
+        if (t < d->stall_until) j += (double)(d->stall_until - t) / 1000.0;
+    }
     double delay = o->delay_ms + j;
     if (delay < 0) delay = 0;
     pkt *p = &d->q[(d->h + d->n) % NQ];
@@ -68,11 +90,11 @@ static void enq(dirq *d, const lab_opts *o, const uint8_t *b, int len) {
     d->bytes += len;
 }
 
-static void flush(dirq *d, int fd, const struct sockaddr_in *to) {
+static void flush(dirq *d, sock fd, const struct sockaddr_in *to) {
     uint64_t now = (yr_now_us() * 1000);
     while (d->n && d->q[d->h].at <= now) {
         pkt *p = &d->q[d->h];
-        sendto(fd, p->d, (size_t)p->len, 0, (const struct sockaddr *)to, sizeof *to);
+        sendto(fd, (const char *)p->d, p->len, 0, (const struct sockaddr *)to, sizeof *to);
         d->bytes -= p->len;
         d->bytes_out += (uint64_t)p->len;
         d->h = (d->h + 1) % NQ;
@@ -82,7 +104,13 @@ static void flush(dirq *d, int fd, const struct sockaddr_in *to) {
 }
 
 int lab_netem(const lab_opts *o) {
-    int lfd = socket(AF_INET, SOCK_DGRAM, 0), ufd = socket(AF_INET, SOCK_DGRAM, 0);
+#ifdef _WIN32
+    WSADATA wd;
+    WSAStartup(MAKEWORD(2, 2), &wd);
+#endif
+    sock lfd = socket(AF_INET, SOCK_DGRAM, 0), ufd = socket(AF_INET, SOCK_DGRAM, 0);
+    no_wait(lfd);
+    no_wait(ufd);
     struct sockaddr_in la = { .sin_family = AF_INET, .sin_port = htons((uint16_t)o->listen) };
     la.sin_addr.s_addr = htonl(o->lan ? INADDR_ANY : INADDR_LOOPBACK);
     if (bind(lfd, (struct sockaddr *)&la, sizeof la)) { perror("netem: bind"); return 2; }
@@ -90,18 +118,20 @@ int lab_netem(const lab_opts *o) {
     host.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (o->to_ip && inet_pton(AF_INET, o->to_ip, &host.sin_addr) != 1) { fprintf(stderr, "netem: --to-ip %s?\n", o->to_ip); return 2; }
     int big = 4 << 20;
-    setsockopt(lfd, SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
-    setsockopt(ufd, SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
-    setsockopt(lfd, SOL_SOCKET, SO_SNDBUF, &big, sizeof big);
-    setsockopt(ufd, SOL_SOCKET, SO_SNDBUF, &big, sizeof big);
+    setsockopt(lfd, SOL_SOCKET, SO_RCVBUF, (const char *)&big, sizeof big);
+    setsockopt(ufd, SOL_SOCKET, SO_RCVBUF, (const char *)&big, sizeof big);
+    setsockopt(lfd, SOL_SOCKET, SO_SNDBUF, (const char *)&big, sizeof big);
+    setsockopt(ufd, SOL_SOCKET, SO_SNDBUF, (const char *)&big, sizeof big);
     struct sockaddr_in client;
     bool have_client = false;
     dirq up = { 0 }, down = { 0 };
     up.q = malloc(sizeof(pkt) * NQ);
     down.q = malloc(sizeof(pkt) * NQ);
     if (!up.q || !down.q) abort();
+    if (o->seed) srand((unsigned)o->seed);
     fprintf(stderr, "netem: udp %d -> %d, loss %.1f%%, delay %.0f±%.0f ms, rate %.1f Mbit/s\n", o->listen, o->to_port, o->loss,
             o->delay_ms, o->jitter_ms, o->rate_mbit);
+    if (o->stall_every > 0) fprintf(stderr, "netem: every %.0f ms or so still for up to %.0f ms\n", o->stall_every, o->stall_max);
     for (int i = 0; i < o->nsteps; i++) fprintf(stderr, "netem: at %.1f s: rate %.1f Mbit/s\n", o->step_at[i], o->step_rate[i]);
     uint64_t last = (yr_now_us() * 1000);
     uint8_t b[2048];
@@ -112,18 +142,18 @@ int lab_netem(const lab_opts *o) {
         if (pf[0].revents & POLLIN) {
             struct sockaddr_in from;
             socklen_t fl = sizeof from;
-            ssize_t n;
-            while ((n = recvfrom(lfd, b, sizeof b, MSG_DONTWAIT, (struct sockaddr *)&from, &fl)) > 0) {
+            int n;
+            while ((n = (int)recvfrom(lfd, (char *)b, sizeof b, MSG_DONTWAIT, (struct sockaddr *)&from, &fl)) > 0) {
                 client = from;   /* (the newest client: a viewer started again comes from a new port) */
                 have_client = true;
-                if (n <= PMAX) enq(&up, o, b, (int)n);
+                if (n <= PMAX) enq(&up, o, b, n);
                 fl = sizeof from;
             }
         }
         if (pf[1].revents & POLLIN) {
-            ssize_t n;
-            while ((n = recv(ufd, b, sizeof b, MSG_DONTWAIT)) > 0)
-                if (n <= PMAX) enq(&down, o, b, (int)n);
+            int n;
+            while ((n = (int)recv(ufd, (char *)b, sizeof b, MSG_DONTWAIT)) > 0)
+                if (n <= PMAX) enq(&down, o, b, n);
         }
         flush(&up, ufd, &host);
         if (have_client) flush(&down, lfd, &client);

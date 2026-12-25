@@ -1,9 +1,10 @@
 /* yremote-lab bench: the encoder alone, for E2 (H.264 vs HEVC), E4 (a QP cap), E6 (a frame cap). Encodes N frames of the
  * synthetic desktop at a rate, decodes them, and compares each with its source: PSNR of the luma (BT.601 weights) over
  * the whole picture, the frame sizes, the encode time.
- *   yremote-lab bench [--codec h264|hevc] [--kbps 8000] [--max-qp 0] [--frame-cap 0] [--size 1920x1080] [--frames 300]
- *                     [--motion 1]
- * YREMOTE_LAB_IMAGE's page (synth.c) in place of the drawing: text and photos, what a rate is really short for. */
+ *   yremote-lab bench [--codec h264|hevc] [--kbps 8000] [--min-qp 0] [--max-qp 0] [--frame-cap 0] [--size 1920x1080]
+ *                     [--frames 300] [--motion 1]
+ * YREMOTE_LAB_IMAGE's page (synth.c) in place of the drawing: text and photos, what a rate is really short for. --motion 5:
+ * new pages (pages.c), still in between: the size of each and how good it is, by the finest QP allowed (policy.c PAGE). */
 #include "lab.h"
 #include "yremote/base/yrutil.h"
 #include "yremote/os/video.h"
@@ -12,8 +13,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <uv.h>
 
 void lab_paint(uint8_t *px, int w, int h, int stride, uint32_t seq, int motion);   /* synth.c */
+
+#define PAGE_EVERY 20           /* --motion 5: a new page every so many pictures ... */
+#define PAGE_STEP_US 50000u     /* ... one this often, as the host hands a still one out again */
 
 typedef struct {
     uint8_t *data;
@@ -66,13 +71,21 @@ int lab_bench(const lab_opts *o) {
     char err[160];
     yr_venc *e = yr_venc_open(&c, got, NULL, err, sizeof err);
     if (!e) { fprintf(stderr, "bench: %s\n", err); return 2; }
-    /* the sources kept (to compare after decoding): every 10th, to bound memory */
-    int keep_every = 10;
+    if (o->min_qp > 0 && !yr_venc_min_qp(e, o->min_qp)) { fprintf(stderr, "bench: this encoder takes no --min-qp\n"); return 2; }
+    /* the sources kept (to compare after decoding): every 10th, or each page, to bound memory */
+    bool pages = o->motion == 5;
+    int keep_every = pages ? PAGE_EVERY : 10;
     uint8_t **src = yb_calloc((size_t)frames / (size_t)keep_every + 1, sizeof *src);
     uint8_t *px = yb_malloc((size_t)w * h * 4);
     void *img = NULL;
+    uint64_t born = yr_now_us();
     for (int i = 0; i < frames; i++) {
-        lab_paint(px, w, h, w * 4, (uint32_t)i, o->motion);
+        if (!pages) lab_paint(px, w, h, w * 4, (uint32_t)i, o->motion);
+        else {
+            uint64_t due = born + (uint64_t)i * PAGE_STEP_US, now = yr_now_us();
+            if (now < due) uv_sleep((unsigned)((due - now) / 1000u));
+            if (i % PAGE_EVERY == 0) lab_page_paint(px, w, h, (uint32_t)(i / PAGE_EVERY));
+        }
         if (!img) img = yr_image_from_bgra(px, w, h, w * 4);
         else yr_image_write(img, px, w * 4);
         if (i % keep_every == 0) { src[i / keep_every] = yb_malloc((size_t)w * h * 4); memcpy(src[i / keep_every], px, (size_t)w * h * 4); }
@@ -86,9 +99,11 @@ int lab_bench(const lab_opts *o) {
     double psum = 0, pmin = 99, enc_sum = 0;
     int pn = 0, dfail = 0;
     size_t bytes = 0, maxf = 0, keyb = 0;
+    struct { size_t own, more; double db; } *page = yb_calloc((size_t)frames / (size_t)keep_every + 1, sizeof *page);
     for (int i = 0; i < nbf; i++) {
         bframe *f = &bf[i];
         bytes += f->len;
+        if (f->n % keep_every == 0) page[f->n / keep_every].own = f->len; else page[f->n / keep_every].more += f->len;
         if (f->key) keyb = f->len; else if (f->len > maxf) maxf = f->len;
         enc_sum += (double)(f->t_out - f->t_capture) / 1000.0;
         yr_vpic pic;
@@ -99,17 +114,21 @@ int lab_bench(const lab_opts *o) {
         if (n >= 0 && n < frames && n % keep_every == 0 && src[n / keep_every] && pic.w == w && pic.h == h &&
             yr_vpic_rgba(&pic, rgba, (size_t)w * h * 4)) {
             double p = psnr_luma(src[n / keep_every], rgba, w, h);
+            page[n / keep_every].db = p;
             psum += p;
             pn++;
             if (p < pmin) pmin = p;
         }
         yr_vdec_release(&pic);
     }
-    double secs = (double)frames / (o->fps ? o->fps : 60);
-    printf("bench %s %dx%d @%d %d kbps max-qp %d frame-cap %d motion %d: %d of %d frames, %.2f Mbit/s real, key %zu B, largest P "
+    double secs = pages ? (double)frames * PAGE_STEP_US / 1e6 : (double)frames / (o->fps ? o->fps : 60);
+    printf("bench %s %dx%d @%d %d kbps min-qp %d max-qp %d frame-cap %d motion %d: %d of %d frames, %.2f Mbit/s real, key %zu B, largest P "
            "%zu B, PSNR(Y) avg %.2f min %.2f dB, encode avg %.2f ms, decode failures %d\n",
-           codec == YR_CODEC_H264 ? "H.264" : "HEVC", w, h, o->fps, o->kbps, o->max_qp, o->frame_cap, o->motion, nbf, frames,
+           codec == YR_CODEC_H264 ? "H.264" : "HEVC", w, h, o->fps, o->kbps, o->min_qp, o->max_qp, o->frame_cap, o->motion, nbf, frames,
            (double)bytes * 8 / secs / 1e6, keyb, maxf, pn ? psum / pn : 0, pmin, nbf ? enc_sum / nbf : 0, dfail);
+    for (int p = 0; pages && p * PAGE_EVERY < frames; p++)
+        printf("  page %d, %-5s %4zu KB at %.1f dB, %zu KB more until the next\n", p, p % 3 == 2 ? "photo" : "text", page[p].own / 1000, page[p].db,
+               page[p].more / 1000);
     yr_vdec_close(d);
     return 0;
 }

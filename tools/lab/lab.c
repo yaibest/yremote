@@ -342,6 +342,7 @@ static void on_picture(void *u, yr_vpic *pic, const yr_pic_meta *m) {
         }
         free(px);
     }
+    if (lab_pages_picture(pic, m->t_capture_host, m->t_decoded)) return;   /* (--motion 5: kept there) */
     yr_vdec_release(pic);
 }
 
@@ -462,6 +463,7 @@ int lab_view(const lab_opts *o) {
     VS.t_dec = yb_calloc(SAMPLES, sizeof(uint64_t));
     VS.same_clock = o->same_clock;
     uv_mutex_init(&VS.lock);
+    if (o->motion == 5 && o->same_clock) lab_pages_start(o->w, o->h);
     char err[256] = "";
     yr_viewer *v = yr_viewer_open(&c, err, sizeof err);
     if (!v) { fprintf(stderr, "lab view: %s\n", err); return 2; }
@@ -549,7 +551,11 @@ int lab_view(const lab_opts *o) {
             printf("lab view: asking at most %d kbit/s now\n", o->ask_at_kbps);
             ask_step = 2;
         }
-        if (o->area_w && t_live && !area_told) { area_told = true; yr_viewer_size(v, (uint16_t)o->area_w, (uint16_t)o->area_h); }
+        if ((o->area_w || o->quality >= 0) && t_live && !area_told) {
+            area_told = true;
+            if (o->quality >= 0) yr_viewer_mode(v, o->quality);
+            if (o->area_w) yr_viewer_size(v, (uint16_t)o->area_w, (uint16_t)o->area_h);
+        }
         if (o->display_at > 0 && t_live && !switched && now - t_live > (uint64_t)(o->display_at * 1e6)) {
             switched = true;
             printf("lab view: asking for display %d\n", o->display_to);
@@ -629,6 +635,7 @@ int lab_view(const lab_opts *o) {
                     off ? atof(off) : 0.5 };
     lab_measures(o, &me);
     uv_mutex_unlock(&VS.lock);
+    lab_pages_end();
     free(platform);
     return 0;
 }
@@ -782,7 +789,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "--user-host")) return yr_user_host_main(argc, argv);   /* (started by the host engine) */
     static char hostbuf[256];
     lab_opts o = { .mode = argv[1], .dir = "/tmp/yremote-lab", .host = "127.0.0.1", .port = 7200, .key = "yremote-lab",
-                   .src = "synth", .w = 1920, .h = 1080, .fps = 60, .motion = 1, .fec = 1, .kbps = 8000 };
+                   .src = "synth", .w = 1920, .h = 1080, .fps = 60, .motion = 1, .fec = 1, .kbps = 8000, .quality = -1 };
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
 #define ARG(name) (!strcmp(a, name) && v && (i++, 1))
@@ -837,6 +844,7 @@ int main(int argc, char **argv) {
         else if (ARG("--seconds")) o.seconds = atoi(v);
         else if (ARG("--codec")) o.codec = v;
         else if (ARG("--kbps")) o.kbps = atoi(v);
+        else if (ARG("--min-qp")) o.min_qp = atoi(v);
         else if (ARG("--max-qp")) o.max_qp = atoi(v);
         else if (ARG("--frame-cap")) o.frame_cap = atoi(v);
         else if (ARG("--frames")) o.frames = atoi(v);
@@ -847,6 +855,9 @@ int main(int argc, char **argv) {
         else if (ARG("--delay")) o.delay_ms = atof(v);
         else if (ARG("--jitter")) o.jitter_ms = atof(v);
         else if (ARG("--rate")) o.rate_mbit = atof(v);
+        else if (ARG("--stall")) { if (sscanf(v, "%lf:%lf", &o.stall_every, &o.stall_max) != 2) usage(); }
+        else if (ARG("--seed")) o.seed = atoi(v);
+        else if (ARG("--quality")) o.quality = atoi(v);
         else if (ARG("--rate-steps")) { if (!lab_steps_parse(&o, v)) usage(); }
         else if (ARG("--src-fps")) o.src_fps = atoi(v);
         else if (ARG("--outage-at")) o.outage_at = atof(v);

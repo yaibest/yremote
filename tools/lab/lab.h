@@ -4,6 +4,7 @@
 
 #include "yremote/host/host.h"
 #include "yremote/os/time.h"
+#include "yremote/os/video.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -29,6 +30,7 @@ typedef struct {
     bool moves;                      /* view: moves every 20 ms and a click every 0.5 s (plans/09 S2) */
     bool wheel;                      /* view: a wheel notch every 0.5 s, the scroll hint checked (plans/10 X1) */
     bool inject;                     /* host: the viewers' input into this computer (a test machine) */
+    int quality;                     /* view: --quality 0|1|2 (YR_Q_*), told with the area; -1: not */
     int ask_kbps, ask_fps, ask_444, ask_mute, ask_lock;   /* view: the control center's asks at live (plans/11 T4, T5) */
     double ask_at;                   /* view: at this second another rate at most */
     int ask_at_kbps;
@@ -45,10 +47,12 @@ typedef struct {
     bool spawn;                      /* service: start the agent itself */
     /* bench */
     const char *codec;
-    int kbps, max_qp, frame_cap, frames;
+    int kbps, min_qp, max_qp, frame_cap, frames;
     /* netem */
     int listen, to_port;
     double loss, delay_ms, jitter_ms, rate_mbit;
+    double stall_every, stall_max;   /* --stall E:M: about every E ms the path stands still for up to M ms, then lets go of all of it (a radio's) */
+    int seed;                        /* --seed N: other losses and stalls (0: the same ones every run) */
     /* --rate-steps T:R,T:R...: from T s after netem starts (or the viewer is live) the bottleneck is R Mbit/s (0: none);
      * the viewer takes the same steps to measure each phase (plans/09 M1) */
 #define LAB_STEPS_MAX 8
@@ -105,6 +109,13 @@ int lab_view(const lab_opts *o);
 int lab_netem(const lab_opts *o);
 int lab_bench(const lab_opts *o);
 int lab_capcheck(const lab_opts *o);   /* capcheck.c */
+
+/* new pages: the source's motion 5 and what the viewer sees of it (pages.c) */
+#define LAB_PAGE_US 2000000u
+void lab_page_paint(uint8_t *px, int w, int h, uint32_t page);   /* page: the monotonic clock / LAB_PAGE_US */
+void lab_pages_start(int w, int h);
+bool lab_pages_picture(const yr_vpic *pic, uint64_t captured, uint64_t decoded);   /* true: it releases it */
+void lab_pages_end(void);
 yr_audio_source *lab_tone_source(void);
 yr_source *lab_synth_source(int w, int h, int motion);
 

@@ -1,6 +1,7 @@
 /* The lab's synthetic source: an editor-like desktop (from the P0 spike) painted at the frame rate on a thread of its
  * own, handed to the host engine as system images. motion 0: a little (cursor, a small window), 1: the editor scrolls
- * three pixels a frame (every frame changes), 2: everything moves. */
+ * three pixels a frame (every frame changes), 2: everything moves, 3: it scrolls by the wheel, 4: two scenes in turn,
+ * 5: a new page every two seconds, still in between (pages.c). */
 #include "lab.h"
 #include "yremote/base/yrutil.h"
 #include "yremote/os/capture.h"
@@ -203,6 +204,12 @@ static void shrink(const uint8_t *px, int w, int h, uint8_t *out, int ow, int oh
     }
 }
 
+typedef struct { uint8_t *px; int w, h; uint32_t page; } paint_job;
+static void paint_ahead(void *arg) {
+    paint_job *j = arg;
+    lab_page_paint(j->px, j->w, j->h, j->page);
+}
+
 static void synth_run(void *arg) {
     synth *s = arg;
     static page_img page;   /* (loaded once for the process) */
@@ -228,6 +235,15 @@ static void synth_run(void *arg) {
     const char *bu = getenv("YREMOTE_LAB_BURSTS");
     if (bu && sscanf(bu, "%d:%d", &burst_s, &burst_a) != 2) burst_s = burst_a = 0;
     uint32_t painted = 0;
+    /* motion 5: the page shown, and the next one painted ahead on a thread of its own (a photograph takes a quarter of a second) */
+    bool pages = s->motion == 5 && !page.px;
+    paint_job ahead = { NULL, s->pw, s->ph, (uint32_t)(yr_now_us() / LAB_PAGE_US) };
+    uv_thread_t ahead_t;
+    if (pages) {
+        lab_page_paint(px, s->pw, s->ph, ahead.page++);
+        ahead.px = yb_malloc((size_t)s->pw * s->ph * 4);
+        uv_thread_create(&ahead_t, paint_ahead, &ahead);
+    }
     for (uint32_t seq = 1;; seq++) {
         uv_mutex_lock(&s->lock);
         bool run = s->run;
@@ -238,6 +254,19 @@ static void synth_run(void *arg) {
         if (next > now) yr_sleep_us(next - now);
         else next = now;
         bool still = now < still_until;
+        if (pages) {   /* (a picture of a page when it comes; then, as of any still screen, one every 0.5 s and when asked for) */
+            uint32_t pg = (uint32_t)(now / LAB_PAGE_US);
+            still = pg < ahead.page;
+            if (!still) {
+                uv_thread_join(&ahead_t);
+                if (ahead.page != pg) lab_page_paint(ahead.px, s->pw, s->ph, pg);   /* (this machine was slow) */
+                uint8_t *was = px;
+                px = ahead.px;
+                ahead.px = was;
+                ahead.page = pg + 1;
+                uv_thread_create(&ahead_t, paint_ahead, &ahead);
+            }
+        }
         uint32_t jump = 0;
         if (burst_s > 0 && burst_a > 0) {
             uint64_t cyc = (uint64_t)(burst_s + burst_a) * 1000000u, in = (now - s->born) % cyc;
@@ -255,7 +284,8 @@ static void synth_run(void *arg) {
         if (burst_s) pseq += jump;
         int sc = lab_wheel_scroll;   /* (one read: painted at it, and its move said) */
         lab_paint_scroll = sc;
-        if (page.px) page_paint(&page, px, s->pw, s->ph, pseq);
+        if (pages) { }   /* (painted already) */
+        else if (page.px) page_paint(&page, px, s->pw, s->ph, pseq);
         else if (s->motion == 4) {   /* (two scenes a second each, as Alt+Tab between two windows: plans/10 X3) */
             if (((yr_now_us() - s->born) / 1000000u) % 2) synth_paint(px, s->pw, s->ph, s->pw * 4, 1234, 2);
             else synth_paint(px, s->pw, s->ph, s->pw * 4, pseq, 0);
@@ -277,8 +307,10 @@ static void synth_run(void *arg) {
         }
         if (out) shrink(px, s->pw, s->ph, out, s->w, s->h);
         void *img = imgs[seq % 4];
-        if (img && yr_image_write(img, out ? out : px, s->w * 4)) s->fn(s->u, img, yr_now_us());
+        if (img && yr_image_write(img, out ? out : px, s->w * 4)) s->fn(s->u, img, pages ? now : yr_now_us());   /* (the page is now's) */
     }
+    if (pages) uv_thread_join(&ahead_t);
+    free(ahead.px);
     for (int i = 0; i < 4; i++) yr_image_release(imgs[i]);
     free(px);
     free(out);
