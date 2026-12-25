@@ -23,7 +23,8 @@ if [ "${1:-}" = --sign-file ]; then   # (a file made here, the installer, signed
     exit 0
 fi
 [ "${1:-}" = --sign ] && SIGN=${2:?--sign SHA1}
-T=$(mktemp "${TMPDIR:-/tmp}/yremote-win.XXXXXX.tgz")
+T=$(mktemp "${TMPDIR:-/tmp}/yremote-win.XXXXXX")   # (the X last: macOS's mktemp leaves them as they are before a suffix)
+trap 'rm -f "$T" "$T.list"' EXIT
 { git ls-files --recurse-submodules; git ls-files --others --exclude-standard; } |
     grep -v '^third_party/libuv/test\|^third_party/yyjson/test\|^third_party/cui/docs/\|^third_party/cui/tests/' | sort -u > "$T.list"
 COPYFILE_DISABLE=1 tar -czf "$T" -T "$T.list"
