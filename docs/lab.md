@@ -828,3 +828,37 @@ VideoToolbox 守 `MaxAllowedFrameQP` 的办法是丢帧。码率不够时丢一�
 代价：碰到过一次以后，这个连接里滚动时的码率也受这个上限管。
 
 NVIDIA、AMD 没有机器量：照旧固定码率。日志里出现 `the encoder keeps the rate it was opened for`，就是同一个毛病。
+
+## 手机（2026-12-25，第 14 批第 1 步）
+
+```
+tools/build-phone.sh ios                              # 引擎 → build-phone/out/YRemoteEngine.xcframework
+(cd apps/ios && xcodegen generate)                    # 工程由 project.yml 生成
+tools/lab/phone-run.sh sim 15                         # 开着窗口的模拟器，经 127.0.0.1
+tools/lab/phone-run.sh <设备号> 20                    # 真机：解锁，和电脑同一个网；设备号看 xcrun devicectl list devices
+NETEM="--delay 40 --loss 1 --rate 12" tools/lab/phone-run.sh sim 15
+AWAY="5 6" tools/lab/phone-run.sh sim 15              # 5 秒后离开 6 秒
+SHOTS=目录 tools/lab/phone-ui.sh                      # 界面测试，用自己的模拟器 yremote-ui
+```
+
+被控端是实验台合成的编辑器滚动，1080p60。应用自己连上，指针一直画圈，每秒打印一行。“输入到上屏”是手指动到带着这次动作的画面出现。
+
+| | 帧率 | 解码 | 解出到上屏 | 输入到上屏 | 解码失败 |
+|---|---|---|---|---|---|
+| 模拟器，本机 | 60 | 约 3 ms | 约 2 ms（见下） | 15–28 ms | 0 |
+| 模拟器，单程 40 ms、丢 1 %、12 Mbit/s | 约 60 | 约 3 ms | 约 2 ms | 109–129 ms | 0 |
+| iPhone 16 Pro，Wi-Fi（RTT 7–18 ms） | 60 | 5–7 ms | 约 18 ms | 60–66 ms | 0 |
+
+- 模拟器拿不到真正上屏的时刻，记的是 GPU 画完，所以比真机小。
+- 真机另一次跑时 Wi-Fi 的 RTT 在 12–236 ms 之间跳，帧率掉到 15–39。
+- 真机上试过只用两张画布（`maximumDrawableCount = 2`）：解出到上屏变成 41 ms，更差；去掉浮在画面上的字：没差别。都没留。
+- 离开 6 秒，回来约 0.7 秒有画面；离开 24 秒，约 1.5 秒。这是模拟器上切到别的应用量的，真机锁屏还没量。
+
+坑：
+
+- 模拟器没有硬件解码，`VTIsHardwareDecodeSupported` 说不支持，会被当成“没有共同的编码”拒掉。模拟器上照样报 HEVC、H.264，用软件解。
+- 开着窗口的模拟器接着电脑的键盘，软键盘在屏幕外面，点不到。所以界面测试另建一台不开窗口的。
+- 菜单按钮原来是 40×32 的胶囊，四个角不算按钮，点到角上就成了点远端画面。现在 52×44 整块都算。
+- 每秒刷新的数字单独放一个对象：挂在会话上时，整页每秒重建一次。
+
+没测的：真机上的手感、中文输入、声音、锁屏再回来、Wi-Fi 换蜂窝；iPad 的直接点；Android 只确认了引擎能构建。

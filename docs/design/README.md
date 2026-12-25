@@ -40,6 +40,7 @@
 | 常规功能补齐（第 13 批）：文件、剪贴板文件、终端、端口映射都在登录用户身份的单独进程里做；每项一个新权限、默认关；只给凭访问密码或账号进来的 | 12-23 | [`tools.md`](tools.md)、[`security.md`](security.md) |
 | 设了访问密码，同账号的设备也要输（可在被控端本机关掉）；密码验证改成 CPace，不留旧协议 | 12-23 | [`security.md`](security.md) |
 | 安全审查的“高”没修完，不发公开版本、不加新功能 | 12-23 | [`../security-review-2.md`](../security-review-2.md) |
+| 手机端：先 iOS、先做独立的应用；只做控制端；Swift、Kotlin 只在 `apps/` 里写界面和系统接口；画面组件是 `apps/` 里独立的模块，不进 libyremote | 12-25 | [`mobile.md`](mobile.md) |
 
 ## 文件
 
@@ -57,12 +58,13 @@
 | [`app.md`](app.md) | 程序壳：设备列表、连接、控制窗口、托盘、设置；CUI 要加的东西 |
 | [`device-home.md`](device-home.md) | 设计提案：设备卡片、本地保存、在线状态和一键重连 |
 | [`embed.md`](embed.md) | 接进 ycode：拆成库、进程、身份和平台、交接的凭据、控制端在 ycode 里 |
+| [`mobile.md`](mobile.md) | 手机端：分层、触控、键盘、离开和回来 |
 
 ## 不做
 
 - 局域网的极致档（JPEG XS、无损变化区域）。
 - AV1 硬件编码（M4 没有；以后在 Windows 新显卡上再看）。
 - VideoToolbox 没有公开的属性（分片、帧内刷新）：Apple 公开前不进代码。
-- 手机控制端、Linux 被控端：在计划的最后一批，先不设计细节。
+- Linux 被控端：在计划的最后一批，先不设计细节。手机当被控端。
 - 端口映射的反向、SOCKS、UDP；macOS 虚拟屏；远程打印、USB、手柄（[`tools.md`](tools.md)）。
 - 接进 ycode 时：SSH 和 Linux 的环境、和 ycode 共用 libnpf 节点、YRemote 独立版去控 ycode 的环境（[`embed.md`](embed.md)）。

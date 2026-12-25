@@ -6,7 +6,7 @@
 
 | 项 | 内容 | 前置 |
 |---|---|---|
-| 手机控制端 | iOS、Android 控制电脑：触控转鼠标（点、拖、双指滚动和缩放）、虚拟键盘、快捷键条；控制端核心（`src/viewer/`）经薄壳调系统解码器。语言照 ycode 的手机端例外（Swift、Kotlin 只写界面），要用户先同意 | 第 3 批 |
+| 手机控制端 | 已经单独成了第 14 批（[14](14-mobile.md)、设计 [`mobile.md`](../design/mobile.md)） | 第 3 批 |
 | Linux 被控端 | X11 先（XShm / XDamage、XTest）；Wayland 的门户；无头服务器的虚拟显示；VAAPI / NVENC | 第 4 批 |
 | 隐私屏 | 移到第 13 批（[13](13-remote-tools.md) 的 T4） | 第 5 批 |
 | 接进 ycode | 已经单独成了第 12 批（[12](12-embed.md)、设计 [`embed.md`](../design/embed.md)） | 第 6 批（第一版） |

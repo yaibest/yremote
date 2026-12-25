@@ -11,3 +11,6 @@ leak-*
 oom-*
 timeout-*
 dist/
+# made by xcodegen from apps/ios/project.yml
+apps/ios/*.xcodeproj/
+apps/ios/YRemote/Info.plist

@@ -1,0 +1,82 @@
+# The iOS app (docs/design/mobile.md). The Xcode project is made from this file and not kept in git:
+#   tools/build-phone.sh ios && (cd apps/ios && xcodegen generate)
+name: YRemote
+options:
+  bundleIdPrefix: best.yai
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: K3A8GL65N8
+    "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  # the picture, the fingers and the keyboard: a module that knows nothing of this app (ycode's phone app is to have it too)
+  RemoteScreen:
+    type: framework.static
+    platform: iOS
+    sources: [RemoteScreen]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: best.yai.yremote.screen
+        GENERATE_INFOPLIST_FILE: "YES"
+    dependencies:
+      - framework: ../../build-phone/out/YRemoteEngine.xcframework
+        embed: false
+      - sdk: VideoToolbox.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
+      - sdk: Accelerate.framework
+      - sdk: AudioToolbox.framework
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+  YRemote:
+    type: application
+    platform: iOS
+    sources: [YRemote]
+    info:
+      path: YRemote/Info.plist
+      properties:
+        CFBundleDisplayName: YRemote
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        "UISupportedInterfaceOrientations~ipad": [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        CADisableMinimumFrameDurationOnPhone: true   # (120 Hz)
+        NSLocalNetworkUsageDescription: YRemote connects to your computer on this network.
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: best.yai.yremote.ios   # (the Mac app has best.yai.yremote; fixed when it is first on App Store Connect)
+        PRODUCT_NAME: YRemote
+    dependencies:
+      - target: RemoteScreen
+      - sdk: Accelerate.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
+      - sdk: Security.framework
+      - sdk: VideoToolbox.framework
+      - sdk: AudioToolbox.framework
+      - sdk: SystemConfiguration.framework
+  YRemoteUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: best.yai.yremote.ios.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_TARGET_NAME: YRemote
+    dependencies:
+      - target: YRemote
+schemes:
+  YRemote:
+    build:
+      targets: { YRemote: all, YRemoteUITests: [test] }
+    test:
+      targets: [YRemoteUITests]

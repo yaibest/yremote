@@ -84,7 +84,7 @@
 ### C1. 手机控制端（第 7 批）
 
 - iOS / Android 控制电脑：触控转鼠标、虚拟键盘。语言照 ycode 手机端的例外（Swift、Kotlin 只写界面）。计划里写了要你先同意。
-- 决定：
+- 决定（2026-12-25）：做。先 iOS；先做独立的 YRemote 应用；Swift、Kotlin 只在 `apps/` 里写界面和系统接口；画面组件不放进 libyremote。设计 `design/mobile.md`，分步 `plans/14-mobile.md`。
 
 ### C2. 第 7 批的其他方向
 
