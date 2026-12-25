@@ -21,7 +21,9 @@
 #include "yremote/os/svc.h"
 #include "yremote/os/time.h"
 #include "yremote/proto/caps.h"
+#include "yremote/proto/invite.h"
 #include "yremote/proto/policy.h"
+#include "yremote/proto/qr.h"
 #include "yremote/service/conf.h"
 #include "app/strings.h"
 #include "yremote/ui/desk_words.h"
@@ -75,17 +77,6 @@ static void paint_dot(cui_ctx *ui, cui_rect r, void *u) {
     cui_draw_rect(ui, (cui_rect){ cx - s / 2, cy - s / 2, s, s }, CUI_CORNERS(s / 2), c);
 }
 /* a number in threes ("730 283 994"): read out to the other side */
-static void number_text(uint64_t n, char *out, size_t cap) {
-    char d[24];
-    yb_snprintf(d, sizeof d, "%llu", (unsigned long long)n);
-    size_t len = strlen(d), o = 0;
-    for (size_t i = 0; i < len && o + 2 < cap; i++) {
-        if (i && (len - i) % 3 == 0) out[o++] = ' ';
-        out[o++] = d[i];
-    }
-    out[o] = 0;
-}
-
 static void dot(cui_ctx *ui, const char *id, int t) {
     dot_paint d = { t };
     cui_canvas(ui, id, CUI_PX(14), CUI_PX(14), paint_dot, &d, sizeof d);
@@ -141,6 +132,51 @@ void app_when_text(int64_t t, char *out, size_t cap) {
 }
 
 
+/* ---- the QR code a phone scans (docs/design/mobile.md "扫码"): the number, the temporary code, the platform ---- */
+
+typedef struct { const yr_qr *q; } qr_paint;
+static void paint_qr(cui_ctx *ui, cui_rect r, void *u) {   /* (black on white in every theme: a camera wants it) */
+    const yr_qr *q = ((const qr_paint *)u)->q;
+    float s = cui_dpi_scale(ui), m = floorf(r.w * s / (float)(q->size + 8)) / s;   /* (whole pixels a module) */
+    float x0 = r.x + floorf((r.w - m * (float)q->size) / 2 * s) / s, y0 = r.y + floorf((r.h - m * (float)q->size) / 2 * s) / s;
+    cui_draw_rect(ui, r, CUI_CORNERS(10), CUI_RGBA(0xffffffff));
+    for (int y = 0; y < q->size; y++)
+        for (int x = 0; x < q->size; x++) {
+            int n = 0;
+            while (x + n < q->size && q->dark[y][x + n]) n++;
+            if (n) cui_draw_rect(ui, (cui_rect){ x0 + m * (float)x, y0 + m * (float)y, m * (float)n, m }, CUI_CORNERS(0), CUI_RGBA(0x000000ff));
+            x += n;
+        }
+}
+
+static bool qr_open;
+static void qr_dialog(cui_ctx *ui, uint64_t number, const char *code, bool online) {
+    static yr_qr q;                  /* (made again only when the link changed) */
+    static char made[YR_INVITE_MAX];
+    if (getenv("YREMOTE_TEST_QR") && online && code[0]) qr_open = true;   /* (tests: a screenshot of it) */
+    if (!online || !code[0]) qr_open = false;   /* (nothing it could say) */
+    if (!qr_open) { memset(&q, 0, sizeof q); made[0] = 0; return; }
+    yr_invite v;
+    memset(&v, 0, sizeof v);
+    v.number = number;
+    yb_snprintf(v.code, sizeof v.code, "%s", code);
+    yb_snprintf(v.platform, sizeof v.platform, "%s", A.plat_id);
+    yb_snprintf(v.address, sizeof v.address, "%s", A.plat_addr);
+    char link[YR_INVITE_MAX];
+    size_t n = yr_invite_link(&v, link, sizeof link);
+    if (strcmp(link, made)) {
+        yb_snprintf(made, sizeof made, "%s", n ? link : "");
+        if (!n || !yr_qr_make(link, n, &q)) memset(&q, 0, sizeof q);
+    }
+    kit_dialog(ui, S(STR_qr_title), &qr_open, .width = 340, .description = S(STR_qr_d)) {
+        cui_column(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 10) {
+            qr_paint qp = { &q };
+            if (q.size) cui_canvas(ui, "qr", CUI_PX(232), CUI_PX(232), paint_qr, &qp, sizeof qp);
+            kit_text(ui, S(STR_qr_note), .tone = KIT_TONE_DIM, .small = true, .fill = true);
+        }
+    }
+}
+
 /* ---- the sidebar ---- */
 
 static void me_card(cui_ctx *ui) {
@@ -189,7 +225,7 @@ static void me_card(cui_ctx *ui) {
             kit_text(ui, t, .tone = KIT_TONE_WARNING, .small = true, .fill = true);
         } else if (on_platform && num) {   /* (plans/08 Y2: what the other side types: the number, the code the first time) */
             char nt[32];
-            number_text(num, nt, sizeof nt);
+            yr_number_text(num, nt, sizeof nt);
             cui_gap(ui, 6);
             kit_text(ui, online ? S(STR_number_label) : S(STR_plat_offline), .tone = online ? KIT_TONE_DIM : KIT_TONE_WARNING, .small = true);
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER) {
@@ -238,6 +274,8 @@ static void me_card(cui_ctx *ui) {
         char line[96];
         if (n) SF(line, sizeof line, STR_viewers_n, KIT_TN("n", n));
         else yb_snprintf(line, sizeof line, "%s", S(STR_me_settings));
+        if (on_platform && num && online && code[0] && kit_nav_item(ui, "me-qr", S(STR_qr_open), CUI_ICON_PHONE, false)) qr_open = true;
+        qr_dialog(ui, num, code, on_platform && online);
         if (kit_nav_item(ui, "me-page", line, n ? CUI_ICON_EYE : CUI_ICON_SETTINGS, A.page == PAGE_ME)) A.page = PAGE_ME;
         if (reenroll_ask) {
             bool open = true, go = false;
@@ -256,18 +294,10 @@ static void me_card(cui_ctx *ui) {
 
 /* ---- the devices (docs/design/device-home.md): the saved cards, the recent ones, the account's others ---- */
 
-enum { GRP_SAVED = 0, GRP_RECENT, GRP_ACCOUNT, GRP_COUNT };
-enum { ON_UNKNOWN = 0, ON_YES, ON_NO };
 enum { ACT_RETURN = 0, ACT_CONNECT, ACT_CHECK, ACT_TRY, ACT_KEY, ACT_PAIR };
 
-typedef struct {
-    char target[128], name[160], sub[64];
-    int group, card, recent, online, session, act;
-    bool pinned;   /* saved as a card (the star); card >= 0 and not pinned: only named */
-    int64_t last;
-} dev_entry;
+typedef yr_home_entry dev_entry;   /* (session: the one open to it, -1 none; act: ACT_*) */
 #define ENTRIES_MAX (YR_CARDS_MAX + YR_RECENT_MAX + YR_ACCOUNT_DEVICES)   /* every card, every recent one, the account's listed */
-#define STATUS_FRESH_S 90   /* the account's list older than this (or none): every state unknown (device-home.md "在线探测") */
 
 /* the account's computers as the worker last found them (or the demo's): their count, at most YR_ACCOUNT_DEVICES */
 static bool acct_more;
@@ -280,12 +310,6 @@ static int acct_devices(yr_device *out, uint64_t *me, uint64_t *when_us) {
     uv_mutex_unlock(&A.prompt_lock);
     n = yr_account_devices(A.account, out, YR_ACCOUNT_DEVICES, &acct_more, when_us);
     return n;
-}
-
-static bool is_number(const char *t) {
-    if (!t[0]) return false;
-    for (; *t; t++) if (*t < '0' || *t > '9') return false;
-    return true;
 }
 
 static int session_of(const char *target) {   /* a session open to it (the first): its index, -1 none */
@@ -325,10 +349,10 @@ static bool entry_matches(const dev_entry *e, const char *q) {
 
 static int entry_act(const dev_entry *e) {
     if (e->session >= 0) return ACT_RETURN;
-    if (e->online == ON_NO) return ACT_CHECK;
-    if (!is_number(e->target)) return app_secret_has(e->target) ? ACT_CONNECT : ACT_KEY;   /* (a key only when remembered by the system) */
+    if (e->online == YR_ON_NO) return ACT_CHECK;
+    if (!yr_target_number(e->target)) return app_secret_has(e->target) ? ACT_CONNECT : ACT_KEY;   /* (a key only when remembered by the system) */
     if (e->recent < 0) return ACT_PAIR;           /* (no keys pinned yet: the code the first time) */
-    return e->online == ON_YES ? ACT_CONNECT : ACT_TRY;
+    return e->online == YR_ON_YES ? ACT_CONNECT : ACT_TRY;
 }
 
 /* every device once, in its group: the cards in their order, the other recent ones newest first, the account's others */
@@ -336,57 +360,15 @@ static int entries(dev_entry *out, int *online_n, int *acct_n, uint64_t *when_us
     static yr_device d[YR_ACCOUNT_DEVICES];
     uint64_t me = 0;
     int nd = acct_devices(d, &me, when_us);
-    /* (a state is only as good as the last list: past STATUS_FRESH_S, or one the reply did not say, unknown) */
-    bool fresh = A.demo || (*when_us && yr_now_us() - *when_us < (uint64_t)STATUS_FRESH_S * 1000000u);
+    /* (a state is only as good as the last list: past YR_HOME_FRESH_S, or one the reply did not say, unknown) */
+    bool fresh = A.demo || (*when_us && yr_now_us() - *when_us < (uint64_t)YR_HOME_FRESH_S * 1000000u);
     *acct_n = nd;
     *online_n = 0;
     for (int i = 0; i < nd; i++) *online_n += fresh && d[i].online_known && d[i].online && d[i].number != me;
-    int n = 0;
-    for (int pass = 0; pass < GRP_COUNT; pass++) {
-        int cnt = pass == GRP_SAVED ? A.cards.n : pass == GRP_RECENT ? A.recent.n : nd;
-        for (int i = 0; i < cnt && n < ENTRIES_MAX; i++) {
-            dev_entry *e = &out[n];
-            memset(e, 0, sizeof *e);
-            const char *nm = "";
-            if (pass == GRP_SAVED) {
-                if (!A.cards.e[i].pinned) continue;   /* (only named: shown where it is, recent or the account's) */
-                yb_snprintf(e->target, sizeof e->target, "%s", A.cards.e[i].target);
-                nm = A.cards.e[i].name;
-            } else if (pass == GRP_RECENT) {
-                yb_snprintf(e->target, sizeof e->target, "%s", A.recent.e[i].target);
-                int ci = yr_cards_find(&A.cards, e->target);
-                if (ci >= 0 && A.cards.e[ci].pinned) continue;
-            } else {
-                if (d[i].number == me && me) continue;   /* (this computer itself) */
-                yb_snprintf(e->target, sizeof e->target, "%llu", (unsigned long long)d[i].number);
-                int ci = yr_cards_find(&A.cards, e->target);
-                if ((ci >= 0 && A.cards.e[ci].pinned) || recent_of(e->target) >= 0) continue;
-                nm = d[i].name;
-            }
-            e->group = pass;
-            e->card = yr_cards_find(&A.cards, e->target);
-            e->pinned = e->card >= 0 && A.cards.e[e->card].pinned;
-            if (e->card >= 0 && A.cards.e[e->card].note[0]) nm = A.cards.e[e->card].note;   /* (the person's name first) */
-            e->recent = recent_of(e->target);
-            e->session = session_of(e->target);
-            if (e->recent >= 0) {
-                e->last = A.recent.e[e->recent].last;
-                if (!nm[0]) nm = A.recent.e[e->recent].name;
-            }
-            e->online = ON_UNKNOWN;
-            if (is_number(e->target)) {
-                uint64_t num = strtoull(e->target, NULL, 10);
-                for (int k = 0; k < nd; k++)
-                    if (d[k].number == num) {
-                        if (fresh && d[k].online_known) e->online = d[k].online ? ON_YES : ON_NO;
-                        if (!nm[0]) nm = d[k].name;
-                    }
-                number_text(num, e->sub, sizeof e->sub);
-            } else yb_snprintf(e->sub, sizeof e->sub, "%s", e->target);
-            yb_snprintf(e->name, sizeof e->name, "%s", nm[0] ? nm : e->sub);
-            e->act = entry_act(e);
-            n++;
-        }
+    int n = yr_home_merge(&(yr_home_in){ .cards = &A.cards, .recent = &A.recent, .devices = d, .ndevices = nd, .fresh = fresh, .me = me }, out, ENTRIES_MAX);
+    for (int i = 0; i < n; i++) {
+        out[i].session = session_of(out[i].target);
+        out[i].act = entry_act(&out[i]);
     }
     return n;
 }
@@ -400,7 +382,7 @@ static void dev_open_tab(cui_ctx *ui, const dev_entry *e, bool force, unsigned t
     int used = 0;
     for (int i = 0; i < CONNS_MAX; i++) used += A.desk.conns[i].used;
     if (used >= CONNS_MAX) { kit_toast(ui, S(STR_conns_full), 2); return; }
-    if (e->online == ON_NO && !force) {
+    if (e->online == YR_ON_NO && !force) {
         yr_account_list(A.account);
         kit_toast(ui, S(STR_offline_checking), 0);
         return;
@@ -410,19 +392,19 @@ static void dev_open_tab(cui_ctx *ui, const dev_entry *e, bool force, unsigned t
     memset(A.secret, 0, sizeof A.secret);
     memset(A.access, 0, sizeof A.access);
     A.remember = false;
-    if (is_number(e->target) && !A.platform && !A.demo) {   /* (a number goes through a platform: none set yet) */
+    if (yr_target_number(e->target) && !A.platform && !A.demo) {   /* (a number goes through a platform: none set yet) */
         kit_toast(ui, S(STR_need_platform), 0);
         A.page = PAGE_ME;
         return;
     }
-    if (!is_number(e->target) && app_secret_get(e->target, A.secret, sizeof A.secret)) {
+    if (!yr_target_number(e->target) && app_secret_get(e->target, A.secret, sizeof A.secret)) {
         if (A.demo) app_demo_open(e->target, e->name);
         else app_connect();
         memset(A.secret, 0, sizeof A.secret);
         return;
     }
     if (A.demo && e->act != ACT_KEY && e->act != ACT_PAIR) { app_demo_open(e->target, e->name); return; }
-    if (!A.demo && (e->act == ACT_CONNECT || e->act == ACT_TRY || (force && e->recent >= 0 && is_number(e->target)))) { app_connect(); return; }
+    if (!A.demo && (e->act == ACT_CONNECT || e->act == ACT_TRY || (force && e->recent >= 0 && yr_target_number(e->target)))) { app_connect(); return; }
     A.page = PAGE_NEW;   /* (a key or the first code to type: the form, the field ready) */
     cui_request_component_focus(ui, cui_make_id(ui, "secret"));
 }
@@ -609,10 +591,10 @@ static void device_card(cui_ctx *ui, const dev_entry *e, int idx) {
         yb_snprintf(cp.state, sizeof cp.state, "%s", c->state == YR_VS_LIVE ? S(STR_st_connected) : yr_desk_state_text(c));
         cp.tone = c->state == YR_VS_LIVE ? 2 : 0;
     } else {
-        yb_snprintf(cp.state, sizeof cp.state, "%s", S(e->online == ON_YES ? STR_st_online : e->online == ON_NO ? STR_st_offline : STR_st_unknown));
-        cp.tone = e->online == ON_YES ? 1 : e->online == ON_NO ? 3 : 0;
+        yb_snprintf(cp.state, sizeof cp.state, "%s", S(e->online == YR_ON_YES ? STR_st_online : e->online == YR_ON_NO ? STR_st_offline : STR_st_unknown));
+        cp.tone = e->online == YR_ON_YES ? 1 : e->online == YR_ON_NO ? 3 : 0;
     }
-    cp.look = e->online == ON_NO && e->session < 0 ? 5 : look_of(e->target);
+    cp.look = e->online == YR_ON_NO && e->session < 0 ? 5 : look_of(e->target);
     if (e->last > 0) {
         char w[48];
         when_ago(e->last, w, sizeof w);
@@ -641,15 +623,15 @@ static void device_card(cui_ctx *ui, const dev_entry *e, int idx) {
             kit_dropdown(ui, sid, .icon = CUI_ICON_ELLIPSIS, .width = 200) {
                 static const str_id acts2[] = { STR_act_return, STR_act_connect, STR_act_check, STR_act_try, STR_act_key, STR_act_pair };
                 if (kit_menu_item(ui, S(acts2[e->act]), .icon = CUI_ICON_ARROW_RIGHT)) dev_open(ui, e, false);
-                if (e->online == ON_NO && e->session < 0 && kit_menu_item(ui, S(STR_card_try_anyway))) dev_open(ui, e, true);
-                if (!A.demo && e->online != ON_YES && e->session < 0 && app_wake_can(e->recent) && kit_menu_item(ui, S(STR_card_wake), .icon = CUI_ICON_ZAP)) app_wake(e->recent);
+                if (e->online == YR_ON_NO && e->session < 0 && kit_menu_item(ui, S(STR_card_try_anyway))) dev_open(ui, e, true);
+                if (!A.demo && e->online != YR_ON_YES && e->session < 0 && app_wake_can(e->recent) && kit_menu_item(ui, S(STR_card_wake), .icon = CUI_ICON_ZAP)) app_wake(e->recent);
                 if (!A.demo && kit_menu_item(ui, S(STR_card_files), .icon = CUI_ICON_FOLDER)) dev_open_tab(ui, e, false, YR_DTAB_FILES);
                 if (!A.demo && yr_desk_has_term() && kit_menu_item(ui, S(STR_card_term), .icon = CUI_ICON_TERMINAL)) dev_open_tab(ui, e, false, YR_DTAB_TERM);
                 kit_menu_separator(ui);
                 if (kit_menu_item(ui, S(STR_card_rename), .icon = CUI_ICON_PENCIL)) rename_open(e->target, e->name);
                 if (kit_menu_item(ui, S(e->pinned ? STR_star_remove : STR_star_add), .icon = CUI_ICON_STAR)) star_toggle(ui, e);
                 if (kit_menu_item(ui, S(STR_card_copy), .icon = CUI_ICON_CLIPBOARD)) app_copy_text(e->target);
-                if (!is_number(e->target) && app_secret_has(e->target) && kit_menu_item(ui, S(STR_key_forget), .icon = CUI_ICON_KEY_ROUND))
+                if (!yr_target_number(e->target) && app_secret_has(e->target) && kit_menu_item(ui, S(STR_key_forget), .icon = CUI_ICON_KEY_ROUND))
                     app_secret_del(e->target);
                 if (e->recent >= 0 && kit_menu_item(ui, S(STR_forget), .icon = CUI_ICON_X, .danger = true)) {
                     yr_recent_forget(&A.recent, e->recent);
@@ -692,7 +674,7 @@ static void devices_page(cui_ctx *ui, float pw) {
                 int ago = when_us ? (int)((yr_now_us() - when_us) / 1000000u) : 0;
                 if (A.demo || (when_us && ago < 3)) yb_snprintf(w, sizeof w, "%s", S(STR_updated_now));
                 else if (when_us) SF(w, sizeof w, STR_updated_ago, KIT_TN("s", ago));
-                if (when_us && ago >= STATUS_FRESH_S && !A.demo) SF(st, sizeof st, STR_status_stale, KIT_TN("s", ago));
+                if (when_us && ago >= YR_HOME_FRESH_S && !A.demo) SF(st, sizeof st, STR_status_stale, KIT_TN("s", ago));
                 else if (A.demo || when_us) SF(st, sizeof st, STR_online_summary, KIT_TN("n", online), KIT_TS("when", w));
                 else yb_snprintf(st, sizeof st, "%s", S(STR_status_no_account));
                 kit_text(ui, st, .tone = KIT_TONE_DIM, .small = true, .nowrap = true);
@@ -708,8 +690,8 @@ static void devices_page(cui_ctx *ui, float pw) {
                 for (int i = 0; i < n && !test_opened; i++)
                     if (!strcmp(all[i].target, getenv("YREMOTE_TEST_OPEN"))) { test_opened = true; dev_open(ui, &all[i], false); }
             int shown = 0;
-            for (int g = 0; g < GRP_COUNT; g++) {
-                if (A.home_filter == HOME_SAVED && g != GRP_SAVED) continue;
+            for (int g = 0; g < YR_HOME_GROUPS; g++) {
+                if (A.home_filter == HOME_SAVED && g != YR_HOME_SAVED) continue;
                 int cnt = 0;
                 for (int i = 0; i < n; i++) {
                     bool in = all[i].group == g && (A.home_filter != HOME_RECENT || all[i].recent >= 0);
@@ -717,7 +699,7 @@ static void devices_page(cui_ctx *ui, float pw) {
                 }
                 if (!cnt) continue;
                 shown += cnt;
-                static const str_id gn[GRP_COUNT] = { STR_nav_saved, STR_nav_recent, STR_grp_account };
+                static const str_id gn[YR_HOME_GROUPS] = { STR_nav_saved, STR_nav_recent, STR_grp_account };
                 group_head(ui, S(gn[g]), cnt);
                 int cols = (int)((pw - 56 + 14) / (260 + 14));   /* (cards at least 260 wide; a lone one keeps its width) */
                 cui_box(ui, .dir = CUI_GRID, .width = CUI_FILL, .columns = cols < 1 ? 1 : cols, .gap = 14) {
@@ -842,7 +824,7 @@ static void new_page(cui_ctx *ui) {
                     if (kit_button(ui, "connect", S(STR_connect), KIT_BUTTON_PRIMARY, A.target[0] != 0)) go |= CUI_SUBMITTED;
                 }
                 if ((go & CUI_SUBMITTED) && A.target[0]) {
-                    if (is_number(A.target) && !A.platform && !A.demo) { kit_toast(ui, S(STR_need_platform), 0); A.page = PAGE_ME; }
+                    if (yr_target_number(A.target) && !A.platform && !A.demo) { kit_toast(ui, S(STR_need_platform), 0); A.page = PAGE_ME; }
                     else if (A.demo) {
                         int before = -1;
                         for (int i = 0; i < CONNS_MAX && before < 0; i++) if (!A.desk.conns[i].used) before = i;
@@ -1096,7 +1078,7 @@ static void me_page(cui_ctx *ui) {
                     if (A.plat_name[0]) {
                         char desc[300];
                         char nt[32] = "";
-                        if (pnum) number_text(pnum, nt, sizeof nt);
+                        if (pnum) yr_number_text(pnum, nt, sizeof nt);
                         yb_snprintf(desc, sizeof desc, "%s%s%s", S(STR_plat_desc), nt[0] ? " · " : "", nt);
                         kit_setting_begin_ex(ui, "plat", A.plat_name, &(kit_setting_opts){ .description = desc });
                         if (kit_button(ui, "plat-remove", S(STR_remove), KIT_BUTTON_GHOST, !admin_busy())) app_platform_clear();

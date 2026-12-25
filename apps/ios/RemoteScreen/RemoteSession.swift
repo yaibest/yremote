@@ -4,11 +4,6 @@ import Foundation
 import UIKit
 import YRemoteEngine
 
-public struct RemoteTarget {
-    public var host = "", port: UInt16 = 0, key = "", password = ""
-    public init(host: String, port: UInt16, key: String, password: String) { self.host = host; self.port = port; self.key = key; self.password = password }
-}
-
 public enum RemoteState: Int32 { case connecting = 0, asking, live, refused, closed }
 
 /// Milliseconds, the middle of the last ones (0: none measured).
@@ -36,6 +31,18 @@ public struct RemoteFigures {
     @Published public var keyboard = false
     @Published public var direct: Bool { didSet { if let p { yr_phone_touch_mode(p, Int32(direct ? YR_TOUCH_DIRECT : YR_TOUCH_PAD)) } } }
     @Published public private(set) var seen = false    // a picture came
+    @Published public private(set) var hostOS: Int32 = 0       // YR_OS_*, 0 not known yet
+    @Published public private(set) var files = false           // the tools granted, and the host has them
+    @Published public private(set) var terminals = false
+    @Published public private(set) var sas = false
+    @Published public private(set) var picture: Bool           // false: opened for the tools only, so far
+    @Published public var muted = false { didSet { if let v = viewer { yr_viewer_volume(v, muted ? 0 : 1) } } }
+    @Published public var quality: Int32 = 1 { didSet { if let v = viewer { yr_viewer_mode(v, quality) } } }   // YR_Q_*
+    /// The tools' own (an app that has them): what came, lent for the call; the tasks' list changed.
+    public var onFiles: ((yr_fs_reply) -> Void)?
+    public var onTerminal: ((yr_term_ev) -> Void)?
+    public var onTasks: (() -> Void)?
+    public var viewer: OpaquePointer? { p.flatMap { yr_phone_viewer($0) } }
 
     private(set) var p: OpaquePointer?
     var cursor: Int32 = 1
@@ -44,37 +51,27 @@ public struct RemoteFigures {
     private var asked = (at: 0.0, frames: UInt64(0), bytes: UInt64(0))
     private var shows = Ring(), inputs = Ring()
 
-    private static let started: Void = { yremote_phone_start() }()
-
-    public init(_ t: RemoteTarget, sound: Bool = true) throws {
-        _ = Self.started
+    /// open: which computer and how is the caller's to say; it gets the hooks, the touch mode, the sound filled in, and calls
+    /// yr_phone_open or yr_book_connect (its last two: where a failure's words go).
+    public init(sound: Bool = true, toolsOnly: Bool = false, open: (inout yr_phone_cfg, UnsafeMutablePointer<CChar>, Int) -> OpaquePointer?) throws {
         direct = UIDevice.current.userInterfaceIdiom == .pad
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("view", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        picture = !toolsOnly
         let b = NewsBox()
         let u = Unmanaged.passRetained(b)
         var err = [CChar](repeating: 0, count: 256)
         let mode = Int32(direct ? YR_TOUCH_DIRECT : YR_TOUCH_PAD)
-        // (the engine copies what it keeps before yr_phone_open returns)
-        let opened: OpaquePointer? = withCStrings([dir.path, UIDevice.current.name, t.host, t.key, t.password]) { s in
-            var c = yr_phone_cfg()
-            c.data_dir = s[0]
-            c.name = s[1]
-            c.host = s[2]
-            c.port = t.port
-            c.key = s[3]
-            c.access_password = s[4]
-            c.touch = mode
-            c.sound = sound
-            c.u = u.toOpaque()
-            c.news = { u in Unmanaged<NewsBox>.fromOpaque(u!).takeUnretainedValue().post() }
-            c.sign = { u, what in Unmanaged<NewsBox>.fromOpaque(u!).takeUnretainedValue().sign(what) }
-            c.clip = { u, text, len in
-                guard let u, let text, let s = String(data: Data(bytes: text, count: len), encoding: .utf8) else { return }
-                Unmanaged<NewsBox>.fromOpaque(u).takeUnretainedValue().clip(s)
-            }
-            return yr_phone_open(&c, &err, err.count)
+        var c = yr_phone_cfg()
+        c.touch = mode
+        c.sound = sound
+        c.tools_only = toolsOnly
+        c.u = u.toOpaque()
+        c.news = { u in Unmanaged<NewsBox>.fromOpaque(u!).takeUnretainedValue().post() }
+        c.sign = { u, what in Unmanaged<NewsBox>.fromOpaque(u!).takeUnretainedValue().sign(what) }
+        c.clip = { u, text, len in
+            guard let u, let text, let s = String(data: Data(bytes: text, count: len), encoding: .utf8) else { return }
+            Unmanaged<NewsBox>.fromOpaque(u).takeUnretainedValue().clip(s)
         }
+        let opened = open(&c, &err, err.count)
         guard let opened else {
             u.release()
             throw NSError(domain: "yremote", code: 1, userInfo: [NSLocalizedDescriptionKey: String(cString: err)])
@@ -112,6 +109,15 @@ public struct RemoteFigures {
         let control = l.grant & UInt32(YR_PERM_CONTROL) != 0
         if control != canControl { canControl = control }
         if l.mods != mods { mods = l.mods }
+        if l.host_os != hostOS { hostOS = l.host_os }
+        if l.files != files { files = l.files }
+        if l.terms != terminals { terminals = l.terms }
+        if l.sas != sas { sas = l.sas }
+        while let q = self.p, let e = yr_phone_next(q) {
+            if e.pointee.is_fs { onFiles?(e.pointee.fs) } else { onTerminal?(e.pointee.term) }
+            yr_phone_ev_free(e)
+        }
+        if l.tasks { onTasks?() }
         onNews?()
     }
 
@@ -162,6 +168,13 @@ public struct RemoteFigures {
     public func paste() { if let p, let s = UIPasteboard.general.string { yr_phone_clip(p, s) } }
     public func show(display i: Int) { if let p { yr_phone_display(p, Int32(i)) } }
     public func zoom(_ z: Float) { if let p { yr_phone_zoom(p, z); onNews?() } }
+    /// The picture too, of a session opened for its tools.
+    public func showPicture() { if let p, !picture { picture = true; yr_phone_picture_on(p) } }
+    /// Another page in front: the picture stops meanwhile, the connection and the tools go on.
+    public func cover(_ on: Bool) { if let p { yr_phone_cover(p, on) } }
+    public func sendSAS() { if let v = viewer { yr_viewer_sas(v) } }
+    /// The path it took (YR_PATH_*). Waits for the engine a moment: not each frame.
+    public var path: Int32 { guard let p else { return 0 }; var s = yr_viewer_stats(); yr_phone_stats(p, &s); return s.path }
     public func away() { if let p { yr_phone_away(p) } }
     public func back(after s: Double) { if let p { yr_phone_back(p, s) } }
     /// A finger that is not there (the measuring run).
@@ -201,10 +214,4 @@ private struct Ring {
     private var v = [Double](), at = 0
     mutating func add(_ x: Double) { if v.count < 128 { v.append(x) } else { v[at % 128] = x }; at += 1 }
     var middle: Double { v.isEmpty ? 0 : v.sorted()[v.count / 2] }
-}
-
-private func withCStrings<R>(_ s: [String], _ body: ([UnsafePointer<CChar>?]) -> R) -> R {
-    let c = s.map { strdup($0) }
-    defer { c.forEach { free($0) } }
-    return body(c.map { UnsafePointer($0) })
 }

@@ -13,6 +13,10 @@ settings:
     DEVELOPMENT_TEAM: K3A8GL65N8
     "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
     TARGETED_DEVICE_FAMILY: "1,2"
+packages:
+  SwiftTerm:            # (MIT; the terminals. The version ycode's phone app has)
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.99.6
 targets:
   # the picture, the fingers and the keyboard: a module that knows nothing of this app (ycode's phone app is to have it too)
   RemoteScreen:
@@ -36,7 +40,10 @@ targets:
   YRemote:
     type: application
     platform: iOS
-    sources: [YRemote]
+    sources:
+      - YRemote
+      - path: ../../THIRD-PARTY-LICENSES.txt
+        buildPhase: resources
     info:
       path: YRemote/Info.plist
       properties:
@@ -48,7 +55,16 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         "UISupportedInterfaceOrientations~ipad": [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         CADisableMinimumFrameDurationOnPhone: true   # (120 Hz)
-        NSLocalNetworkUsageDescription: YRemote connects to your computer on this network.
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, zh-Hans]
+        CFBundleURLTypes:
+          - CFBundleURLName: best.yai.yremote
+            CFBundleURLSchemes: [yremote]
+        NSLocalNetworkUsageDescription: YRemote connects to your computer on this network.   # (these two in the languages: InfoPlist.strings, from apps/locales)
+        NSCameraUsageDescription: YRemote scans the code a computer shows.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }   # (a platform of one's own on this network, plain HTTP; a link's is always https)
+        UIFileSharingEnabled: true                # (the downloads are in the Files app: On My iPhone > YRemote)
+        LSSupportsOpeningDocumentsInPlace: true
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
@@ -56,6 +72,7 @@ targets:
         PRODUCT_NAME: YRemote
     dependencies:
       - target: RemoteScreen
+      - package: SwiftTerm
       - sdk: Accelerate.framework
       - sdk: CoreMedia.framework
       - sdk: CoreVideo.framework

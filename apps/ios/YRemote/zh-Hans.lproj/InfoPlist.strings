@@ -1,0 +1,3 @@
+/* Made by tools/gen-phone-words.py from apps/locales: change it there */
+NSCameraUsageDescription = "YRemote 用相机扫电脑上显示的二维码。";
+NSLocalNetworkUsageDescription = "YRemote 连接同一网络里的电脑。";

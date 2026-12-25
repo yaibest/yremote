@@ -829,7 +829,7 @@ VideoToolbox 守 `MaxAllowedFrameQP` 的办法是丢帧。码率不够时丢一�
 
 NVIDIA、AMD 没有机器量：照旧固定码率。日志里出现 `the encoder keeps the rate it was opened for`，就是同一个毛病。
 
-## 手机（2026-12-25，第 14 批第 1 步）
+## 手机（2026-12-25，第 14 批）
 
 ```
 tools/build-phone.sh ios                              # 引擎 → build-phone/out/YRemoteEngine.xcframework
@@ -838,7 +838,9 @@ tools/lab/phone-run.sh sim 15                         # 开着窗口的模拟器
 tools/lab/phone-run.sh <设备号> 20                    # 真机：解锁，和电脑同一个网；设备号看 xcrun devicectl list devices
 NETEM="--delay 40 --loss 1 --rate 12" tools/lab/phone-run.sh sim 15
 AWAY="5 6" tools/lab/phone-run.sh sim 15              # 5 秒后离开 6 秒
-SHOTS=目录 tools/lab/phone-ui.sh                      # 界面测试，用自己的模拟器 yremote-ui
+SHOTS=目录 tools/lab/phone-ui.sh                      # 手指和键盘，用自己的模拟器 yremote-ui
+tools/lab/phone-app.sh                                # 从首页走到底：平台、登录、连接、文件、终端；还有点链接
+tools/lab/phone-away.sh                               # 1 GB 传到一半切后台 45 秒再回来，终端里的程序还在跑
 ```
 
 被控端是实验台合成的编辑器滚动，1080p60。应用自己连上，指针一直画圈，每秒打印一行。“输入到上屏”是手指动到带着这次动作的画面出现。
@@ -861,7 +863,17 @@ SHOTS=目录 tools/lab/phone-ui.sh                      # 界面测试，用自�
 - 菜单按钮原来是 40×32 的胶囊，四个角不算按钮，点到角上就成了点远端画面。现在 52×44 整块都算。
 - 每秒刷新的数字单独放一个对象：挂在会话上时，整页每秒重建一次。
 
-没测的：真机上的手感、中文输入、声音、锁屏再回来、Wi-Fi 换蜂窝；iPad 的直接点；Android 只确认了引擎能构建。
+从首页走到底（`phone-app.sh`，约 2 分钟；要 `ycode-platform` 的程序，没有就跳过）：本机起一个平台和两台合成的电脑，用一个空的数据目录。取平台、登录、看到同账号的电脑在线；用编号、临时码连另一台，访问密码故意先输错；新建文件夹、下载、从系统的文件选择器上传；终端里敲一行，看它写出的文件；断开后在“最近连接”里，再点不用临时码。另一个测试点一个带陌生平台的链接：先问要不要连、再问要不要用这个平台，连不上时说得出。
+
+切后台（`phone-away.sh`，约 2 分钟；120 Mbit/s、单程 10 ms）：下载到一半离开 45 秒，回来续传，1 GB 逐字节一致；终端里数数的程序没断，行数连续，之前设的变量还在。
+
+坑：
+
+- 传文件时整个画面页跟着进度每秒重画很多次，打开的菜单也是。进度只让文件页看，画面页不看。
+- 界面测试每一步都等应用“静下来”，最多 60 秒。终端里闪的光标、一直重画的页面都会让它等满，测试突然变慢多半是这类问题。
+- 模拟器上装着上一次下载的同名文件，下载会停下来问；测试前先删自己的那个。
+
+没测的：真机上的手感、中文输入、声音、锁屏再回来、Wi-Fi 换蜂窝；用摄像头扫码；iPad 的直接点。
 
 ## 账号（2026-12-25，`tools/lab/account-check.sh`）
 

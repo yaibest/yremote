@@ -335,3 +335,9 @@ km-ctrl-cmd = Swap Ctrl and ⌘
 km-physical = As they are
 nav-all = All devices
 show-sidebar = Show the sidebar
+
+## the QR code for a phone (docs/design/mobile.md)
+qr-open = Connect a phone
+qr-title = Connect to this computer from a phone
+qr-d = Open YRemote on the phone and tap “Scan”.
+qr-note = It holds the number and the temporary code, which stops working after one use or 10 minutes. You are still asked here before anyone gets in.

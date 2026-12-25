@@ -331,3 +331,9 @@ km-ctrl-cmd = Ctrl 和 ⌘ 互换
 km-physical = 原样
 nav-all = 全部设备
 show-sidebar = 打开侧栏
+
+## 手机扫码（docs/design/mobile.md）
+qr-open = 用手机扫码连接
+qr-title = 用手机连接这台电脑
+qr-d = 打开手机上的 YRemote，点“扫码”。
+qr-note = 里面是编号和临时码，用过一次或过 10 分钟就失效。连接时这里还会问你是否允许。

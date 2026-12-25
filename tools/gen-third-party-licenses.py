@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Writes THIRD-PARTY-LICENSES.txt: the license text of everything built into the YRemote executable, gathered from
-the vendored copies (the way ycode's tool of the same name does it). The packages carry it (tools/package.sh).
+"""Writes THIRD-PARTY-LICENSES.txt: the license text of everything built into the YRemote executable and
+the phone apps, gathered from the vendored copies (the way ycode's tool of the same name does it). The packages carry it (tools/package.sh).
 
     tools/gen-third-party-licenses.py           rewrite the file
     tools/gen-third-party-licenses.py --check   exit 1 if it is out of date (tests/run.sh)
@@ -46,6 +46,7 @@ PARTS = [
     ("AnLiu", "the encrypted UDP transport in libnpf", ["third_party/libnpf/third_party/anliu/LICENSE"]),
     ("Mbed TLS", "TLS for libnpf's WebSocket relay and HTTPS (third_party/libnpf/third_party/mbedtls)",
      ["third_party/libnpf/third_party/mbedtls/LICENSE"]),
+    ("SwiftTerm", "the terminals of the iPhone and iPad app (1.99.6, fetched by Xcode)", ["apps/ios/licenses/SwiftTerm.txt"]),
 ]
 
 

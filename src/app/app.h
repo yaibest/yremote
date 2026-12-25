@@ -7,6 +7,7 @@
 #include "yremote/host/host.h"
 #include "yremote/host/source.h"
 #include "yremote/proto/cards.h"
+#include "yremote/proto/home.h"
 #include "yremote/proto/lists.h"
 #include "yremote/proto/recent.h"
 #include "yremote/session/auth.h"
@@ -86,7 +87,7 @@ typedef struct {
     double perms_t;
     yr_records *records;            /* this window's host's record (<data>/records.jsonl); the service keeps its own */
     /* the platform (plans/08 Y1): its config in A.platform; its name and id for the page */
-    char plat_name[128], plat_id[17];
+    char plat_name[128], plat_id[17], plat_addr[129];   /* (addr: host[:port], for the QR code) */
     bool plat_has_cred;             /* the config carries a model credential (this computer can get a number) */
     /* the worker (main.c work_run): everything that waits (HTTP, libnpf's thread, the service's pipe). Under
      * A.prompt_lock: what it was asked and what it found */

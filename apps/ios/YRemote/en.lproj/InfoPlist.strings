@@ -1,0 +1,3 @@
+/* Made by tools/gen-phone-words.py from apps/locales: change it there */
+NSCameraUsageDescription = "YRemote scans the code a computer shows.";
+NSLocalNetworkUsageDescription = "YRemote connects to your computer on this network.";

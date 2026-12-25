@@ -88,7 +88,7 @@ static void service_account(void *u, const char *body);
 
 /* the platform's name and id for the page, from A.platform */
 static void plat_meta(void) {
-    A.plat_name[0] = A.plat_id[0] = 0;
+    A.plat_name[0] = A.plat_id[0] = A.plat_addr[0] = 0;
     A.plat_has_cred = false;
     yr_account_platform(A.account, A.platform, A.platform_len);
     if (!A.platform || !A.platform_len) return;
@@ -98,6 +98,8 @@ static void plat_meta(void) {
     yb_snprintf(A.plat_name, sizeof A.plat_name, "%s", p.name);
     yb_snprintf(A.plat_id, sizeof A.plat_id, "%s", p.id);
     A.plat_has_cred = p.model_cred[0] != 0;
+    char web[300];
+    if (yr_platform_web(&p, web, sizeof web) && !strncmp(web, "https://", 8)) yb_snprintf(A.plat_addr, sizeof A.plat_addr, "%s", web + 8);
     yr_platform_free(&p);
 }
 

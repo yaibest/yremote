@@ -47,6 +47,7 @@
 |---|---|---|
 | `src/app/` | 程序的 main、窗口、托盘、设置、登录；`ident.c`（ybase 的 `YB_APP` 和库的 `yr_ident`，main 第一件事 `yr_ident_set`）；界面文字 `strings.h`（`S()`、`SF()`），词在 `src/app/locales/<语言>/yremote.ftl`（YKit 的多语言，G7），`tools/gen-i18n.sh` 生成 `tr_ids.h`、`tr_table.c`（不手改） | 库的对外头文件（`yremote/…`）、CUI、YKit |
 | `apps/ios/` | iPhone、iPad 应用：`RemoteScreen/` 是画面组件（不认识登录和设备列表，不进 libyremote），`YRemote/` 是应用；Xcode 工程由 `project.yml` 生成，不进仓库 | `apps/engine/` 打出来的引擎 |
+| `apps/locales/` | 手机应用的词（`<语言>/phone.ftl`），`tools/gen-i18n.sh` 生成 `Words.swift` 等（不手改） | |
 | `apps/engine/` | 把库的控制端合成给手机用的包（`tools/build-phone.sh`） | 库、`src/app/ident.c` |
 | `tools/lab/` | 实验台 `yremote-lab` 和端到端检查 | 库、`src/app/ident.c` |
 
@@ -56,7 +57,7 @@
 
 - 开发构建：`cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON && cmake --build build -j8`；量延迟用 Release（`build-rel`），ASan 会拖慢。
 - 全部自动测试：`tests/run.sh`（库的分层检查、单元测试、fuzz 种子，界面文字表的检查，然后实验台的端到端检查：服务、重连、文件、声音、多显示器）。改到解析外部输入的代码后跑 `third_party/libyremote/tools/fuzz.sh 60 <目标>`。
-- 手机：`tools/build-phone.sh ios`（或 `android`），再 `cd apps/ios && xcodegen generate` 后用 Xcode 构建；界面测试 `tools/lab/phone-ui.sh`，量延迟 `tools/lab/phone-run.sh`（`docs/lab.md` 的“手机”）。
+- 手机：`tools/build-phone.sh ios`（或 `android`），再 `cd apps/ios && xcodegen generate` 后用 Xcode 构建；界面测试 `tools/lab/phone-ui.sh`、`phone-app.sh`、`phone-away.sh`，量延迟 `tools/lab/phone-run.sh`（`docs/lab.md` 的“手机”）。
 - Windows：102windev 上构建和跑单元测试，交互会话里的事（截屏、注入、服务）用计划任务 `/it` 起（`docs/lab.md`）。
 
 测试不碰用户的东西：数据目录一律指向临时目录（`YREMOTE_DATA_DIR`）；真实网络测试用测试平台 ycc.yai.best，部署和改平台要用户先同意。

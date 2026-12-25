@@ -61,12 +61,13 @@ enum HardKeys {
     }
 }
 
-struct BarKey { let name: String, usage: UInt16 }
+public struct BarKey { public let name: String, usage: UInt16 }
 
-final class KeyBar: UIInputView {
-    var tap: ((BarKey) -> Void)?
-    var hide: (() -> Void)?
-    var mods: UInt32 = 0 { didSet { if mods != oldValue { paint() } } }
+/// The keys a phone's keyboard lacks; over the picture's keyboard, and an app's terminals have the same.
+public final class KeyBar: UIInputView {
+    public var tap: ((BarKey) -> Void)?
+    public var hide: (() -> Void)?
+    public var mods: UInt32 = 0 { didSet { if mods != oldValue { paint() } } }
     private static let keys = [BarKey(name: "esc", usage: 0x29), BarKey(name: "tab", usage: 0x2b), BarKey(name: "ctrl", usage: 0xe0), BarKey(name: "alt", usage: 0xe2),
                                BarKey(name: "⌘", usage: 0xe3), BarKey(name: "⇧", usage: 0xe1), BarKey(name: "←", usage: 0x50), BarKey(name: "↓", usage: 0x51),
                                BarKey(name: "↑", usage: 0x52), BarKey(name: "→", usage: 0x4f), BarKey(name: "del", usage: 0x4c), BarKey(name: "home", usage: 0x4a),
@@ -74,7 +75,7 @@ final class KeyBar: UIInputView {
         + (1...12).map { BarKey(name: "F\($0)", usage: UInt16(0x39 + $0)) }
     private var buttons = [UIButton]()
 
-    init() {
+    public init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 44), inputViewStyle: .keyboard)
         allowsSelfSizing = true          // (with a real keyboard the bar is alone at the bottom: above the home indicator)
         translatesAutoresizingMaskIntoConstraints = false

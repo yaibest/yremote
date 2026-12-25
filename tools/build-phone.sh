@@ -49,7 +49,9 @@ if [[ " $WANT " == *" ios "* ]]; then
     for l in base proto os session viewer; do mkdir -p "$H/yremote/$l"; cp "$ROOT/third_party/libyremote/src/yremote/$l"/*.h "$H/yremote/$l/"; done
     mkdir -p "$H/base" && cp "$ROOT/third_party/ybase/src/base"/*.h "$H/base/"   # (ybase's, which they include)
     cp "$ROOT/apps/engine/phone_main.h" "$H/"
-    printf 'module YRemoteEngine {\n    header "phone_main.h"\n    header "yremote/viewer/phone.h"\n    export *\n}\n' > "$H/module.modulemap"
+    { echo 'module YRemoteEngine {'
+      for h in phone_main.h yremote/viewer/book.h yremote/viewer/termkeys.h yremote/proto/invite.h yremote/os/tree.h; do echo "    header \"$h\""; done
+      echo '    export *'; echo '}'; } > "$H/module.modulemap"
     xcodebuild -create-xcframework -library "$B/ios-iphoneos/libyremote_phone_all.a" -headers "$H" \
         -library "$B/ios-iphonesimulator/libyremote_phone_all.a" -headers "$H" -output "$OUT/YRemoteEngine.xcframework" > /dev/null
 fi

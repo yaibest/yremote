@@ -17,7 +17,8 @@ YREMOTE_LAB_LOG_KEYS=1 YREMOTE_LAB_LOG_POINTS=1 YREMOTE_NO_CLIP=1 "$ROOT/build-r
 H=$!
 trap 'kill $H 2>/dev/null; wait $H 2>/dev/null; rm -rf "$T"; [ -n "${SIM:-}" ] || xcrun simctl shutdown "$U"' EXIT
 TEST_RUNNER_YREMOTE_DIRECT=127.0.0.1:$P TEST_RUNNER_YREMOTE_KEY=$KEY xcodebuild test -project "$ROOT/apps/ios/YRemote.xcodeproj" -scheme YRemote \
-    -destination "platform=iOS Simulator,id=$U,arch=arm64" -derivedDataPath "$ROOT/build-phone/dd-ui" -resultBundlePath "$T/r.xcresult" > "$T/x.log" 2>&1
+    -destination "platform=iOS Simulator,id=$U,arch=arm64" -skipPackagePluginValidation -skipMacroValidation \
+    -only-testing:YRemoteUITests/ScreenTests -derivedDataPath "${DD:-$ROOT/build-phone/dd-ui}" -resultBundlePath "$T/r.xcresult" > "$T/x.log" 2>&1
 RC=$?
 grep -E "error:|Executed .* test" "$T/x.log" | sort -u | head -8
 [ -z "${SHOTS:-}" ] || { mkdir -p "$SHOTS"; xcrun xcresulttool export attachments --path "$T/r.xcresult" --output-path "$SHOTS" > /dev/null 2>&1; cp "$T/host.log" "$SHOTS/host.log"; }
