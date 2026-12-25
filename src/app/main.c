@@ -80,22 +80,17 @@ static void clip_came(void *u, const char *text, size_t len) { (void)u; yr_desk_
 static void key_make(void);
 static long file_get(const char *name, char *out, size_t cap);
 static bool file_put(const char *name, const char *text, bool secret);
+static yr_node *acct_borrow(void *u, bool *asks);
+static void acct_give_back(void *u);
+static void acct_news(void *u);
+static void acct_poke(void *u);
+static void service_account(void *u, const char *body);
 
 /* the platform's name and id for the page, from A.platform */
 static void plat_meta(void) {
     A.plat_name[0] = A.plat_id[0] = 0;
     A.plat_has_cred = false;
-    uv_mutex_lock(&A.prompt_lock);   /* (the worker's account node: its own copy of the config) */
-    free(A.W.plat_copy);
-    A.W.plat_copy = A.platform && A.platform_len ? yb_strndup(A.platform, A.platform_len) : NULL;
-    A.W.plat_gen++;
-    A.W.acct = 0;
-    A.W.ndevices = 0;
-    A.W.devices_us = 0;
-    A.W.list_seq++;   /* (a reply still coming for the old platform: dropped) */
-    A.W.page_next[0] = 0;
-    A.W.acct_login[0] = 0;
-    uv_mutex_unlock(&A.prompt_lock);
+    yr_account_platform(A.account, A.platform, A.platform_len);
     if (!A.platform || !A.platform_len) return;
     yr_platform p;
     const char *why = NULL;
@@ -117,6 +112,8 @@ static void data_dir(void) {
     if (d && *d) yb_snprintf(A.dir, sizeof A.dir, "%s", d);
     else yb_snprintf(A.dir, sizeof A.dir, "%s/.yremote", getenv("HOME") ? getenv("HOME") : getenv("USERPROFILE") ? getenv("USERPROFILE") : ".");
     yr_mkdir(A.dir);
+    A.account = yr_account_open(&(yr_account_cfg){ .data_dir = A.dir, .news = acct_news, .poke = acct_poke, .borrow = acct_borrow,
+                                                   .give_back = acct_give_back, .login_by = service_account });
     char p[1100];
     yb_snprintf(p, sizeof p, "%s/platform.json", A.dir);
     FILE *f = yr_fopen(p, "rb");
@@ -158,7 +155,7 @@ static void data_dir(void) {
     static char json[YR_RECENT_FILE_MAX + 1];
     long n = file_get("recent.json", json, sizeof json);
     if (n > 0) yr_recent_parse(json, (size_t)n, &A.recent);
-    static char cj[CARDS_FILE_MAX + 1];
+    static char cj[YR_CARDS_FILE_MAX + 1];
     n = file_get("devices.json", cj, sizeof cj);
     if (n > 0) yr_cards_parse(cj, (size_t)n, &A.cards);
 }
@@ -576,7 +573,7 @@ bool app_host_reenroll(void) {
 
 void app_cards_save(void) {
     if (A.demo) return;
-    static char json[CARDS_FILE_MAX];
+    static char json[YR_CARDS_FILE_MAX];
     size_t n = yr_cards_json(&A.cards, json, sizeof json);
     if (n) file_put("devices.json", json, false);
 }
@@ -647,135 +644,33 @@ static long file_get(const char *name, char *out, size_t cap) {
 
 static struct { uv_thread_t t; uv_cond_t cv; bool stop, started; } WK;
 
-/* a config at this address (a platform's address, or its link / JSON pasted): checked, for YRemote's model */
+/* a platform's config (viewer/account.h yr_platform_fetch), what went wrong in the person's words */
 static char *platform_fetch(const char *addr, size_t *len, char *err, size_t errcap) {
-    yr_platform p;
-    const char *why = NULL;
-    size_t al = strlen(addr);
-    if (al && yr_platform_parse(addr, al, &p, &why)) {   /* (a link or the JSON itself) */
-        bool ok = p.model_cred[0] && !strcmp(p.model, "yremote");
-        yr_platform_free(&p);
-        if (!ok) { yb_snprintf(err, errcap, "%s", S(STR_plat_not_yremote)); return NULL; }
-        *len = al;
-        return yb_strndup(addr, al);
-    }
-    char url[600];
-    if (!yr_platform_address(addr, url, sizeof url - 20)) { yb_snprintf(err, errcap, "%s", S(STR_plat_bad_addr)); return NULL; }
-    yb_snprintf(url + strlen(url), sizeof url - strlen(url), "?model=yremote");
-    char *body = NULL, e2[200] = "";
-    size_t n = 0;
-    int st = yr_http(url, NULL, 0, FETCH_TIMEOUT_S, &body, &n, e2, sizeof e2);
-    if (st != 200) {
-        if (st < 0) yb_snprintf(err, errcap, "%s", e2);
-        else yb_snprintf(err, errcap, st == 404 ? S(STR_plat_no_model) : "HTTP %d", st);
-        free(body);
-        return NULL;
-    }
-    bool parsed = yr_platform_parse(body, n, &p, &why);
-    bool cred = parsed && p.model_cred[0];
-    if (parsed) yr_platform_free(&p);
-    if (!cred) {
-        yb_snprintf(err, errcap, "%s", S(STR_plat_not_yremote));
-        free(body);
-        return NULL;
-    }
-    *len = n;
-    return body;
+    int why;
+    char text[200];
+    char *cfg = yr_platform_fetch(addr, len, &why, text, sizeof text);
+    if (!cfg) yb_snprintf(err, errcap, "%s", why == YR_PFE_ADDRESS ? S(STR_plat_bad_addr) : why == YR_PFE_OTHER ? S(STR_plat_not_yremote)
+                                             : why == YR_PFE_NO_MODEL ? S(STR_plat_no_model) : text);
+    return cfg;
 }
 
-/* ---- the account (plans/08 Y3, Y4): the window's own platform node, no number, logged in to list the account's
- * computers; a login also makes this computer's host (or the service's) the account's (its owner) ---- */
+/* ---- the account (libyremote's viewer/account.h): the node a login and the account's lists go on is the service's, else
+ * the window's host on the platform, else one the account opens itself. A login also makes this computer's host (or the
+ * service's) the account's (its owner) ---- */
 
-#define LIST_EVERY_US (30u * 1000000u)
-#define LOGIN_WAIT_US (60u * 1000000u)   /* a login waits this long for the node to reach the platform, then fails */
-
-static yr_node *ACCT;   /* (the worker's) */
-
-static void json_str(char *out, size_t cap, const char *s) {   /* a JSON string's inside: quotes, backslashes, controls */
-    size_t o = 0;
-    for (; *s && o + 7 < cap; s++) {
-        unsigned char ch = (unsigned char)*s;
-        if (ch == '"' || ch == '\\') { out[o++] = '\\'; out[o++] = (char)ch; }
-        else if (ch < 0x20) o += (size_t)yb_snprintf(out + o, cap - o, "\\u%04x", ch);
-        else out[o++] = (char)ch;
-    }
-    out[o] = 0;
-}
-
-static void on_login(void *u, bool ok, const char *reply) {
-    bool mine = u == NULL;   /* (NULL: the window's node; else this computer's, whose answer is only logged) */
-    char err[200] = "";
-    if (!ok) {
-        if (!reply || !yr_reply_error(reply, strlen(reply), err, sizeof err)) yb_snprintf(err, sizeof err, "%s", S(STR_login_failed));
-    }
-    if (!mine) { if (!ok) fprintf(stderr, "yremote: this computer's login: %s\n", err); return; }
-    uv_mutex_lock(&A.prompt_lock);
-    A.W.logging_in = false;
-    yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", err);
-    A.W.list_now = ok;
-    uv_cond_signal(&WK.cv);
-    uv_mutex_unlock(&A.prompt_lock);
-    yb_wake_ui();
-}
-
-static void on_account(void *u, bool ok, const char *reply) {
+static yr_node *acct_borrow(void *u, bool *asks) {
     (void)u;
-    char login[128] = "";
-    if (ok && reply) yr_account_parse(reply, strlen(reply), login, sizeof login);
+    uv_mutex_lock(&A.host_lock);
+    *asks = A.svc != NULL;
+    return A.svc ? A.svc : A.host && A.plat_has_cred ? yr_host_node(A.host) : NULL;
+}
+static void acct_give_back(void *u) { (void)u; uv_mutex_unlock(&A.host_lock); }
+static void acct_news(void *u) { (void)u; yb_wake_ui(); }
+static void acct_poke(void *u) {
+    (void)u;
     uv_mutex_lock(&A.prompt_lock);
-    yb_snprintf(A.W.acct_login, sizeof A.W.acct_login, "%s", login);
+    if (WK.started) uv_cond_signal(&WK.cv);
     uv_mutex_unlock(&A.prompt_lock);
-    yb_wake_ui();
-}
-
-/* a page of device_list: gathered; the last (or the DEVICE_PAGES-th) puts them all in A.W.devices at once */
-static void on_devices(void *u, bool ok, const char *reply) {
-    static yr_device d[DEVICE_PAGE];   /* (libnpf's thread: one reply at a time) */
-    int n = 0;
-    bool complete = true;
-    char next[YR_CURSOR_MAX];
-    if (!ok || !reply || !yr_devices_parse_page(reply, strlen(reply), d, DEVICE_PAGE, &n, &complete, next)) return;
-    uv_mutex_lock(&A.prompt_lock);
-    if ((uint32_t)(uintptr_t)u != A.W.list_seq) { uv_mutex_unlock(&A.prompt_lock); return; }   /* (an older listing's) */
-    for (int i = 0; i < n && A.W.npending < DEVICES_MAX; i++) A.W.pending[A.W.npending++] = d[i];
-    if (!complete && next[0] && A.W.pages < DEVICE_PAGES && A.W.npending < DEVICES_MAX) {
-        yb_snprintf(A.W.page_next, sizeof A.W.page_next, "%s", next);   /* (the worker asks for it) */
-        uv_cond_signal(&WK.cv);
-        uv_mutex_unlock(&A.prompt_lock);
-        return;
-    }
-    memcpy(A.W.devices, A.W.pending, (size_t)A.W.npending * sizeof A.W.pending[0]);
-    A.W.ndevices = A.W.npending;
-    A.W.devices_more = !complete;
-    A.W.devices_us = yr_now_us();
-    A.W.page_next[0] = 0;
-    uv_mutex_unlock(&A.prompt_lock);
-    yb_wake_ui();
-}
-
-/* the node a login and the account's lists go on: the service's, else the window's host on the platform, else the
- * window's own account node (ACCT, opened while neither is there). Under A.host_lock */
-static yr_node *plat_node(void) {
-    if (A.svc) return A.svc;
-    if (A.host && A.plat_has_cred) return yr_host_node(A.host);
-    return ACCT;
-}
-
-/* the platform's web address from its config (wss://h:p/sig -> https://h:p) */
-static bool web_base(const char *cfg, char *out, size_t cap) {
-    yr_platform p;
-    const char *why = NULL;
-    if (!cfg || !yr_platform_parse(cfg, strlen(cfg), &p, &why)) return false;
-    const char *u = p.server_url, *rest = strstr(u, "://");
-    bool tls = !strncmp(u, "wss://", 6);
-    bool ok = rest && (tls || !strncmp(u, "ws://", 5));
-    if (ok) {
-        rest += 3;
-        size_t n = strcspn(rest, "/?#");
-        yb_snprintf(out, cap, "%s://%.*s", tls ? "https" : "http", (int)n, rest);
-    }
-    yr_platform_free(&p);
-    return ok;
 }
 
 /* the service's own account (security-review-2 V3): only a program with an administrator's rights now may change it, so
@@ -791,7 +686,8 @@ static void sha_hex(const void *d, size_t n, char out[65]) {
 }
 
 /* body: account_login's JSON; NULL: log out */
-static void service_account(const char *body) {
+static void service_account(void *u, const char *body) {
+    (void)u;
     char self[1024], err[200] = "", p[1100], hash[65];
     const char *args[3];
     int n = 0, code = -1;
@@ -813,210 +709,10 @@ static void service_account(const char *body) {
     } else args[n++] = "--service-logout";
     if (ok) code = yr_run_admin(self, args, n, err, sizeof err);
     if (body) yr_remove(p);
-    char say[200] = "";
-    if (code < 0 && !strcmp(err, "canceled")) yb_snprintf(say, sizeof say, "%s", S(STR_svc_canceled));
-    else if (code == SL_OFFLINE) yb_snprintf(say, sizeof say, "%s", S(STR_svc_offline));
-    else if (code != SL_OK) yb_snprintf(say, sizeof say, "%s", S(STR_login_failed));
-    uv_mutex_lock(&A.prompt_lock);
-    A.W.logging_in = false;
-    yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", say);
-    if (code == SL_OK && body) A.W.list_now = true;
-    uv_mutex_unlock(&A.prompt_lock);
-    yb_wake_ui();
-}
-
-#define LINK_WAIT_US (10u * 60u * 1000000u)   /* a browser login is polled this long at most (the platform keeps it 10 min) */
-
-static void account_work(void) {
-    static uint32_t gen;
-    static uint64_t list_at, known_acct;
-    static char cfg_now[YR_PLATFORM_MAX + 1];
-    uv_mutex_lock(&A.prompt_lock);
-    bool changed = gen != A.W.plat_gen;
-    if (changed) yb_snprintf(cfg_now, sizeof cfg_now, "%s", A.W.plat_copy ? A.W.plat_copy : "");
-    gen = A.W.plat_gen;
-    bool login = A.W.login, logout = A.W.logout, list = A.W.list_now, link = A.W.link;
-    char name[128], pw[128];
-    yb_snprintf(name, sizeof name, "%s", A.W.login_name);
-    yb_snprintf(pw, sizeof pw, "%s", A.W.login_pw);
-    memset(A.W.login_pw, 0, sizeof A.W.login_pw);
-    A.W.login = A.W.logout = A.W.list_now = A.W.link = false;
-    uv_mutex_unlock(&A.prompt_lock);
-    uv_mutex_lock(&A.host_lock);
-    bool other = A.svc || (A.host && A.plat_has_cred);
-    uv_mutex_unlock(&A.host_lock);
-    /* the account node: only while there is a platform and no other node to log in on */
-    if (changed || (other && ACCT)) { if (ACCT) { yr_node_close(ACCT); ACCT = NULL; } known_acct = 0; }
-    if (!ACCT && !other && cfg_now[0]) {
-        yr_platform p;
-        const char *why = NULL;
-        if (yr_platform_parse(cfg_now, strlen(cfg_now), &p, &why)) {
-            char dir[1100], err[200] = "";
-            yb_snprintf(dir, sizeof dir, "%s/account-%s", A.dir, p.id);
-            yr_platform_free(&p);
-            static const yr_node_hooks none;
-            ACCT = yr_node_open(&(yr_node_cfg){ .data_dir = dir, .platform_json = cfg_now, .platform_len = strlen(cfg_now), .hooks = &none,
-                                                .app_name = "yremote" }, err, sizeof err);
-            if (!ACCT) fprintf(stderr, "yremote: the account's node: %s\n", err);
-        }
-    }
-    /* a login (a password, or a claim code from the browser) waits for the node to reach the platform: LOGIN_WAIT_US */
-    static char body[600];
-    static uint64_t body_at;
-    static bool due;
-    if (login) {
-        char n2[300], p2[300];
-        json_str(n2, sizeof n2, name);
-        json_str(p2, sizeof p2, pw);
-        yb_snprintf(body, sizeof body, "{\"login\":\"%s\",\"password\":\"%s\"}", n2, p2);
-        memset(p2, 0, sizeof p2);
-        body_at = yr_now_us();
-        due = true;
-    }
-    memset(pw, 0, sizeof pw);
-    /* the browser login: a link, its page opened by the UI thread, polled until it gives a claim code */
-    static yr_link L;
-    static uint64_t link_at, poll_at;
-    static char base[300];
-    if (link && web_base(cfg_now, base, sizeof base)) {
-        char url[400], host[128], b2[300], *out = NULL, err[160] = "";
-        size_t n = 0;
-        yr_host_name(host, sizeof host);
-        json_str(b2, sizeof b2, host);
-        char req[400];
-        yb_snprintf(req, sizeof req, "{\"name\":\"YRemote\",\"host\":\"%s\"}", b2);
-        yb_snprintf(url, sizeof url, "%s/api/link/start", base);
-        int st = yr_http(url, req, strlen(req), 20, &out, &n, err, sizeof err);
-        yr_link got;
-        bool ok = st == 200 && out && yr_link_parse(out, n, &got) && got.device_code[0] && got.url[0];
-        free(out);
-        uv_mutex_lock(&A.prompt_lock);
-        if (ok) {
-            L = got;
-            link_at = poll_at = yr_now_us();
-            yb_snprintf(A.W.link_url, sizeof A.W.link_url, "%s", got.url);
-            yb_snprintf(A.W.link_code, sizeof A.W.link_code, "%s", got.user_code);
-            A.W.link_opened = false;
-            A.W.linking = true;
-            A.W.login_err[0] = 0;
-        } else {
-            A.W.linking = false;
-            yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", st < 0 ? err : S(STR_login_failed));
-        }
-        uv_mutex_unlock(&A.prompt_lock);
-        yb_wake_ui();
-    } else if (link) {
-        uv_mutex_lock(&A.prompt_lock);
-        yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", S(STR_login_failed));
-        uv_mutex_unlock(&A.prompt_lock);
-    }
-    if (L.device_code[0] && yr_now_us() - poll_at >= (uint64_t)L.interval * 1000000u) {
-        poll_at = yr_now_us();
-        char url[400], req[200], *out = NULL, err[160] = "";
-        size_t n = 0;
-        yb_snprintf(url, sizeof url, "%s/api/link/poll", base);
-        yb_snprintf(req, sizeof req, "{\"device_code\":\"%s\"}", L.device_code);
-        int st = yr_http(url, req, strlen(req), 20, &out, &n, err, sizeof err);
-        yr_link r;
-        bool got = st == 200 && out && yr_link_parse(out, n, &r);
-        free(out);
-        bool end = yr_now_us() - link_at > LINK_WAIT_US;
-        if (got && !strcmp(r.status, "approved") && r.claim[0]) {   /* (the claim code: a login of its own) */
-            char c2[160];
-            json_str(c2, sizeof c2, r.claim);
-            yb_snprintf(body, sizeof body, "{\"login\":\"#claim\",\"password\":\"%s\"}", c2);
-            body_at = yr_now_us();
-            due = true;
-            end = true;
-        } else if (got && (!strcmp(r.status, "denied") || !strcmp(r.status, "expired"))) end = true;
-        if (end) {
-            memset(&L, 0, sizeof L);
-            uv_mutex_lock(&A.prompt_lock);
-            A.W.linking = false;
-            A.W.link_url[0] = A.W.link_code[0] = 0;
-            if (!due) yb_snprintf(A.W.login_err, sizeof A.W.login_err, "%s", S(STR_login_failed));
-            else A.W.logging_in = true;
-            uv_mutex_unlock(&A.prompt_lock);
-            yb_wake_ui();
-        }
-    }
-    uv_mutex_lock(&A.host_lock);
-    yr_node *nd = plat_node();
-    static char svc_body[sizeof body];
-    bool svc_login = false, svc_logout = logout && nd && nd == A.svc;   /* (done below, not under the lock: the person is asked) */
-    if (due && nd) {
-        bool on = false;
-        yr_node_number(nd, &on);
-        if (on) {
-            due = false;
-            if (nd == A.svc) { svc_login = true; yb_snprintf(svc_body, sizeof svc_body, "%s", body); }
-            else if (yr_node_request(nd, "account_login", body, true, on_login, NULL) != 0) on_login(NULL, false, NULL);
-        }
-    }
-    if (due && yr_now_us() - body_at > LOGIN_WAIT_US) { due = false; on_login(NULL, false, NULL); }
-    if (!due) memset(body, 0, sizeof body);
-    if (logout && nd && !svc_logout) yr_node_request(nd, "account_logout", "{}", false, NULL, NULL);
-    uint64_t acct = nd ? yr_node_account(nd) : 0;
-    if (acct && acct != known_acct) { known_acct = acct; yr_node_request(nd, "account_get", "{}", false, on_account, NULL); list = true; }
-    if (!acct) known_acct = 0;
-    uint64_t now = yr_now_us();
-    uv_mutex_lock(&A.prompt_lock);
-    char page[YR_CURSOR_MAX];
-    yb_snprintf(page, sizeof page, "%s", A.W.page_next);
-    A.W.page_next[0] = 0;
-    uint32_t seq = A.W.list_seq;
-    bool start = acct && (list || now - list_at > LIST_EVERY_US);
-    if (start) { seq = ++A.W.list_seq; A.W.npending = 0; A.W.pages = 1; page[0] = 0; }
-    else if (page[0]) A.W.pages++;
-    uv_mutex_unlock(&A.prompt_lock);
-    if (start || (acct && page[0])) {   /* (a new listing from its first page, or the next page of this one) */
-        if (start) list_at = now;
-        char body[160];
-        if (page[0]) yb_snprintf(body, sizeof body, "{\"model\":\"yremote\",\"limit\":%d,\"cursor\":\"%s\"}", DEVICE_PAGE, page);
-        else yb_snprintf(body, sizeof body, "{\"model\":\"yremote\",\"limit\":%d}", DEVICE_PAGE);
-        yr_node_request(nd, "device_list", body, false, on_devices, (void *)(uintptr_t)seq);
-    }
-    uv_mutex_unlock(&A.host_lock);
-    if (svc_login) { service_account(svc_body); memset(svc_body, 0, sizeof svc_body); }
-    if (svc_logout) service_account(NULL);
-    uv_mutex_lock(&A.prompt_lock);
-    bool newacct = A.W.acct != acct;
-    A.W.acct = acct;
-    if (!acct) A.W.acct_login[0] = 0;
-    if (newacct) {   /* (another account, or none: the old one's computers not shown a moment longer) */
-        A.W.ndevices = 0;
-        A.W.devices_us = 0;
-        if (!acct) { A.W.list_seq++; A.W.page_next[0] = 0; }   /* (a new account's listing began above with a seq of its own) */
-    }
-    uv_mutex_unlock(&A.prompt_lock);
-    if (newacct) yb_wake_ui();
-}
-
-void app_link_login(void) {
-    uv_mutex_lock(&A.prompt_lock);
-    A.W.link = true;
-    A.W.linking = true;
-    A.W.login_err[0] = 0;
-    uv_cond_signal(&WK.cv);
-    uv_mutex_unlock(&A.prompt_lock);
-}
-
-void app_login(const char *login, const char *password) {
-    uv_mutex_lock(&A.prompt_lock);
-    yb_snprintf(A.W.login_name, sizeof A.W.login_name, "%s", login);
-    yb_snprintf(A.W.login_pw, sizeof A.W.login_pw, "%s", password);
-    A.W.login = true;
-    A.W.logging_in = true;
-    A.W.login_err[0] = 0;
-    uv_cond_signal(&WK.cv);
-    uv_mutex_unlock(&A.prompt_lock);
-}
-
-void app_logout(void) {
-    uv_mutex_lock(&A.prompt_lock);
-    A.W.logout = true;
-    uv_cond_signal(&WK.cv);
-    uv_mutex_unlock(&A.prompt_lock);
+    if (code == SL_OK) yr_account_done(A.account, YR_ACE_NONE, NULL);
+    else if (code < 0 && !strcmp(err, "canceled")) yr_account_done(A.account, YR_ACE_SAID, S(STR_svc_canceled));
+    else if (code == SL_OFFLINE) yr_account_done(A.account, YR_ACE_SAID, S(STR_svc_offline));
+    else yr_account_done(A.account, YR_ACE_FAILED, NULL);
 }
 
 /* the background service's buttons: this program again as an administrator (the system asks the person), one job at a
@@ -1215,7 +911,7 @@ static void work_run(void *arg) {
     uv_mutex_lock(&A.prompt_lock);
     while (!WK.stop) {
         uv_mutex_unlock(&A.prompt_lock);
-        account_work();
+        yr_account_work(A.account);
         uv_mutex_lock(&A.prompt_lock);
         bool fetch = A.W.fetch, renew = A.W.renew;
         char addr[256];
@@ -1270,10 +966,9 @@ static void work_run(void *arg) {
         A.W.account = acct;
         yb_snprintf(A.W.code, sizeof A.W.code, "%s", code);
         if (changed) yb_wake_ui();
-        if (!WK.stop && !A.W.fetch && !A.W.renew && !A.W.login && !A.W.logout && !A.W.list_now && !A.W.page_next[0] && !A.W.link && !A.W.admin_want && !A.W.nend && !A.W.recs_clear) uv_cond_timedwait(&WK.cv, &A.prompt_lock, (uint64_t)WORK_EVERY_MS * 1000000u);
+        if (!WK.stop && !A.W.fetch && !A.W.renew && !yr_account_due(A.account) && !A.W.admin_want && !A.W.nend && !A.W.recs_clear) uv_cond_timedwait(&WK.cv, &A.prompt_lock, (uint64_t)WORK_EVERY_MS * 1000000u);
     }
     uv_mutex_unlock(&A.prompt_lock);
-    if (ACCT) { yr_node_close(ACCT); ACCT = NULL; }
 }
 
 static void work_poke(void) { uv_cond_signal(&WK.cv); }   /* (under A.prompt_lock) */
@@ -1829,13 +1524,13 @@ int main(int argc, char **argv) {
     A.by_service = A.W.svc_installed = yr_svc_installed(SVC_NAME);   /* (the worker opens its pipe: admin_work) */
     WK.started = uv_thread_create(&WK.t, work_run, NULL) == 0;
     if (getenv("YREMOTE_PLATFORM") && !A.platform) app_platform_fetch(getenv("YREMOTE_PLATFORM"));   /* (tests: "Use" on the page) */
-    if (getenv("YREMOTE_LINK_LOGIN")) app_link_login();   /* (tests: the page's "Log in with the browser") */
+    if (getenv("YREMOTE_LINK_LOGIN")) yr_account_link(A.account);   /* (tests: the page's "Log in with the browser") */
     if (getenv("YREMOTE_LOGIN") && strchr(getenv("YREMOTE_LOGIN"), ':')) {   /* (tests: "name:password", as the page's login) */
         char lg[300];
         yb_snprintf(lg, sizeof lg, "%s", getenv("YREMOTE_LOGIN"));
         char *c = strchr(lg, ':');
         *c = 0;
-        app_login(lg, c + 1);
+        yr_account_login(A.account, lg, c + 1);
         memset(lg, 0, sizeof lg);
     }
     if (getenv("YREMOTE_HOST") && !A.by_service) app_hosting_set(true);
@@ -1973,6 +1668,7 @@ int main(int argc, char **argv) {
     app_hosting_set(false);
     yr_records_close(A.records);
     if (A.svc) yr_node_close(A.svc);
+    yr_account_close(A.account);   /* (after the nodes it borrowed) */
     app_tray_close();
     cui_app_destroy(app);
     return 0;

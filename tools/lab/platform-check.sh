@@ -11,6 +11,7 @@ export YREMOTE_NO_CLIP=1 YREMOTE_NPF_DEBUG=1 YREMOTE_LAB_CODE=482913
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 B=${1:-$ROOT/build-rel}/yremote-lab
 P=${YCODE_PLATFORM:-$ROOT/../ycode-platform/bin/ycode-platform}
+[ -x "$P" ] || P=$ROOT/../../../ycode-platform/bin/ycode-platform   # (a worktree under .worktrees)
 [ -x "$P" ] || { echo "platform-check: skipped (no ycode-platform program)"; exit 0; }
 S=$(mktemp -d "${TMPDIR:-/tmp}/yremote-platform.XXXXXX")
 T=7500 U=7501   # (7501 the relay as the nodes know it, 7502 and 7503 the NAT probe's others, 7504 the relay itself)

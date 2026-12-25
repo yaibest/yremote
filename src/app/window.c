@@ -256,13 +256,6 @@ static void me_card(cui_ctx *ui) {
 
 /* ---- the devices (docs/design/device-home.md): the saved cards, the recent ones, the account's others ---- */
 
-/* the account's list asked again now (the worker merges asks: one listing at a time) */
-static void list_now(void) {
-    uv_mutex_lock(&A.prompt_lock);
-    A.W.list_now = true;
-    uv_mutex_unlock(&A.prompt_lock);
-}
-
 enum { GRP_SAVED = 0, GRP_RECENT, GRP_ACCOUNT, GRP_COUNT };
 enum { ON_UNKNOWN = 0, ON_YES, ON_NO };
 enum { ACT_RETURN = 0, ACT_CONNECT, ACT_CHECK, ACT_TRY, ACT_KEY, ACT_PAIR };
@@ -273,22 +266,19 @@ typedef struct {
     bool pinned;   /* saved as a card (the star); card >= 0 and not pinned: only named */
     int64_t last;
 } dev_entry;
-#define ENTRIES_MAX (CARDS_MAX + YR_RECENT_MAX + DEVICES_MAX)   /* every card, every recent one, the account's listed */
+#define ENTRIES_MAX (YR_CARDS_MAX + YR_RECENT_MAX + YR_ACCOUNT_DEVICES)   /* every card, every recent one, the account's listed */
 #define STATUS_FRESH_S 90   /* the account's list older than this (or none): every state unknown (device-home.md "在线探测") */
 
-/* the account's computers as the worker last found them (or the demo's): their count, at most DEVICES_MAX */
+/* the account's computers as the worker last found them (or the demo's): their count, at most YR_ACCOUNT_DEVICES */
 static bool acct_more;
 static int acct_devices(yr_device *out, uint64_t *me, uint64_t *when_us) {
     int n = 0;
     const yr_device *dd = app_demo_devices(&n);
     if (n) { memcpy(out, dd, (size_t)n * sizeof out[0]); *me = 0; *when_us = 0; return n; }
     uv_mutex_lock(&A.prompt_lock);
-    n = A.W.acct ? A.W.ndevices : 0;
-    memcpy(out, A.W.devices, (size_t)n * sizeof out[0]);
     *me = A.W.number;
-    *when_us = A.W.devices_us;
-    acct_more = A.W.devices_more;
     uv_mutex_unlock(&A.prompt_lock);
+    n = yr_account_devices(A.account, out, YR_ACCOUNT_DEVICES, &acct_more, when_us);
     return n;
 }
 
@@ -343,7 +333,7 @@ static int entry_act(const dev_entry *e) {
 
 /* every device once, in its group: the cards in their order, the other recent ones newest first, the account's others */
 static int entries(dev_entry *out, int *online_n, int *acct_n, uint64_t *when_us) {
-    static yr_device d[DEVICES_MAX];
+    static yr_device d[YR_ACCOUNT_DEVICES];
     uint64_t me = 0;
     int nd = acct_devices(d, &me, when_us);
     /* (a state is only as good as the last list: past STATUS_FRESH_S, or one the reply did not say, unknown) */
@@ -411,7 +401,7 @@ static void dev_open_tab(cui_ctx *ui, const dev_entry *e, bool force, unsigned t
     for (int i = 0; i < CONNS_MAX; i++) used += A.desk.conns[i].used;
     if (used >= CONNS_MAX) { kit_toast(ui, S(STR_conns_full), 2); return; }
     if (e->online == ON_NO && !force) {
-        list_now();
+        yr_account_list(A.account);
         kit_toast(ui, S(STR_offline_checking), 0);
         return;
     }
@@ -689,7 +679,7 @@ static void devices_page(cui_ctx *ui, float pw) {
             static const str_id titles[3] = { STR_nav_all, STR_nav_saved, STR_nav_recent };
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
                 cui_box(ui, .width = CUI_FILL) kit_title(ui, S(titles[A.home_filter]));
-                if (kit_button(ui, "dev-refresh", S(STR_refresh), KIT_BUTTON_NEUTRAL, true)) list_now();
+                if (kit_button(ui, "dev-refresh", S(STR_refresh), KIT_BUTTON_NEUTRAL, true)) yr_account_list(A.account);
                 if (kit_button(ui, "dev-new", S(STR_new_connection), KIT_BUTTON_PRIMARY, true)) {
                     A.page = PAGE_NEW;
                     cui_request_component_focus(ui, cui_make_id(ui, "target"));
@@ -710,7 +700,7 @@ static void devices_page(cui_ctx *ui, float pw) {
             }
             if (acct_more && !A.demo) {
                 char mt[120];
-                SF(mt, sizeof mt, STR_devices_more, KIT_TN("n", DEVICES_MAX));
+                SF(mt, sizeof mt, STR_devices_more, KIT_TN("n", YR_ACCOUNT_DEVICES));
                 kit_text(ui, mt, .tone = KIT_TONE_DIM, .small = true);
             }
             static bool test_opened;   /* (tests: YREMOTE_TEST_OPEN=<target>: its card chosen once, as a click on it) */
@@ -1030,7 +1020,7 @@ static void login_card(cui_ctx *ui, bool busy, bool linking, const char *lerr, c
         if (how == LOGIN_LINK) {
             kit_text(ui, S(STR_login_link_d), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
             cui_row(ui, .width = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER) {
-                if (!lcode[0] && kit_button(ui, "link-go", S(STR_link_login), KIT_BUTTON_PRIMARY, !linking && !busy)) app_link_login();
+                if (!lcode[0] && kit_button(ui, "link-go", S(STR_link_login), KIT_BUTTON_PRIMARY, !linking && !busy)) yr_account_link(A.account);
                 if (lurl[0] && kit_button(ui, "link-again", S(STR_link_open_again), KIT_BUTTON_NEUTRAL, true)) cui_app_open_url(lurl);
             }
         } else if (how == LOGIN_CODE) {
@@ -1044,7 +1034,7 @@ static void login_card(cui_ctx *ui, bool busy, bool linking, const char *lerr, c
                 if (kit_button(ui, "claim-go", S(STR_login_code_go), KIT_BUTTON_PRIMARY, valid && !busy)) go |= CUI_SUBMITTED;
             }
             if ((go & CUI_SUBMITTED) && valid && !busy) {   /* (account_login as "#claim": the code is its password, once) */
-                app_login("#claim", code);
+                yr_account_login(A.account, "#claim", code);
                 memset(claim, 0, sizeof claim);
             }
             if (!line && claim[0] && !valid) { line = S(STR_login_code_bad); tone = KIT_TONE_WARNING; }
@@ -1056,7 +1046,7 @@ static void login_card(cui_ctx *ui, bool busy, bool linking, const char *lerr, c
                 cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_END)
                     if (kit_button(ui, "login-go", S(STR_login), KIT_BUTTON_PRIMARY, user[0] && pass[0] && !busy)) go |= CUI_SUBMITTED;
             }
-            if ((go & CUI_SUBMITTED) && user[0] && pass[0] && !busy) { app_login(user, pass); memset(pass, 0, pass_cap); }
+            if ((go & CUI_SUBMITTED) && user[0] && pass[0] && !busy) { yr_account_login(A.account, user, pass); memset(pass, 0, pass_cap); }
         }
         if (line) kit_text(ui, line, .tone = tone, .small = true, .fill = true);
     }
@@ -1125,29 +1115,23 @@ static void me_page(cui_ctx *ui) {
                 }
                 if (A.platform) kit_section(ui, S(STR_sec_account)) {   /* (plans/08 Y3) */
                     uv_mutex_lock(&A.prompt_lock);
-                    uint64_t acct = A.W.acct, owner = A.W.account;
-                    bool busy = A.W.logging_in;
-                    char lerr[200], lname[128];
-                    yb_snprintf(lerr, sizeof lerr, "%s", A.W.login_err);
-                    yb_snprintf(lname, sizeof lname, "%s", A.W.acct_login);
+                    uint64_t owner = A.W.account;
                     uv_mutex_unlock(&A.prompt_lock);
+                    yr_account_state st;
+                    yr_account_look(A.account, &st);
+                    uint64_t acct = st.account;
+                    const char *lerr = st.why == YR_ACE_SAID ? st.text : st.why ? S(STR_login_failed) : "";
                     static char user[128], pass[128];
                     if (acct) {
                         char who[200], fallback[64];
                         { char an[24]; yb_snprintf(an, sizeof an, "%llu", (unsigned long long)acct); SF(fallback, sizeof fallback, STR_account_n, KIT_TS("account", an)); }
-                        SF(who, sizeof who, STR_logged_in_as, KIT_TS("who", lname[0] ? lname : fallback));
+                        SF(who, sizeof who, STR_logged_in_as, KIT_TS("who", st.login[0] ? st.login : fallback));
                         bool here = (A.by_service || (A.hosting && A.plat_has_cred));
                         kit_setting_begin_ex(ui, "acct", who, &(kit_setting_opts){ .description = !here ? NULL : owner == acct ? S(STR_this_in_account) : S(STR_this_not_in_account) });
-                        if (kit_button(ui, "logout", S(STR_logout), KIT_BUTTON_GHOST, true)) app_logout();
+                        if (kit_button(ui, "logout", S(STR_logout), KIT_BUTTON_GHOST, true)) yr_account_logout(A.account);
                         kit_setting_end(ui);
                     }
-                    uv_mutex_lock(&A.prompt_lock);
-                    bool linking = A.W.linking;
-                    char lurl[300], lcode[16];
-                    yb_snprintf(lurl, sizeof lurl, "%s", A.W.link_url);
-                    yb_snprintf(lcode, sizeof lcode, "%s", A.W.link_code);
-                    uv_mutex_unlock(&A.prompt_lock);
-                    if (!acct) login_card(ui, busy, linking, lerr, lurl, lcode, user, sizeof user, pass, sizeof pass);
+                    if (!acct) login_card(ui, st.busy, st.linking, lerr, st.url, st.code, user, sizeof user, pass, sizeof pass);
                 }
                 kit_section(ui, S(STR_sec_accept)) {
                     if (A.by_service) kit_section_note(ui, S(STR_by_service));
@@ -1499,10 +1483,11 @@ void app_window(cui_ctx *ui, float w, float h) {
     uv_mutex_unlock(&A.prompt_lock);
     if (fetched) app_platform_take();
     {   /* the browser login's page, once, whichever page shows ("open again" on this computer's page) */
-        char url[300] = "";
-        uv_mutex_lock(&A.prompt_lock);
-        if (A.W.link_url[0] && !A.W.link_opened) { A.W.link_opened = true; yb_snprintf(url, sizeof url, "%s", A.W.link_url); }
-        uv_mutex_unlock(&A.prompt_lock);
+        static bool opened;
+        yr_account_state st;
+        yr_account_look(A.account, &st);
+        const char *url = opened ? "" : st.url;
+        opened = st.url[0] != 0;
         if (url[0] && getenv("YREMOTE_NO_OPEN")) fprintf(stderr, "yremote: link %s\n", url);   /* (tests: not the person's browser) */
         else if (url[0]) cui_app_open_url(url);
     }
@@ -1511,7 +1496,7 @@ void app_window(cui_ctx *ui, float w, float h) {
         static int was_page = -1;
         static bool was_focused = true;
         bool focused = cui_window_focused(ui);
-        if ((A.page == PAGE_HOME && was_page != PAGE_HOME) || (focused && !was_focused)) list_now();
+        if ((A.page == PAGE_HOME && was_page != PAGE_HOME) || (focused && !was_focused)) yr_account_list(A.account);
         was_page = A.page;
         was_focused = focused;
     }

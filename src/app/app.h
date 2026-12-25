@@ -3,15 +3,16 @@
 #ifndef YR_APP_H
 #define YR_APP_H
 
-#include "app/cards.h"
 #include "app/secrets.h"
 #include "yremote/host/host.h"
 #include "yremote/host/source.h"
+#include "yremote/proto/cards.h"
 #include "yremote/proto/lists.h"
 #include "yremote/proto/recent.h"
 #include "yremote/session/auth.h"
 #include "yremote/ui/remote_view.h"
 #include "yremote/ui/desk.h"
+#include "yremote/viewer/account.h"
 #include "yremote/viewer/viewer.h"
 
 #include <cui/cui.h>
@@ -20,9 +21,6 @@
 
 #define CONNS_MAX YR_DESK_CONNS      /* computers connected to at once (architecture.md "上限"; the desk's) */
 #define TRUST_MAX 64                /* devices this computer lets in without asking: past it, the oldest goes */
-#define DEVICE_PAGE 50               /* device_list's rows a page (the platform: at most 50) */
-#define DEVICE_PAGES 4               /* pages asked for at most: past them the rest stays unknown (devices_more) */
-#define DEVICES_MAX (DEVICE_PAGE * DEVICE_PAGES)
 #define RECS_SHOWN 100              /* the record's lines on the page (the file has more) */
 #define PROMPT_S 30                 /* a viewer's prompt not answered in this time: refused */
 
@@ -106,31 +104,6 @@ typedef struct {
         int refused;                /* YR_REFUSED_*: why the platform will not have this computer now (not online) */
         char refused_why[96];       /* libnpf's words for it */
         char code[160];
-        /* the account (plans/08 Y3, Y4): the window's account node is the worker's own */
-        char *plat_copy;            /* the platform's config for it (a copy, given at each change; NULL: none) */
-        uint32_t plat_gen;          /* bumped at each change: the worker opens its node again */
-        bool login, logout;         /* asked */
-        char login_name[128], login_pw[128];
-        bool logging_in;
-        char login_err[200];
-        uint64_t acct;              /* the account logged in on the window's node (0 none) */
-        char acct_login[128];       /* its login name, as account_get says */
-        yr_device devices[DEVICES_MAX];   /* the account's YRemote computers (device_list, up to DEVICE_PAGES pages) */
-        int ndevices;
-        bool devices_more;          /* more than DEVICES_MAX: those past it unknown */
-        /* (the listing going: its pages gathered here, then all at once into devices; a reply of an older listing,
-         * or from before a change of platform or account, is dropped by its seq) */
-        yr_device pending[DEVICES_MAX];
-        int npending, pages;
-        uint32_t list_seq;
-        char page_next[YR_CURSOR_MAX];   /* the next page to ask for ("" none) */
-        uint64_t devices_us;        /* when the list came (yr_now_us; 0 never): the devices page's "updated" */
-        bool list_now;              /* asked: list them again now */
-        bool link;                  /* asked: the browser login (the platform's link) */
-        bool linking;
-        char link_url[300];         /* found: the page to open (the UI thread opens it once: link_opened) */
-        char link_code[16];         /* the code the page shows, to compare */
-        bool link_opened;
         /* the background service (the window's buttons): runs of this program as an administrator (os/admin.h) */
         unsigned admin_want;        /* asked: ADMIN_* bits, run in that order */
         int admin_running;          /* the one running now (ADMIN_*), 0 none */
@@ -154,6 +127,7 @@ typedef struct {
         bool recs_clear;
         bool svc_installed;         /* found: the service is installed (the UI thread follows it: A.by_service) */
     } W;
+    yr_account *account;            /* the person's on the platform (its turns are the worker's) */
     uv_mutex_t host_lock;           /* A.host while the worker reads its node (app_hosting_set takes it to close) */
     yr_node *svc;                   /* the service's instance over its window pipe (by_service), for its number and code */
     yr_trust trusted[TRUST_MAX];    /* <data>/trusted.json (under A.prompt_lock: libnpf's thread reads it) */
@@ -203,9 +177,6 @@ void app_platform_fetch(const char *addr);     /* the worker fetches the config 
 void app_platform_take(void);                  /* the UI thread: a fetched config saved and used (hosting again) */
 void app_platform_clear(void);
 void app_code_renew(void);                     /* a new temporary code (the worker sets it) */
-void app_login(const char *login, const char *password);   /* the worker logs in (the window's node and this computer's) */
-void app_logout(void);
-void app_link_login(void);                     /* the browser login: the worker gets a page, polls, logs in with its claim */
 void app_trust_forget(int i);
 enum { ADMIN_INSTALL = 1, ADMIN_UNINSTALL = 2, ADMIN_PASSWORD = 4, ADMIN_PLATFORM = 8,
        ADMIN_OWNER_FREE = 16, ADMIN_OWNER_PW = 32, ADMIN_TOOLS = 64, ADMIN_RECORDS = 128 };   /* my account's devices: no access password; the password too */

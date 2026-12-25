@@ -2,6 +2,8 @@
 #ifndef YR_LAB_H
 #define YR_LAB_H
 
+#include "yremote/session/node.h"
+
 #include "yremote/host/host.h"
 #include "yremote/os/time.h"
 #include "yremote/os/video.h"
@@ -12,6 +14,8 @@
 typedef struct {
     const char *mode;
     const char *dir;                 /* libnpf's data directory */
+    const char *login;               /* account: name:password; NULL: the browser's login begun and given up */
+    bool acct_host, acct_out;        /* account: on this computer's host node; logged out again */
     const char *platform;            /* a platform config file: the platform instead of direct */
     const char *host;                /* view: direct host */
     int port;                        /* host: listen; view: connect */
@@ -108,6 +112,7 @@ int lab_host(const lab_opts *o);
 int lab_view(const lab_opts *o);
 int lab_netem(const lab_opts *o);
 int lab_bench(const lab_opts *o);
+int lab_account(const lab_opts *o, const yr_node_cfg *nc);   /* account.c */
 int lab_capcheck(const lab_opts *o);   /* capcheck.c */
 
 /* new pages: the source's motion 5 and what the viewer sees of it (pages.c) */

@@ -2,7 +2,7 @@
 
 2026-12-22 · 适用于独立 YRemote 的首页。现行界面见 [app.md](app.md)。
 
-**原生实现（2026-12-22）**：设备卡片页（`src/app/window.c` 的 `devices_page`）、侧栏的筛选和会话列表、会话工具栏去掉标签、全屏时边缘呼出会话都已接入。卡片存在 `devices.json`（`src/app/cards.c`，128 张、256 KiB，单元测试 `tests/cards_test.c`）；直连密钥只在勾选时存进系统钥匙串或凭据管理器（`src/app/secrets.c`，按数据目录区分）；账号设备按需刷新、按 `next_cursor` 翻页到 200 台（`libyremote` 的 `yr_devices_parse_page`，`online_known` 区分未知和离线）、超过 90 秒或换账号视为未知。`tools/demo.sh` 用模拟数据（`YREMOTE_DEMO`，`src/app/demo.c`）打开窗口，截图在 `research/yremote-native-*.png`。跨账号和局域网探测要改平台或协议，等决定（`docs/decisions.md` I1、I2）。
+**原生实现（2026-12-22）**：设备卡片页（`src/app/window.c` 的 `devices_page`）、侧栏的筛选和会话列表、会话工具栏去掉标签、全屏时边缘呼出会话都已接入。卡片存在 `devices.json`（库的 `proto/cards.h`，128 张、256 KiB，单元测试 `test_devices.c`）；直连密钥只在勾选时存进系统钥匙串或凭据管理器（`src/app/secrets.c`，按数据目录区分）；账号设备按需刷新、按 `next_cursor` 翻页到 200 台（`libyremote` 的 `yr_devices_parse_page`，`online_known` 区分未知和离线）、超过 90 秒或换账号视为未知。`tools/demo.sh` 用模拟数据（`YREMOTE_DEMO`，`src/app/demo.c`）打开窗口，截图在 `research/yremote-native-*.png`。跨账号和局域网探测要改平台或协议，等决定（`docs/decisions.md` I1、I2）。
 
 **验收场景**　昨天成功连接并保存的办公室电脑，今天启动应用时能直接看见名称、在线情况和上次连接时间。点卡片一次就发起连接。若对方仍要求确认，直接显示「等待对方允许」。断线时留在原会话重连，主动断开后保留卡片。
 

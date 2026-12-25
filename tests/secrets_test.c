@@ -34,7 +34,7 @@ static void once(const char *dir, bool memory) {
     CHECK(app_secrets_clear() == 3 && !app_secret_has(app_pw_name("381642905")));
 }
 
-int secrets_test(void) {
+int main(void) {
     char dir[600];
     const char *t = getenv("TMPDIR") ? getenv("TMPDIR") : getenv("TEMP");
     yb_snprintf(dir, sizeof dir, "%s/yremote-secrets-test", t ? t : "/tmp");

@@ -767,7 +767,7 @@ static int lab_audiocheck(void) {
 }
 
 static void usage(void) {
-    fprintf(stderr, "usage: yremote-lab host|view|netem|bench|oscheck|keycheck [options] (see tools/lab/lab.c)\n");
+    fprintf(stderr, "usage: yremote-lab host|view|account|netem|bench|oscheck|keycheck [options] (see tools/lab/lab.c)\n");
     exit(2);
 }
 
@@ -802,6 +802,9 @@ int main(int argc, char **argv) {
         }
         else if (ARG("--key")) o.key = v;
         else if (ARG("--dir")) o.dir = v;
+        else if (ARG("--login")) o.login = v;
+        else if (!strcmp(a, "--host")) o.acct_host = true;
+        else if (!strcmp(a, "--log-out")) o.acct_out = true;
         else if (ARG("--pipe")) o.pipe = v;
         else if (ARG("--via")) o.via = v;
         else if (ARG("--send")) o.send = v;
@@ -882,6 +885,14 @@ int main(int argc, char **argv) {
     if (!strcmp(o.mode, "view")) return lab_view(&o);
     if (!strcmp(o.mode, "netem")) return lab_netem(&o);
     if (!strcmp(o.mode, "bench")) return lab_bench(&o);
+    if (!strcmp(o.mode, "account")) {
+        yr_node_cfg nc;
+        uint8_t psk[32];
+        char *platform;
+        size_t plen;
+        node_common(&o, &nc, psk, &platform, &plen);
+        return lab_account(&o, &nc);
+    }
     if (!strcmp(o.mode, "wake")) {   /* (this computer's networks; --wake MAC: the packet, for real) */
         yr_lan l[YR_LANS_MAX];
         uint8_t m[6];

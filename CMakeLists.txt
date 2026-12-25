@@ -58,7 +58,7 @@ if(YREMOTE_UI AND (APPLE OR WIN32))
         configure_file(${PROJECT_SOURCE_DIR}/packaging/windows/yremote.rc.in ${CMAKE_CURRENT_BINARY_DIR}/yremote.rc @ONLY)
         set(YR_APP_RES ${CMAKE_CURRENT_BINARY_DIR}/yremote.rc)
     endif()
-    add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/app/record_page.c src/app/wake_page.c src/app/cards.c src/app/demo.c src/app/secrets.c src/app/tray.c src/app/tray_icon.c src/app/strings.c src/app/tr_table.c
+    add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/app/record_page.c src/app/wake_page.c src/app/demo.c src/app/secrets.c src/app/tray.c src/app/tray_icon.c src/app/strings.c src/app/tr_table.c
         ${YR_APP_RES})
     yr_program(yremote)
     target_link_libraries(yremote PRIVATE yremote_ident yremote_core yremote_ui cui ykit)
@@ -79,15 +79,15 @@ if(YREMOTE_UI AND (APPLE OR WIN32))
     endif()
 endif()
 
-# the app's own parsers (tests/run.sh): the cards' file
-add_executable(yremote_app_unit tests/cards_test.c tests/secrets_test.c src/app/cards.c src/app/secrets.c)
+# the app's own (tests/run.sh): the keys kept by the system
+add_executable(yremote_app_unit tests/secrets_test.c src/app/secrets.c)
 yr_program(yremote_app_unit)
 target_link_libraries(yremote_app_unit PRIVATE yremote_ident yr_proto yr_os)
 if(APPLE)
     target_link_libraries(yremote_app_unit PRIVATE "-framework Security" "-framework CoreFoundation")
 endif()
 
-add_executable(yremote-lab tools/lab/lab.c tools/lab/tasks.c tools/lab/terms.c tools/lab/privacy.c tools/lab/keep.c tools/lab/synth.c tools/lab/pages.c tools/lab/netem.c tools/lab/bench.c tools/lab/measure.c tools/lab/capcheck.c tools/lab/keycheck.c)
+add_executable(yremote-lab tools/lab/lab.c tools/lab/account.c tools/lab/tasks.c tools/lab/terms.c tools/lab/privacy.c tools/lab/keep.c tools/lab/synth.c tools/lab/pages.c tools/lab/netem.c tools/lab/bench.c tools/lab/measure.c tools/lab/capcheck.c tools/lab/keycheck.c)
 if(APPLE)
     target_sources(yremote-lab PRIVATE tools/lab/keycheck.m)
     set_source_files_properties(tools/lab/keycheck.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
