@@ -66,7 +66,7 @@ public final class ScreenView: UIView {
 
     /// SwiftUI's news: the keyboard wanted or not, the bar's modifiers.
     func follow() {
-        field.mods(session.mods)
+        field.bar(mods: session.mods, mac: Int(session.hostOS) <= YR_OS_MAC)
         if session.keyboard != field.isFirstResponder {
             if session.keyboard { field.becomeFirstResponder() } else { becomeFirstResponder() }
         }

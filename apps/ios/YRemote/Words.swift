@@ -18,6 +18,7 @@ enum W {
     static var stOnline: String { s("st-online") }
     static var stOffline: String { s("st-offline") }
     static func lastAt(_ when: String) -> String { s("last-at", when) }
+    static var lastNow: String { s("last-now") }
     static var devicesMore: String { s("devices-more") }
     static var homeEmpty: String { s("home-empty") }
     static var homeEmptyD: String { s("home-empty-d") }
@@ -100,7 +101,7 @@ enum W {
     static func ended(_ name: String) -> String { s("ended", name) }
     static func refused(_ name: String) -> String { s("refused", name) }
     static func failed(_ name: String) -> String { s("failed", name) }
-    static var long: String { s("long") }
+    static var late: String { s("late") }
     static var `again`: String { s("again") }
     static var back: String { s("back") }
     static var whyPassword: String { s("why-password") }
@@ -183,6 +184,7 @@ enum W {
     static var transfers: String { s("transfers") }
     static var transfersEmpty: String { s("transfers-empty") }
     static var transfersWhere: String { s("transfers-where") }
+    static var transfersWhereAndroid: String { s("transfers-where-android") }
     static var transfersClear: String { s("transfers-clear") }
     static var tkWaiting: String { s("tk-waiting") }
     static var tkPaused: String { s("tk-paused") }

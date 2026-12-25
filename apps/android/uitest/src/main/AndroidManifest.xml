@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- (the app's own words are read from it) -->
+    <queries><package android:name="best.yai.yremote" /></queries>
+    <application>
+        <!-- an input method the test speaks through: composing and all, as one for Chinese does -->
+        <service android:name=".TestKeyboard" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/keyboard" />
+        </service>
+    </application>
+</manifest>

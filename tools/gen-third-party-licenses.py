@@ -47,6 +47,15 @@ PARTS = [
     ("Mbed TLS", "TLS for libnpf's WebSocket relay and HTTPS (third_party/libnpf/third_party/mbedtls)",
      ["third_party/libnpf/third_party/mbedtls/LICENSE"]),
     ("SwiftTerm", "the terminals of the iPhone and iPad app (1.99.6, fetched by Xcode)", ["apps/ios/licenses/SwiftTerm.txt"]),
+    # the Android app's, fetched by Gradle at the versions of apps/android/gradle/libs.versions.toml
+    ("AndroidX, Jetpack Compose, Material Components, Kotlin and its libraries, Guava, Dagger",
+     "the Android app's interface, and what CameraX and termlib use (Apache-2.0)", ["apps/android/licenses/apache-2.0.txt"]),
+    ("CameraX core", "the Android app's camera, for QR codes (Apache-2.0 and BSD-3-Clause parts)", ["apps/android/licenses/camera-core.txt"]),
+    ("ZXing", "reading QR codes in the Android app (core 3.5.4)", ["apps/android/licenses/zxing.txt"]),
+    ("termlib", "the terminals of the Android app (connectbot/termlib 0.4.0)", ["apps/android/licenses/termlib.txt"]),
+    ("libvterm", "in termlib", ["apps/android/licenses/libvterm.txt"]),
+    ("SLF4J API", "used by termlib", ["apps/android/licenses/slf4j.txt"]),
+    ("Checker Framework qualifiers", "annotations used by Guava", ["apps/android/licenses/checker-qual.txt"]),
 ]
 
 

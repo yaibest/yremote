@@ -13,6 +13,7 @@
 "st-online" = "在线";
 "st-offline" = "离线";
 "last-at" = "上次 %1$@";
+"last-now" = "刚刚";
 "devices-more" = "账号下的设备太多，其余未显示";
 "home-empty" = "还没有电脑";
 "home-empty-d" = "在电脑上打开 YRemote，用手机扫“本机”里的二维码，或者输入编号和临时码。";
@@ -41,7 +42,7 @@
 "key-note" = "电脑没有用平台时，地址和密钥显示在 YRemote 左上角。";
 "password" = "访问密码";
 "password-note" = "对方没设就不填。";
-"remember" = "记在这台手机的钥匙串里";
+"remember" = "记在这台设备上";
 "connect" = "连接";
 "paste-link" = "粘贴链接";
 "platform" = "平台";
@@ -74,7 +75,7 @@
 "login-failed" = "登录没有成功";
 "logout" = "退出登录";
 "clear-local" = "清除本地记录";
-"clear-local-d" = "最近连接、保存的电脑，和钥匙串里的密码、密钥。";
+"clear-local-d" = "最近连接、保存的电脑，和为它们记下的密码、密钥。";
 "clear" = "清除";
 "version" = "版本";
 "licenses" = "开源许可证";
@@ -95,7 +96,7 @@
 "ended" = "和“%1$@”的连接已结束";
 "refused" = "“%1$@”拒绝了连接";
 "failed" = "没有连上“%1$@”";
-"long" = "比平时久。对方可能关机了、没有联网，或者没打开 YRemote。";
+"late" = "比平时久。对方可能关机了、没有联网，或者没打开 YRemote。";
 "again" = "再试一次";
 "back" = "返回";
 "why-password" = "访问密码不对或没填";
@@ -178,6 +179,7 @@
 "transfers" = "传输";
 "transfers-empty" = "还没有传过文件";
 "transfers-where" = "下载的在“文件”应用的“我的设备 › YRemote”里";
+"transfers-where-android" = "下载的在这台设备的“Download › YRemote”文件夹里";
 "transfers-clear" = "清除已结束的";
 "tk-waiting" = "排队中";
 "tk-paused" = "已暂停";

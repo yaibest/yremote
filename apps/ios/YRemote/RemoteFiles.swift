@@ -178,6 +178,7 @@ struct Moving: Identifiable {
         look()
     }
     private var into = [UInt32: String]()        // uploads: the folder looked at again at the end
+    private var listed = Set<UInt32>()           // tasks the engine told of: one just given to it is not among its yet
 
     func look() {
         guard let t = tasks else { return }
@@ -188,8 +189,9 @@ struct Moving: Identifiable {
                    files: x.files, filesAll: x.files_all, bytes: x.bytes, bytesAll: x.bytes_all, failed: x.failed, conflicts: x.conflicts, rate: x.rate)
         }
         let going = Set(moving.filter(\.going).map(\.id))
-        for id in lent.keys where !going.contains(id) { lent.removeValue(forKey: id)?.forEach { $0() } }
-        for id in into.keys where !going.contains(id) { if let d = into.removeValue(forKey: id), d == path.last { load(d) } }
+        listed.formUnion(moving.map(\.id))
+        for id in lent.keys where listed.contains(id) && !going.contains(id) { lent.removeValue(forKey: id)?.forEach { $0() } }
+        for id in into.keys where listed.contains(id) && !going.contains(id) { if let d = into.removeValue(forKey: id), d == path.last { load(d) } }
     }
     var busy: Bool { moving.contains(where: \.going) }
     func pause(_ m: Moving, _ on: Bool) { yr_tasks_pause(tasks, m.id, on); look() }

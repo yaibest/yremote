@@ -875,6 +875,33 @@ tools/lab/phone-away.sh                               # 1 GB 传到一半切后�
 
 没测的：真机上的手感、中文输入、声音、锁屏再回来、Wi-Fi 换蜂窝；用摄像头扫码；iPad 的直接点。
 
+### Android（2026-12-26）
+
+```
+tools/build-phone.sh android                          # 引擎 → build-phone/out/android，每种 CPU 一个 .a
+(cd apps/android && ./gradlew :app:assembleDebug)     # 要 JDK 21：AGP 9.5 用 27 构建不了
+tools/lab/android-ui.sh                               # 手指和键盘
+tools/lab/android-app.sh                              # 从首页走到底，和 phone-app.sh 一样的路
+tools/lab/android-away.sh                             # 1 GB 传到一半切后台 45 秒再回来
+WORDS=zh-CN DARK=1 SHOTS=目录 tools/lab/android-app.sh  # 中文、深色；SIZE_DP=1280x800 是平板的屏
+TYPE=lab tools/lab/android-app.sh                     # 混淆、裁剪过的构建，和发布的一样
+SERIAL=<设备号> HOST=<电脑的地址> …                    # 真机
+```
+
+脚本自己建、自己开、自己关一台模拟器 `yremote-ui`（API 35），已经开着就用开着的；引擎和应用也由它们先构建。`lab` 是发布构建加上测试用的启动参数，`release` 不认这些参数；发布的签名从环境变量 `YREMOTE_ANDROID_KEYSTORE*` 来。
+
+三个检查在 `lab` 构建上全过（手指和键盘的在 `debug` 上），中文加深色、平板的屏各走过一遍。画面 1280×800、1920×1080 都是 60 fps，解码约 5 ms，输入到上屏 25–33 ms；**这是模拟器的数字**，它拿不到真正上屏的时刻，记的是 GPU 画完。真机没有量。
+
+坑：
+
+- 按键条的 Ctrl 发到 Mac 上变成了 ⌘：引擎把它当成实体键盘，套了“Mac 和 PC 之间互换”。iPhone 连 Windows 也一样，按 Ctrl+C 是 Win+C。原来的检查只有 iPhone 对 Mac，两边一样，测不出来。
+- 刚交给引擎的上传还没进它的列表，界面以为已经结束，删掉了副本，文件就没送上去。两个系统的应用都改了：在列表里见过的才算结束。
+- 平台的公网地址写成 `10.0.2.2` 时，Mac 上的电脑连不上它。写 `127.0.0.1`，再用 `adb reverse` 转进模拟器。
+- gradle 不会重新构建引擎：改了库要先跑 `build-phone.sh`（检查脚本会跑）。
+- `eglGetFrameTimestampsANDROID` 这几个取上屏时刻的函数要用 `eglGetProcAddress` 取，直接链接找不到。
+
+没测的：真机上的一切（延迟、声音、手感、Wi-Fi 换蜂窝），用摄像头扫码，浏览器登录的“允许”。
+
 ## 账号（2026-12-25，`tools/lab/account-check.sh`）
 
 在本机起一个平台，不碰线上：电脑在自己的被控节点上登录，成为账号的；手机用自己的节点登录，看到这台电脑在线，退出后列表清空；密码错了说得出；浏览器登录能拿到页面，放弃就结束。`yremote-lab account` 是同一段代码的手动入口。没测的：浏览器里真的点“允许”；装了服务时由管理员确认的登录。

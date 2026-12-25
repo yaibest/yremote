@@ -30,7 +30,7 @@ final class KeyField: UITextView, UITextViewDelegate {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func mods(_ m: UInt32) { bar.mods = m }
+    func bar(mods m: UInt32, mac: Bool) { bar.mods = m; bar.mac = mac }
 
     func textViewDidChange(_ v: UITextView) {
         if v.markedTextRange != nil { onMarked?(v.text); return }
@@ -68,6 +68,8 @@ public final class KeyBar: UIInputView {
     public var tap: ((BarKey) -> Void)?
     public var hide: (() -> Void)?
     public var mods: UInt32 = 0 { didSet { if mods != oldValue { paint() } } }
+    /// The other computer is a Mac: what its keyboard has between Alt and Space is ⌘, elsewhere the Windows key.
+    public var mac = true { didSet { if mac != oldValue { for b in buttons where Self.keys[b.tag].usage == 0xe3 { b.configuration?.title = mac ? "⌘" : "win" } } } }
     private static let keys = [BarKey(name: "esc", usage: 0x29), BarKey(name: "tab", usage: 0x2b), BarKey(name: "ctrl", usage: 0xe0), BarKey(name: "alt", usage: 0xe2),
                                BarKey(name: "⌘", usage: 0xe3), BarKey(name: "⇧", usage: 0xe1), BarKey(name: "←", usage: 0x50), BarKey(name: "↓", usage: 0x51),
                                BarKey(name: "↑", usage: 0x52), BarKey(name: "→", usage: 0x4f), BarKey(name: "del", usage: 0x4c), BarKey(name: "home", usage: 0x4a),

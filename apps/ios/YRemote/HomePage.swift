@@ -105,7 +105,7 @@ struct HomePage: View {
     }
 
     private func detail(_ c: Computer) -> String {
-        let when = c.last.map { W.lastAt($0.formatted(.relative(presentation: .named))) }
+        let when = c.last.map { $0.timeIntervalSinceNow > -60 ? W.lastNow : W.lastAt($0.formatted(.relative(presentation: .named))) }
         return [c.sub == c.name ? nil : c.sub, when].compactMap { $0 }.joined(separator: " · ")
     }
     private func star(_ c: Computer) { if !book.save(c, !c.saved) { router.say = W.cardsFull } }

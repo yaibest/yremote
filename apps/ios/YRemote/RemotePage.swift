@@ -200,7 +200,7 @@ private struct Notice: View {
     private var detail: String? {
         if over { return why.isEmpty ? nil : whyText(why) }
         if state == .asking { return W.askingD }
-        return late ? W.long : nil
+        return late ? W.late : nil
     }
 }
 

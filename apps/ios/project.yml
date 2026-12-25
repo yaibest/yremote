@@ -70,6 +70,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: best.yai.yremote.ios   # (the Mac app has best.yai.yremote; fixed when it is first on App Store Connect)
         PRODUCT_NAME: YRemote
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - target: RemoteScreen
       - package: SwiftTerm

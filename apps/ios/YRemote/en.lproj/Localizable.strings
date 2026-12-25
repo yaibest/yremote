@@ -13,6 +13,7 @@
 "st-online" = "Online";
 "st-offline" = "Offline";
 "last-at" = "Last %1$@";
+"last-now" = "Just now";
 "devices-more" = "Your account has more computers than are shown";
 "home-empty" = "No computers yet";
 "home-empty-d" = "Open YRemote on the computer and scan its code, or type its number and temporary code.";
@@ -41,7 +42,7 @@
 "key-note" = "On a computer without a platform, YRemote shows the address and the key at the top left.";
 "password" = "Access password";
 "password-note" = "Leave it empty if the computer has none.";
-"remember" = "Remember in this device's keychain";
+"remember" = "Remember on this device";
 "connect" = "Connect";
 "paste-link" = "Paste a link";
 "platform" = "Platform";
@@ -74,7 +75,7 @@
 "login-failed" = "Could not log in";
 "logout" = "Log out";
 "clear-local" = "Clear local records";
-"clear-local-d" = "Recent and saved computers, and the passwords and keys in the keychain.";
+"clear-local-d" = "Recent and saved computers, and the passwords and keys kept for them.";
 "clear" = "Clear";
 "version" = "Version";
 "licenses" = "Open source licenses";
@@ -95,7 +96,7 @@
 "ended" = "The connection to “%1$@” has ended";
 "refused" = "“%1$@” refused the connection";
 "failed" = "Could not connect to “%1$@”";
-"long" = "Longer than usual: that computer may be off, offline, or not running YRemote.";
+"late" = "Longer than usual: that computer may be off, offline, or not running YRemote.";
 "again" = "Try again";
 "back" = "Back";
 "why-password" = "The access password is wrong or missing";
@@ -178,6 +179,7 @@
 "transfers" = "Transfers";
 "transfers-empty" = "Nothing has been moved yet";
 "transfers-where" = "Downloads are in the Files app, in “On My Device › YRemote”";
+"transfers-where-android" = "Downloads are in this device's Download folder, in “YRemote”";
 "transfers-clear" = "Clear finished";
 "tk-waiting" = "Waiting";
 "tk-paused" = "Paused";

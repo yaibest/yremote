@@ -58,7 +58,7 @@
 | [`app.md`](app.md) | 程序壳：设备列表、连接、控制窗口、托盘、设置；CUI 要加的东西 |
 | [`device-home.md`](device-home.md) | 设计提案：设备卡片、本地保存、在线状态和一键重连 |
 | [`embed.md`](embed.md) | 接进 ycode：拆成库、进程、身份和平台、交接的凭据、控制端在 ycode 里 |
-| [`mobile.md`](mobile.md) | 手机端：分层、触控、键盘、离开和回来 |
+| [`mobile.md`](mobile.md) | 手机端：分层、触控、键盘、扫码、文件和终端、离开和回来、Android 不一样的地方 |
 
 ## 不做
 
