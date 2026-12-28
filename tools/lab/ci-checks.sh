@@ -1,6 +1,6 @@
 #!/bin/bash
 # The lab's checks a hosted machine can carry (.github/workflows/ci.yml): what works, not how fast. Three at a time, each
-# with a limit: one that hangs says so. The logs stay in LAB_TMP. Usage: tools/lab/ci-checks.sh [build dir]
+# with a limit: of one that hangs, where every thread of the lab's programs is (sample) goes to its log. The logs stay in LAB_TMP. Usage: tools/lab/ci-checks.sh [build dir]
 set -u
 cd "$(dirname "$0")/../.."
 B=${1:-build-rel}
@@ -8,11 +8,19 @@ export LAB_TMP=${LAB_TMP:-$(mktemp -d)}
 mkdir -p "$LAB_TMP"
 export FIRST=15   # (s, service-check's first picture: the machine's encoder is loaded for the first time, with three lanes starting)
 T0=$SECONDS
+limited() {   # check, log
+    tools/lab/"$1"-check.sh "$B" > "$2" 2>&1 &
+    local p=$! i q
+    for i in $(seq 150); do kill -0 $p 2>/dev/null || { wait $p; return; }; sleep 1; done
+    for q in $(pgrep -f "yremote-lab .*$LAB_TMP/$1/"); do sample "$q" 1 -mayDie -file "$LAB_TMP/$1.$q.sample.log" > /dev/null 2>&1; done
+    kill $p 2>/dev/null; pkill -f "yremote-lab .*$LAB_TMP/$1/"; wait $p 2>/dev/null
+    return 142
+}
 lane() {   # (one after another; three lanes, about as long)
     local c t rc
     for c in "$@"; do
         t=$SECONDS
-        perl -e 'setpgrp; alarm 240; exec @ARGV' tools/lab/"$c"-check.sh "$B" > "$LAB_TMP/$c.out" 2>&1 && rc=ok || rc="FAILED ($?)"   # (142: the limit)
+        limited "$c" "$LAB_TMP/$c.out" && rc=ok || rc="FAILED ($?)"   # (142: the limit)
         echo "$rc" > "$LAB_TMP/$c.rc"
         echo "$c $rc, $((SECONDS - t)) s"
     done
