@@ -6,6 +6,7 @@ cd "$(dirname "$0")/../.."
 B=${1:-build-rel}
 export LAB_TMP=${LAB_TMP:-$(mktemp -d)}
 mkdir -p "$LAB_TMP"
+export FIRST=15   # (s, service-check's first picture: the machine's encoder is loaded for the first time, with three lanes starting)
 T0=$SECONDS
 lane() {   # (one after another; three lanes, about as long)
     local c t rc

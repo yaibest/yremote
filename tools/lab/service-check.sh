@@ -21,7 +21,7 @@ view() {
         grep -E "summary|captured->decoded" | tee -a "$S/view.log"
 }
 status=0
-out=$(view 5); echo "$out"
+out=$(view "${FIRST:-5}"); echo "$out"   # (FIRST: ci-checks.sh)
 echo "$out" | grep -qE "summary: [a-z0-9-]+, [1-9][0-9]* frames in, [1-9]" || { echo "service-check: no pictures through the service"; status=1; }
 cmp -s "$S/a file.bin" "$S/recv/a file.bin" || { echo "service-check: the file did not come (service -> session -> user's process)"; status=1; }
 pkill -9 -f "yremote-lab --agent --dir $S/d"
