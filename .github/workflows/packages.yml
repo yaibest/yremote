@@ -84,7 +84,7 @@ jobs:
         with: { submodules: true }
       - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
       - run: cmake --build build --config Release --target YRemote yremote_unit yremote_app_unit -- /m /v:minimal
-      - run: build\Release\yremote_unit.exe
+      - run: build\Release\yremote_unit.exe -video_codec -video_rate -video_floor   # (they need a hardware encoder: not here)
       - run: build\Release\yremote_app_unit.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
