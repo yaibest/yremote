@@ -25,6 +25,7 @@ class Auto(i: Intent?) {
     private var n = 0
     private var turn = 0.0
     private val main = Handler(Looper.getMainLooper())
+    private val PAD = 620f                               // (on the pad of a phone held upright: on the picture a finger moves that)
     var used = false                                     // it connected once
     val on get() = target != null
 
@@ -36,10 +37,10 @@ class Auto(i: Intent?) {
                 if (s.h == 0L) return
                 main.postDelayed(this, 16)
                 if (s.state != RemoteState.LIVE) return
-                if (n % 120 == 0) { s.pretend(2, 0f, 0f); s.pretend(0, 300f, 200f) }     // (put down again: after the app was away too)
+                if (n % 120 == 0) { s.pretend(2, 0f, 0f); s.pretend(0, 200f, PAD) }     // (put down again: after the app was away too)
                 n++
                 turn += 0.08
-                s.pretend(1, (300 + 80 * cos(turn)).toFloat(), (200 + 80 * sin(turn)).toFloat())
+                s.pretend(1, (200 + 80 * cos(turn)).toFloat(), (PAD + 80 * sin(turn)).toFloat())
             }
         })
     }

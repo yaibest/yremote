@@ -7,6 +7,7 @@ import RemoteScreen
 final class Auto {
     let target: String?, key: String, password: String
     private let seconds: Int, still: Bool
+    private static let pad: Float = 620      // (on the pad of a phone held upright: on the picture a finger moves that)
     private var at = 0, n = 0, timer: Timer?, turn = 0.0
     var on: Bool { target != nil }
 
@@ -26,10 +27,10 @@ final class Auto {
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, s.state == .live else { return }
-                if self.n % 120 == 0 { s.pretend(2, 0, 0); s.pretend(0, 300, 200) }   // (put down again: after the app was away too)
+                if self.n % 120 == 0 { s.pretend(2, 0, 0); s.pretend(0, 200, Self.pad) }   // (put down again: after the app was away too)
                 self.n += 1
                 self.turn += 0.08
-                s.pretend(1, Float(300 + 80 * cos(self.turn)), Float(200 + 80 * sin(self.turn)))
+                s.pretend(1, Float(200 + 80 * cos(self.turn)), Self.pad + Float(80 * sin(self.turn)))
             }
         }
     }
