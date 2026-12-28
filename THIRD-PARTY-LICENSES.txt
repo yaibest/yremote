@@ -696,6 +696,12 @@ source at the top:
     src/text/fuzzy.c, tests/unit/test_fuzzy.c   crates/winc-editor/src/workspace/picker/fuzzy.rs, tests.rs
     src/text/searchmatch.c (Include, Exclude)   crates/winc-app/src/app/workspace/global.rs (include and exclude fields)
     src/text/bookmarks.c                        crates/winc-editor/src/navigation/bookmarks.rs, bookmarks/tests.rs
+    src/text/mdhtml.c, tests/unit/test_mdhtml.c crates/winc-preview/src/markdown/from_html.rs, from_html/tests.rs
+    src/text/mdedit.c, tests/unit/test_mdedit.c crates/winc-preview/src/markdown/enter.rs, enter/tests.rs,
+                                                crates/winc-app/src/app/preview/markdown/live.rs
+    src/text/mdformat.c                         crates/winc-preview/src/markdown/format.rs, paragraph.rs, their tests,
+                                                crates/winc-app/src/app/preview/markdown/writing.rs
+    src/text/mdcells.c                          crates/winc-preview/src/markdown/cells.rs, cells/tests.rs
     src/os/sysfont_*.c                          crates/winc-render/src/text/font.rs (font candidates)
     tools/winc-syntax-langs.py, tools/winc-syntax-dump/
                                                 read crates/winc-syntax

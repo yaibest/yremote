@@ -757,8 +757,7 @@ static void sidebar(cui_ctx *ui) {
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad_x = 8, .pad_bottom = 8) {
         /* the first row: the window's buttons (macOS: drawn by the system over this card), the empty part moves the window */
         cui_row(ui, .width = CUI_FILL, .height = CUI_PX(KIT_TOP_BAR), .align = CUI_ALIGN_CENTER) {
-            cui_canvas_result r = cui_canvas(ui, "side-drag", CUI_FILL, CUI_FILL, NULL, NULL, 0);
-            if (r.pressed) cui_app_drag_window(NULL);
+            cui_window_drag_area(ui, "side-drag", CUI_FILL, CUI_FILL);
             if (kit_icon_button(ui, CUI_ICON_PANEL_LEFT, S(STR_hide_sidebar))) A.sidebar = false;
         }
         cui_scroll(ui, .id = "side-scroll", .width = CUI_FILL, .height = CUI_FILL, .fade_edges = true) {
@@ -1509,8 +1508,7 @@ void app_window(cui_ctx *ui, float w, float h) {
                             cui_gap(ui, 68);
 #endif
                             if (kit_icon_button(ui, CUI_ICON_PANEL_LEFT, S(STR_show_sidebar))) A.sidebar = true;
-                            cui_canvas_result r = cui_canvas(ui, "page-drag", CUI_FILL, CUI_FILL, NULL, NULL, 0);
-                            if (r.pressed) cui_app_drag_window(NULL);
+                            cui_window_drag_area(ui, "page-drag", CUI_FILL, CUI_FILL);
                         }
                     }
                     if (A.page == PAGE_ME) me_page(ui);

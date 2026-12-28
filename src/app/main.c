@@ -29,6 +29,7 @@
 #include "app/ident.h"
 #include "yremote/service/user_host.h"
 #include "base/sha256.h"
+#include "os/wake.h"
 #include "yremote/os/capture.h"
 #include "yremote/os/fetch.h"
 #include "yremote/proto/lists.h"
@@ -1487,6 +1488,9 @@ static void test_input(cui_ctx *ui) {
     at = end ? end + 1 : NULL;
 }
 
+/* any thread (yb_wake_by) */
+static void wake_app(void *app) { cui_app_wake(app); }
+
 int main(int argc, char **argv) {
     yr_ident_set(&yremote_ident);   /* (libyremote: before anything of it runs) */
 #ifdef _WIN32
@@ -1531,6 +1535,7 @@ int main(int argc, char **argv) {
     A.app = app;
     kit_look_install(cui_app_ui(app));   /* (ykit's palette: its Day and Night themes, following the system) */
     yr_wake_window(cui_app_native_window(app));   /* (Windows: where the wake message goes) */
+    yb_wake_by(wake_app, app);
     yr_desk_install(cui_app_ui(app));
     {   /* the characters CUI's fonts lack (Chinese): the system's font behind every role */
         cui_ctx *ui = cui_app_ui(app);
@@ -1700,6 +1705,7 @@ int main(int argc, char **argv) {
     if (A.svc) yr_node_close(A.svc);
     yr_account_close(A.account);   /* (after the nodes it borrowed) */
     app_tray_close();
+    yb_wake_by(NULL, NULL);   /* (a thread may still wake us) */
     cui_app_destroy(app);
     return 0;
 }
