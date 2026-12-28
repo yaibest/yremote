@@ -119,7 +119,8 @@ static void log_inject(void *u, const yr_input *e) {
     }
     if (getenv("YREMOTE_LAB_LOG_POINTS")) {   /* (every move and click, and the display it falls on: displays-check.sh, point-check.sh) */
         if (e->type == YR_IN_MOVE) fprintf(stderr, "lab host: point move on %u at %u,%u\n", e->display, e->x, e->y);
-        if (e->type == YR_IN_BUTTON) fprintf(stderr, "lab host: point %s on %u at %u,%u\n", e->down ? "down" : "up", e->display, e->x, e->y);
+        if (e->type == YR_IN_BUTTON) fprintf(stderr, "lab host: point %s on %u at %u,%u button %u\n", e->down ? "down" : "up", e->display, e->x, e->y, e->button);
+        if (e->type == YR_IN_WHEEL) fprintf(stderr, "lab host: point wheel %d,%d %s\n", e->dx, e->dy, e->precise ? "fine" : "notches");
     }
     float d = (float)(uint32_t)((uint32_t)(yr_now_us() / 1000) - e->ms);
     uv_mutex_lock(&inj_lock);

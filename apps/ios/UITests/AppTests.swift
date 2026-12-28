@@ -19,7 +19,7 @@ final class AppTests: XCTestCase {
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
     private func wait(_ e: XCUIElement, _ s: TimeInterval = 15) { XCTAssertTrue(e.waitForExistence(timeout: s), "\(e)") }
     private func shot(_ name: String) {
-        let a = XCTAttachment(screenshot: app.screenshot())
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         a.name = name
         a.lifetime = .keepAlways
         add(a)
@@ -37,11 +37,12 @@ final class AppTests: XCTestCase {
         any("platform-use").tap()
         wait(any("login-name"))
     }
-    /// Its files or its terminals from the menu over the picture.
+    /// Its files or its terminals from the panel over the picture (the page behind has buttons of the same names).
     private func tool(_ name: String) {
         any("menu").tap()
-        wait(app.buttons[name])
-        app.buttons[name].tap()
+        let b = any("panel").buttons[name]
+        wait(b)
+        b.tap()
     }
 
     /// The platform, the account and its computer on the first page; then another by its number, with the code and the
@@ -115,7 +116,23 @@ final class AppTests: XCTestCase {
         tool("Disconnect")
         wait(any("computer-\(env["YREMOTE_NUMBER"]!)"))
         shot("home-after")
-        any("computer-\(env["YREMOTE_NUMBER"]!)").tap()       // (paired: no code; the password was not kept: asked)
+        let wide = app.frame.width > 700                            // (the list and the page side by side)
+        any("\(wide ? "computer" : "more")-\(env["YREMOTE_NUMBER"]!)").tap()
+        wait(any("enter"))
+        sleep(1)
+        shot("computer")
+        app.buttons["View only"].tap()                              // (paired: no code; the password was not kept: asked)
+        type("ask-password", env["YREMOTE_PASSWORD"]!)
+        any("again").tap()
+        wait(any("menu"), 20)
+        sleep(1)
+        XCTAssertFalse(app.buttons["Keyboard"].exists)
+        shot("view-only")
+        tool("Disconnect")
+        wait(any("enter"))
+        if !wide { app.navigationBars.buttons.firstMatch.tap() }
+        any("computer-\(env["YREMOTE_NUMBER"]!)").tap()              // a phone: a tap goes there at once
+        if wide { any("enter").tap() }
         wait(any("ask-password"), 20)
         any("back").tap()
     }

@@ -35,7 +35,7 @@ struct RootView: View {
         .sheet(item: $router.sheet) { s in
             Group {
                 switch s {
-                case .new(let target, let tool): ConnectSheet(tool: tool, target: target)
+                case .new(let target, let tool, let look): ConnectSheet(tool: tool, look: look, target: target)
                 case .scan: ScanPage()
                 case .settings: SettingsPage()
                 }

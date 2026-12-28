@@ -13,6 +13,12 @@ public struct RemoteFigures {
     public var decoded: UInt64 = 0, failed: UInt64 = 0
 }
 
+/// What the display over there can show: its own setting, what it shows now, the one that fits this screen best, all of them.
+public struct RemoteSizes {
+    public struct Size: Hashable { public let w, h: Int }
+    public let own: Size, now: Size, fit: Size?, all: [Size]
+}
+
 /// The figures apart from the session: what follows them is made anew each second, and an open menu must not be.
 @MainActor public final class RemoteMeter: ObservableObject {
     @Published public fileprivate(set) var figures = RemoteFigures()
@@ -35,6 +41,16 @@ public struct RemoteFigures {
     @Published public private(set) var files = false           // the tools granted, and the host has them
     @Published public private(set) var terminals = false
     @Published public private(set) var sas = false
+    @Published public private(set) var modes = false           // the display can be given another resolution (sizes, size)
+    @Published public private(set) var zoomed = false          // larger than whole here
+    /// Only watched: nothing is sent, the fingers move the picture here.
+    @Published public var lookOnly = false { didSet { if let p, lookOnly != oldValue { yr_phone_look_only(p, lookOnly); onNews?() } } }
+    /// What the fingers and keys do reaches the other computer.
+    public var acts: Bool { canControl && !lookOnly }
+    public var speed: Float = 1 { didSet { if let p { yr_phone_speed(p, speed) } } }           // the pad's pointer: YR_TOUCH_SPEED_*
+    public var keymap = Int32(YR_KM_AUTO) { didSet { if let p { yr_phone_keymap(p, keymap) } } }   // a real keyboard's: YR_KM_*
+    /// With a real keyboard: what types goes through this device's input method, and as text.
+    @Published public var typing = false
     @Published public private(set) var picture: Bool           // false: opened for the tools only, so far
     @Published public var muted = false { didSet { if let v = viewer { yr_viewer_volume(v, muted ? 0 : 1) } } }
     @Published public var quality: Int32 = 1 { didSet { if let v = viewer { yr_viewer_mode(v, quality) } } }   // YR_Q_*
@@ -113,6 +129,7 @@ public struct RemoteFigures {
         if l.files != files { files = l.files }
         if l.terms != terminals { terminals = l.terms }
         if l.sas != sas { sas = l.sas }
+        if l.modes != modes { modes = l.modes }
         while let q = self.p, let e = yr_phone_next(q) {
             if e.pointee.is_fs { onFiles?(e.pointee.fs) } else { onTerminal?(e.pointee.term) }
             yr_phone_ev_free(e)
@@ -136,6 +153,7 @@ public struct RemoteFigures {
         if m.input_ms > 0 { inputs.add(m.input_ms + ms) }
     }
     func firstPicture() { if !seen { seen = true } }
+    func zoom(is z: Float) { if zoomed != (z > 1.01) { zoomed = z > 1.01 } }
 
     /// Once a second or so, while somebody looks at the figures.
     public func measure() {
@@ -163,11 +181,33 @@ public struct RemoteFigures {
 
     public func text(_ s: String) { if let p { yr_phone_text(p, s) } }
     public func tapKey(_ usage: UInt16) { if let p { yr_phone_tap_key(p, usage) } }
-    public func key(_ usage: UInt16, _ down: Bool) { if let p { yr_phone_key(p, usage, down) } }
+    /// A real keyboard's. False: it is this device's input method's.
+    public func key(_ usage: UInt16, _ down: Bool, composing: Bool = false) -> Bool {
+        guard let p else { return true }
+        defer { onNews?() }                       // (a key held is sent again by the frames)
+        return yr_phone_key(p, usage, down, composing)
+    }
+    func types(_ on: Bool) { if let p { yr_phone_typing(p, on) } }
+    /// A button on the screen (YR_BTN_*), where the pointer is.
+    public func button(_ b: Int, _ down: Bool) { if let p { yr_phone_button(p, Int32(b), down); onNews?() } }
+    /// Every window side by side, or the bare desktop.
+    public func windows() { if let p { yr_phone_desk(p, Int32(YR_PD_WINDOWS)) } }
+    public func desktop() { if let p { yr_phone_desk(p, Int32(YR_PD_DESKTOP)) } }
+    public func sizes() -> RemoteSizes? {
+        var d = yr_dmodes(), fit = yr_dmode()
+        guard let p, yr_phone_modes(p, &d, &fit) else { return nil }
+        func of(_ m: yr_dmode) -> RemoteSizes.Size { .init(w: Int(m.w), h: Int(m.h)) }
+        let n = Int(d.n), all = withUnsafeBytes(of: d.m) { $0.bindMemory(to: yr_dmode.self).prefix(n).map(of) }
+        return RemoteSizes(own: of(d.own), now: of(d.now), fit: fit.w > 0 ? of(fit) : nil, all: all)
+    }
+    /// nil: the computer's own again.
+    public func size(_ s: RemoteSizes.Size?) { if let p { yr_phone_mode(p, UInt16(s?.w ?? 0), UInt16(s?.h ?? 0)) } }
     public func mod(_ usage: UInt16) { if let p { yr_phone_mod(p, usage) } }
     public func paste() { if let p, let s = UIPasteboard.general.string { yr_phone_clip(p, s) } }
     public func show(display i: Int) { if let p { yr_phone_display(p, Int32(i)) } }
     public func zoom(_ z: Float) { if let p { yr_phone_zoom(p, z); onNews?() } }
+    /// As high as what is left of the screen above a pad (yr_touch_fill), or whole; until the person chooses a size.
+    public func fill(_ on: Bool) { if let p { yr_phone_fill(p, on); onNews?() } }
     /// The picture too, of a session opened for its tools.
     public func showPicture() { if let p, !picture { picture = true; yr_phone_picture_on(p) } }
     /// Another page in front: the picture stops meanwhile, the connection and the tools go on.

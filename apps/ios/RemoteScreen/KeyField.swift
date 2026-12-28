@@ -6,6 +6,14 @@ final class KeyField: UITextView, UITextViewDelegate {
     weak var session: RemoteSession?
     var onMarked: ((String) -> Void)?    // what is being composed: shown by the screen (the field is not seen)
     private let bar = KeyBar()
+    /// Only a real keyboard types in it: nothing of a keyboard on the glass.
+    var barless = false {
+        didSet {
+            guard barless != oldValue else { return }
+            inputAccessoryView = barless ? nil : bar
+            if isFirstResponder { reloadInputViews() }
+        }
+    }
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 1, height: 1), textContainer: nil)
@@ -21,6 +29,8 @@ final class KeyField: UITextView, UITextViewDelegate {
         keyboardAppearance = .dark       // (the screen is black around the picture, whatever the phone's looks)
         bar.overrideUserInterfaceStyle = .dark
         inputAccessoryView = bar
+        inputAssistantItem.leadingBarButtonGroups = []       // (a tablet's row of undo and paste)
+        inputAssistantItem.trailingBarButtonGroups = []
         isAccessibilityElement = false
         bar.tap = { [weak self] k in
             guard let s = self?.session else { return }
@@ -43,19 +53,26 @@ final class KeyField: UITextView, UITextViewDelegate {
         if hasText { super.deleteBackward() } else { session?.tapKey(0x2a) }
     }
 
-    // a real keyboard: its keys as they are (unless an input method is composing here)
-    override func pressesBegan(_ p: Set<UIPress>, with e: UIPressesEvent?) { if markedTextRange != nil || !HardKeys.send(p, true, session) { super.pressesBegan(p, with: e) } }
-    override func pressesEnded(_ p: Set<UIPress>, with e: UIPressesEvent?) { if !HardKeys.send(p, false, session) { super.pressesEnded(p, with: e) } }
-    override func pressesCancelled(_ p: Set<UIPress>, with e: UIPressesEvent?) { if !HardKeys.send(p, false, session) { super.pressesCancelled(p, with: e) } }
+    /// A tablet's keyboard has a key that puts it away: then it is not wanted any more.
+    func textViewDidEndEditing(_ v: UITextView) {
+        DispatchQueue.main.async { [weak self] in if let s = self?.session, s.keyboard, self?.isFirstResponder == false { s.keyboard = false } }
+    }
+    override func canPerformAction(_ a: Selector, withSender s: Any?) -> Bool { false }     // (⌘V and the others are the other computer's)
+
+    // a real keyboard: its keys as they are, but for what this device's input method is to have (the engine says which)
+    private var composing: Bool { markedTextRange != nil }
+    override func pressesBegan(_ p: Set<UIPress>, with e: UIPressesEvent?) { if !HardKeys.send(p, true, session, composing) { super.pressesBegan(p, with: e) } }
+    override func pressesEnded(_ p: Set<UIPress>, with e: UIPressesEvent?) { if !HardKeys.send(p, false, session, composing) { super.pressesEnded(p, with: e) } }
+    override func pressesCancelled(_ p: Set<UIPress>, with e: UIPressesEvent?) { if !HardKeys.send(p, false, session, composing) { super.pressesCancelled(p, with: e) } }
 }
 
 enum HardKeys {
-    /// UIKit names a key by its HID usage, as the wire does. False: none of these is a key.
-    @MainActor static func send(_ p: Set<UIPress>, _ down: Bool, _ s: RemoteSession?) -> Bool {
+    /// UIKit names a key by its HID usage, as the wire does. False: the system is to have them (none is a key, or the input
+    /// method's).
+    @MainActor static func send(_ p: Set<UIPress>, _ down: Bool, _ s: RemoteSession?, _ composing: Bool = false) -> Bool {
         var any = false
         for k in p.compactMap({ $0.key }) where k.keyCode.rawValue > 0 && k.keyCode.rawValue < 256 {
-            s?.key(UInt16(k.keyCode.rawValue), down)
-            any = true
+            if s?.key(UInt16(k.keyCode.rawValue), down, composing: composing) != false { any = true }
         }
         return any
     }
@@ -97,6 +114,7 @@ public final class KeyBar: UIInputView {
         scroll.addSubview(row)
         let down = UIButton(type: .system)
         down.setImage(UIImage(systemName: "keyboard.chevron.compact.down"), for: .normal)
+        down.accessibilityIdentifier = "key-hide"
         down.addAction(UIAction { [weak self] _ in self?.hide?() }, for: .touchUpInside)
         for v in [scroll, down] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         row.translatesAutoresizingMaskIntoConstraints = false

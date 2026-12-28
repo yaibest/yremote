@@ -1,4 +1,5 @@
-// One computer: its picture with a menu over it, its files or its terminals in front, and what is said while there is none.
+// One computer: its picture, what works it around it (a phone held upright: a pad and a bar below; else over it), its files or
+// its terminals in front, and what is said while there is no picture.
 import Network
 import RemoteScreen
 import SwiftUI
@@ -18,7 +19,6 @@ struct RemotePage: View {
                 Notice(connection: connection, session: nil, leave: end)
             }
         }
-        .statusBarHidden(connection.tool == .picture)
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
@@ -41,6 +41,9 @@ private struct SessionPage: View {
     @State private var tool: Tool
     @State private var left: Date?
     @State private var figures = false
+    @State private var panel = false
+    @State private var turned = false
+    @ObservedObject private var habits = Habits.shared
     @State private var asking = false
     @State private var second = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     @State private var net = NetWatch()
@@ -56,33 +59,53 @@ private struct SessionPage: View {
         _tool = State(initialValue: c.tool)
     }
 
+    /// Taller than wide by so much: the picture above, what works it below. By the room there is, not by the device: windows
+    /// come in every size.
+    private static let upright: CGFloat = 1.2
+    private static let bar: CGFloat = 54
+
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            if session.picture {
-                RemoteScreen(session).ignoresSafeArea(.container, edges: .vertical).ignoresSafeArea(.keyboard).accessibilityHidden(tool != .picture)
-            }
-            if tool == .picture {
-                HStack(alignment: .top, spacing: 8) {
-                    if figures { Figures(meter: session.meter) }
-                    menu
+        GeometryReader { g in
+            let safe = g.safeAreaInsets, w = g.size.width + safe.leading + safe.trailing, h = g.size.height + safe.top + safe.bottom
+            let tall = h > w * Self.upright
+            let zone = min(max(h * 0.46, 320), 460, h * 0.56)     // (as high as a keyboard: that takes its place and the picture stays)
+            let pad = tall && !session.direct && session.acts
+            ZStack(alignment: .topTrailing) {
+                if session.picture {
+                    RemoteScreen(session, low: !tall ? 0 : pad ? zone : Self.bar + safe.bottom, fill: pad, front: tool == .picture && session.seen && session.state == .live)
+                        .ignoresSafeArea(.all, edges: tall ? .bottom : .vertical).accessibilityHidden(tool != .picture)     // (the keyboard's too: the view says itself what it covers)
                 }
-                .padding(2)
+                if tool == .picture, session.seen {
+                    if tall { below(pad: pad, room: zone - Self.bar - safe.bottom) } else { over }
+                }
+                switch tool {
+                case .files: FilesPage(files: files, session: session, name: connection.name) { back() }
+                case .terminal: TerminalPage(terms: tools.terminals, session: session, name: connection.name) { back() }
+                case .picture: EmptyView()
+                }
+                if session.state != .live || (tool == .picture && !session.seen) { Notice(connection: connection, session: session, leave: leave) }
             }
-            switch tool {
-            case .files: FilesPage(files: files, session: session, name: connection.name) { back() }
-            case .terminal: TerminalPage(terms: tools.terminals, session: session, name: connection.name) { back() }
-            case .picture: EmptyView()
-            }
-            if session.state != .live || (tool == .picture && !session.seen) { Notice(connection: connection, session: session, leave: leave) }
+            .animation(.snappy(duration: 0.2), value: panel)
+            .statusBarHidden(tool == .picture && !tall)
+            .persistentSystemOverlays(tool == .picture && !tall ? .hidden : .automatic)
+            .defersSystemGestures(on: tool == .picture && !tall ? .all : [])
         }
-        .persistentSystemOverlays(tool == .picture ? .hidden : .automatic)
-        .defersSystemGestures(on: tool == .picture ? .all : [])
+        .ignoresSafeArea(.keyboard, edges: tool == .picture ? .all : [])
+        .preferredColorScheme(tool == .picture ? .dark : nil)
         .onReceive(second) { _ in
             if figures || auto.on { session.measure() }
             auto.second(session)
         }
-        .onAppear { net.start { session.networkChanged() }; auto.start(session); if auto.on { figures = true } }
-        .onDisappear { net.stop(); release() }
+        .onAppear {
+            habits.give(session)
+            if connection.look { session.lookOnly = true }
+            net.start { session.networkChanged() }
+            auto.start(session)
+            if auto.on { figures = true }
+        }
+        .onDisappear { net.stop(); release(); if turned { Turn.to(.portrait) } }
+        .onChange(of: habits.values) { _, _ in habits.give(session) }
+        .onChange(of: session.seen) { _, s in if s, !session.direct { habits.padSeen += 1 } }
         .onChange(of: session.hostName) { _, _ in connection.live() }
         .onChange(of: session.state) { _, s in if s == .live { connection.live() } }
         .onChange(of: phase) { _, p in
@@ -107,6 +130,7 @@ private struct SessionPage: View {
     }
     private func show(_ t: Tool) {
         session.keyboard = false
+        panel = false
         tool = t
         session.cover(t != .picture)
     }
@@ -114,37 +138,47 @@ private struct SessionPage: View {
     private func back() { if session.picture { show(.picture) } else { end() } }
     private func end() { if files.busy { asking = true } else { leave() } }
 
-    private var menu: some View {
-        Menu {
-            Button(W.keyboard, systemImage: "keyboard") { session.keyboard.toggle() }
-            Button(session.direct ? W.touchPad : W.touchDirect, systemImage: session.direct ? "rectangle.and.hand.point.up.left" : "hand.tap") { session.direct.toggle() }
-            Button(W.whole, systemImage: "arrow.down.right.and.arrow.up.left") { session.zoom(1) }
-            Button(W.sendClip, systemImage: "doc.on.clipboard") { session.paste() }
-            if session.sas { Button(W.sas, systemImage: "command.square") { session.sendSAS() } }
-            Divider()
-            Button(W.openFiles, systemImage: "folder") { show(.files) }
-            Button(W.openTerm, systemImage: "terminal") { show(.terminal) }
-            Divider()
-            if session.displays > 1 {
-                ForEach(0..<session.displays, id: \.self) { i in
-                    Button(W.displayN("\(i + 1)"), systemImage: i == session.display ? "checkmark" : "display") { session.show(display: i) }
-                }
+    private func deeds(tall: Bool) -> Deeds {
+        Deeds(name: connection.name, tall: tall, turns: UIDevice.current.userInterfaceIdiom == .phone, figures: $figures,
+              turn: { panel = false; turned = true; Turn.to(tall ? .landscapeRight : .portrait) }, tool: show, end: end, close: { panel = false })
+    }
+
+    /// Held upright: the pad (or the panel in its place) and the bar, where the thumbs are.
+    private func below(pad: Bool, room: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            HStack { Spacer(minLength: 0); if figures { Figures(meter: session.meter) } }.padding(2)
+            Spacer(minLength: 0).allowsHitTesting(false)
+            if panel {
+                Panel(session: session, deeds: deeds(tall: true)).frame(maxWidth: 560).frame(height: room - 8).padding(.horizontal, 8).padding(.top, 8).transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if pad {
+                TouchPad(session, hints: habits.padSeen <= 3 ? [W.padHint, W.padHintTwo] : [], names: habits.keysTall ? [W.mouseLeft, W.mouseMiddle, W.mouseRight] : nil).frame(height: room)
             }
-            Picker(W.quality, systemImage: "slider.horizontal.3", selection: $session.quality) {
-                Text(W.qSmooth).tag(Int32(YR_Q_SMOOTH))
-                Text(W.qSharp).tag(Int32(YR_Q_SHARP))
-                Text(W.qOriginal).tag(Int32(YR_Q_ORIGINAL))
-            }
-            .pickerStyle(.menu)
-            Toggle(W.mute, systemImage: "speaker.slash", isOn: $session.muted)
-            Button(W.figures, systemImage: "chart.xyaxis.line") { figures.toggle() }
-            if session.state == .live, session.seen, !session.canControl { Text(W.viewOnly) }
-            Button(W.disconnect, systemImage: "xmark", role: .destructive) { end() }
-        } label: {
-            Image(systemName: "ellipsis").font(.headline).frame(width: 40, height: 32).foregroundStyle(.white).background(.black.opacity(0.45), in: .capsule)
-                .frame(width: 52, height: 44).contentShape(.rect)     // (the whole of it is the button: what misses it is a finger on the screen)
+            BottomBar(session: session, panel: $panel).frame(height: Self.bar)
         }
-        .accessibilityLabel(W.menu).accessibilityIdentifier("menu")
+    }
+
+    /// A wide one: over the picture, as little as can be.
+    private var over: some View {
+        ZStack(alignment: .topTrailing) {
+            if panel {
+                Color.clear.contentShape(.rect).onTapGesture { panel = false }.ignoresSafeArea().accessibilityHidden(true)
+                Panel(session: session, deeds: deeds(tall: false)).frame(width: 340).padding(8).transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
+                HStack(alignment: .top, spacing: 8) {
+                    if figures { Figures(meter: session.meter) }
+                    Button { panel = true } label: {
+                        Image(systemName: "ellipsis").font(.headline).frame(width: 40, height: 32).foregroundStyle(.white).background(.black.opacity(0.45), in: .capsule)
+                            .frame(width: 52, height: 44).contentShape(.rect)     // (the whole of it is the button: what misses it is a finger on the screen)
+                    }
+                    .buttonStyle(.plain).accessibilityLabel(W.menu).accessibilityIdentifier("menu")
+                }
+                .padding(2)
+            }
+            if habits.keysWide, !session.direct, session.acts, !session.keyboard {
+                MouseKeys(session, names: [W.mouseLeft, W.mouseMiddle, W.mouseRight]).frame(width: 220, height: 50).padding(10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
+        }
     }
 }
 

@@ -37,6 +37,14 @@ enum W {
     static func offlineTitle(_ name: String) -> String { s("offline-title", name) }
     static var offlineD: String { s("offline-d") }
     static var tryAnyway: String { s("try-anyway") }
+    static var enter: String { s("enter") }
+    static var more: String { s("more") }
+    static var number: String { s("number") }
+    static var address: String { s("address") }
+    static var system: String { s("system") }
+    static var last: String { s("last") }
+    static var pick: String { s("pick") }
+    static var pickD: String { s("pick-d") }
     static var target: String { s("target") }
     static var targetHint: String { s("target-hint") }
     static var targetBad: String { s("target-bad") }
@@ -125,7 +133,6 @@ enum W {
     static var qSmooth: String { s("q-smooth") }
     static var qSharp: String { s("q-sharp") }
     static var qOriginal: String { s("q-original") }
-    static var mute: String { s("mute") }
     static func displayN(_ n: String) -> String { s("display-n", n) }
     static var figures: String { s("figures") }
     static var sas: String { s("sas") }
@@ -133,6 +140,31 @@ enum W {
     static var picture: String { s("picture") }
     static var viewOnly: String { s("view-only") }
     static var menu: String { s("menu") }
+    static var allWindows: String { s("all-windows") }
+    static var showDesktop: String { s("show-desktop") }
+    static var rotate: String { s("rotate") }
+    static var sound: String { s("sound") }
+    static var lookOnly: String { s("look-only") }
+    static var larger: String { s("larger") }
+    static var touch: String { s("touch") }
+    static var speed: String { s("speed") }
+    static var mouseKeys: String { s("mouse-keys") }
+    static var mouseLeft: String { s("mouse-left") }
+    static var mouseMiddle: String { s("mouse-middle") }
+    static var mouseRight: String { s("mouse-right") }
+    static var padHint: String { s("pad-hint") }
+    static var padHintTwo: String { s("pad-hint-two") }
+    static var keyMap: String { s("key-map") }
+    static var kmAuto: String { s("km-auto") }
+    static var kmCtrlCmd: String { s("km-ctrl-cmd") }
+    static var kmAltCmd: String { s("km-alt-cmd") }
+    static var kmPhysical: String { s("km-physical") }
+    static var typing: String { s("typing") }
+    static var typingD: String { s("typing-d") }
+    static var resolution: String { s("resolution") }
+    static var resOwn: String { s("res-own") }
+    static func resFit(_ size: String) -> String { s("res-fit", size) }
+    static var display: String { s("display") }
     static var tasksGoing: String { s("tasks-going") }
     static var tasksGoingD: String { s("tasks-going-d") }
     static var files: String { s("files") }

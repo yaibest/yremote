@@ -7,7 +7,7 @@ struct ConnectSheet: View {
     @EnvironmentObject private var book: Book
     @EnvironmentObject private var router: Router
     @Environment(\.dismiss) private var dismiss
-    let tool: Tool
+    let tool: Tool, look: Bool
     @State var target: String
     @State private var secret = ""
     @State private var password = ""
@@ -61,7 +61,7 @@ struct ConnectSheet: View {
         if !number, s.isEmpty, Secrets.get(.key, t).isEmpty { focus = .secret; return }
         if number, s.isEmpty, !paired { focus = .secret; return }
         let c = Connection(book, target: t, name: book.computer(t)?.name ?? (number ? numberText(UInt64(t) ?? 0) : t), secret: s, password: password,
-                           rememberKey: remember && !number, rememberPassword: remember && !password.isEmpty, tool: tool)
+                           rememberKey: remember && !number, rememberPassword: remember && !password.isEmpty, tool: tool, look: look)
         // (fields that go away with something in them: the system offers to save it as a login, over the picture)
         focus = nil; secret = ""; password = ""
         DispatchQueue.main.async { router.go(c) }

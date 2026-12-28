@@ -7,7 +7,7 @@ import YRemoteEngine
 
 struct Computer: Identifiable, Hashable {
     var id: String { target }
-    let target: String, name: String, sub: String, group: Int, online: Int, saved: Bool, paired: Bool, last: Date?
+    let target: String, name: String, sub: String, group: Int, online: Int, os: Int, saved: Bool, paired: Bool, last: Date?
     var isNumber: Bool { yr_target_number(target) }
 }
 
@@ -67,7 +67,7 @@ func numberText(_ n: UInt64) -> String {
         var others = false
         let n = Int(yr_book_list(b, &room, Int32(room.count), &others))
         let list = room[..<n].map { e in
-            Computer(target: cText(e.target), name: cText(e.name), sub: cText(e.sub), group: Int(e.group), online: Int(e.online), saved: e.pinned,
+            Computer(target: cText(e.target), name: cText(e.name), sub: cText(e.sub), group: Int(e.group), online: Int(e.online), os: Int(e.os), saved: e.pinned,
                      paired: e.recent >= 0, last: e.last > 0 ? Date(timeIntervalSince1970: TimeInterval(e.last)) : nil)
         }
         if list != computers { computers = list }
@@ -113,7 +113,7 @@ func numberText(_ n: UInt64) -> String {
             }
         }
     }
-    func reached(_ target: String, name: String, path: Int32) { yr_book_reached(b, target, name, path); look() }
+    func reached(_ target: String, name: String, os: Int32, path: Int32) { yr_book_reached(b, target, name, os, path); look() }
 }
 
 /// The engine's threads ring it; the main thread hears it once, however often.

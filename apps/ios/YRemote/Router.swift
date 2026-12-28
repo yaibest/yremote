@@ -8,7 +8,7 @@ enum Tool: Hashable { case picture, files, terminal }
 
 /// One computer being gone to, and what was typed for it: kept until it ends, so that it can be tried again.
 @MainActor final class Connection: ObservableObject, Identifiable {
-    let target: String, tool: Tool
+    let target: String, tool: Tool, look: Bool       // (look: only watched, from the beginning)
     @Published private(set) var session: RemoteSession?
     @Published private(set) var error = ""
     @Published private(set) var wasLive = false
@@ -17,11 +17,12 @@ enum Tool: Hashable { case picture, files, terminal }
     private let book: Book, sound: Bool
 
     init(_ book: Book, target: String, name: String, secret: String = "", password: String = "", rememberKey: Bool = false, rememberPassword: Bool = false,
-         tool: Tool = .picture, sound: Bool = true) {
+         tool: Tool = .picture, look: Bool = false, sound: Bool = true) {
         self.book = book
         self.target = target
         self.name = name
         self.tool = tool
+        self.look = look
         self.sound = sound
         self.secret = secret.isEmpty && !yr_target_number(target) ? Secrets.get(.key, target) : secret
         self.password = password.isEmpty ? Secrets.get(.password, target) : password
@@ -54,14 +55,14 @@ enum Tool: Hashable { case picture, files, terminal }
         if rememberKey { Secrets.put(.key, target, secret) }
         if rememberPassword { Secrets.put(.password, target, password) }
         if yr_target_number(target) { secret = "" }        // (a code works once; the keys are pinned now)
-        book.reached(target, name: s.hostName, path: s.path)
+        book.reached(target, name: s.hostName, os: s.hostOS, path: s.path)
     }
     func end() { session?.close(); session = nil }
 }
 
 @MainActor final class Router: ObservableObject {
     enum Sheet: Identifiable {
-        case new(target: String, tool: Tool), scan, settings
+        case new(target: String, tool: Tool, look: Bool = false), scan, settings
         var id: Int { switch self { case .new: 0; case .scan: 1; case .settings: 2 } }
     }
     @Published var sheet: Sheet?
@@ -71,24 +72,25 @@ enum Tool: Hashable { case picture, files, terminal }
     @Published var linkAsk: Invite?                   // asked: a link wants a connection
     @Published var say = ""                           // a line to be read, with OK
     @Published private(set) var waiting: Invite?      // its platform's config is coming
-    private var offlineTool = Tool.picture
+    private var offlineTool = Tool.picture, offlineLook = false
 
     let book: Book
     init(_ b: Book) { book = b }
 
-    func open(_ c: Computer, _ tool: Tool = .picture, anyway: Bool = false) {
+    func open(_ c: Computer, _ tool: Tool = .picture, look: Bool = false, anyway: Bool = false) {
         if c.online == YR_ON_NO, !anyway {
             book.refresh()
             offlineTool = tool
+            offlineLook = look
             offline = c
             return
         }
         if c.isNumber, book.platform.id.isEmpty { say = W.platformNeed; sheet = .settings; return }
         // (a key only when it is remembered; the first time a code, afterwards none)
-        if c.isNumber ? !c.paired : Secrets.get(.key, c.target).isEmpty { sheet = .new(target: c.target, tool: tool); return }
-        go(Connection(book, target: c.target, name: c.name, tool: tool))
+        if c.isNumber ? !c.paired : Secrets.get(.key, c.target).isEmpty { sheet = .new(target: c.target, tool: tool, look: look); return }
+        go(Connection(book, target: c.target, name: c.name, tool: tool, look: look))
     }
-    func openAnyway() { if let c = offline { offline = nil; open(c, offlineTool, anyway: true) } }
+    func openAnyway() { if let c = offline { offline = nil; open(c, offlineTool, look: offlineLook, anyway: true) } }
 
     /// Scanned by the person, or a link they were asked about.
     func open(_ v: Invite) {
