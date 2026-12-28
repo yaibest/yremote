@@ -65,10 +65,10 @@ class AppTest {
         for ((k, v) in more) i.putExtra(k, v)
         ins.context.startActivity(i)
     }
-    /** Its files or its terminals, from the menu over the picture. */
+    /** Its files or its terminals, or to end it, from the panel. */
     private fun tool(name: String) {
         tap("menu", 20)
-        tapWord(name)
+        on(By.res("panel")) { it.wait(Until.findObject(By.text(say(name))), 5000)!!.click() }
     }
 
     @Before fun awake() { dev.wakeUp(); dev.executeShellCommand("wm dismiss-keyguard") }
@@ -106,7 +106,7 @@ class AppTest {
         sleep(3)
         shot("picture")
         tap("menu")
-        word("keyboard")
+        any("panel")
         shot("menu")
         tapWord("keyboard")
         any("key-esc")
@@ -153,6 +153,10 @@ class AppTest {
         tool("disconnect")
         any("computer-${arg("number")}")
         shot("home-after")
+        tap("more-${arg("number")}")
+        any("enter")
+        shot("computer")
+        tap("back")
         tap("computer-${arg("number")}")        // (paired: no code; the password was not kept: asked)
         type("ask-password", arg("password"))
         tapWord("remember")
@@ -160,7 +164,7 @@ class AppTest {
         repeat(2) {                             // (kept now: straight in the second time)
             tap("menu", 20)
             word("keyboard", 20)                // (only there once it may be controlled)
-            tapWord("disconnect")
+            on(By.res("disconnect")) { b -> b.click() }
             if (it == 0) tap("computer-${arg("number")}")
         }
         any("settings")
@@ -213,34 +217,46 @@ class AppTest {
 
     private fun direct() = launch("direct" to arg("direct"), "key" to arg("key"), "password" to arg("password"), "still" to "1", "seconds" to "600")
 
-    /** The back key over the picture is the phone's: the menu. */
+    /** The back key over the picture is the phone's: the panel, and it closes it. */
     @Test fun back() {
         direct()
         any("menu", 20)
         sleep(2)
         dev.pressKeyCode(KeyEvent.KEYCODE_BACK)
-        tapWord("disconnect")
+        any("panel")
+        dev.pressKeyCode(KeyEvent.KEYCODE_BACK)
+        check(dev.wait(Until.gone(By.res("panel")), 5000)) { "the panel stays" }
+        dev.pressKeyCode(KeyEvent.KEYCODE_BACK)
+        tap("disconnect")
         any("settings")
     }
 
     /** Fingers on the glass, all at once: down, a moment, up. */
-    private fun touch(vararg at: Pair<Float, Float>) {
+    private fun touch(vararg at: Pair<Float, Float>) = fingers(at.toList(), listOf())
+
+    /** The first of them down, then the others; along (each a move of the last one); up in the other order. */
+    private fun fingers(at: List<Pair<Float, Float>>, along: List<Pair<Float, Float>>) {
         val t = SystemClock.uptimeMillis()
-        fun send(action: Int, n: Int, ms: Long) {
+        val now = at.toMutableList()
+        fun send(action: Int, n: Int) {
             val p = Array(n) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
-            val c = Array(n) { MotionEvent.PointerCoords().apply { x = at[it].first; y = at[it].second; pressure = 1f; size = 1f } }
-            val e = MotionEvent.obtain(t, t + ms, action, n, p, c, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            val c = Array(n) { MotionEvent.PointerCoords().apply { x = now[it].first; y = now[it].second; pressure = 1f; size = 1f } }
+            val e = MotionEvent.obtain(t, SystemClock.uptimeMillis(), action, n, p, c, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
             ins.uiAutomation.injectInputEvent(e, true)
             e.recycle()
         }
-        send(MotionEvent.ACTION_DOWN, 1, 0)
-        for (i in 1 until at.size) send(MotionEvent.ACTION_POINTER_DOWN or (i shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), i + 1, 5)
+        send(MotionEvent.ACTION_DOWN, 1)
+        if (along.isNotEmpty()) Thread.sleep(300)
+        for (i in 1 until at.size) send(MotionEvent.ACTION_POINTER_DOWN or (i shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), i + 1)
+        for (m in along) { now[now.size - 1] = m; send(MotionEvent.ACTION_MOVE, now.size); Thread.sleep(16) }
         Thread.sleep(40)
-        for (i in at.size - 1 downTo 1) send(MotionEvent.ACTION_POINTER_UP or (i shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), i + 1, 45)
-        send(MotionEvent.ACTION_UP, 1, 50)
+        for (i in at.size - 1 downTo 1) send(MotionEvent.ACTION_POINTER_UP or (i shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), i + 1)
+        send(MotionEvent.ACTION_UP, 1)
     }
+    private fun middle(o: UiObject2) = o.visibleCenter.let { it.x.toFloat() to it.y.toFloat() }
 
-    /** The pointer, a click, a right click; the keyboard: letters, a word composed, the bar's keys; a real keyboard's. */
+    /** A phone held upright: the pad below the picture, its buttons (one held while another finger moves), only watching, turned
+     *  on its side; the keyboard: letters, a word composed, the bar's keys; a real keyboard's. */
     @Test fun fingersAndKeys() {
         dev.executeShellCommand("ime enable ${TestKeyboard.ID}")
         dev.executeShellCommand("ime set ${TestKeyboard.ID}")
@@ -248,16 +264,49 @@ class AppTest {
             direct()
             any("menu", 20)
             sleep(2)
+            shot("tall")
             val w = dev.displayWidth
             val h = dev.displayHeight
-            dev.swipe(w / 2, h / 2, w * 7 / 10, h * 11 / 20, 20)
+            val y = h * 0.7f
+            dev.swipe(w / 2, y.toInt(), w * 7 / 10, (h * 0.74f).toInt(), 20)
             sleep(1)
-            touch(w / 2f to h / 2f)
+            touch(w / 2f to y)
             sleep(1)
-            touch(w * 0.4f to h / 2f, w * 0.6f to h / 2f)
+            touch(w * 0.4f to y, w * 0.6f to y)
             sleep(1)
+            val left = middle(wait(By.desc(say("mouse_left"))))
+            fingers(listOf(left, w * 0.7f to y), List(20) { w * (0.7f - it * 0.015f) to y - it * 4 })
+            sleep(1)
+            on(By.desc(say("mouse_middle"))) { it.click() }
+            tap("bar-windows")
+            sleep(1)
+
             tap("menu")
-            tapWord("keyboard")
+            any("panel")
+            shot("panel")
+            tapWord("look_only")
+            tap("menu")
+            sleep(1)
+            check(dev.findObject(By.desc(say("mouse_left"))) == null)
+            touch(w / 2f to h * 0.3f)
+            touch(w / 2f to y)
+            dev.swipe(w / 2, (h * 0.3f).toInt(), w / 5, (h * 0.3f).toInt(), 20)
+            sleep(1)
+            shot("watching")
+            tap("menu")
+            tapWord("look_only")
+            tapWord("rotate")
+            sleep(3)
+            check(dev.displayWidth > dev.displayHeight) { "not on its side" }
+            shot("wide")
+            tap("menu")
+            word("keyboard")
+            shot("wide-panel")
+            tapWord("rotate")
+            sleep(3)
+            check(dev.displayWidth < dev.displayHeight) { "not upright" }
+
+            tap("bar-keyboard")
             any("key-ctrl")
             fun write(f: InputConnection.() -> Unit) {
                 for (i in 0 until 50) { if (TestKeyboard.now?.currentInputConnection != null) break; Thread.sleep(100) }
@@ -281,5 +330,64 @@ class AppTest {
             dev.executeShellCommand("input keyboard keyevent KEYCODE_F5")
             sleep(1)
         } finally { dev.executeShellCommand("ime reset") }
+    }
+
+    /** A mouse: there, a button down (now) or up, its wheel. */
+    private fun mouse(action: Int, x: Float, y: Float, buttons: Int = 0, wheel: Float = 0f, down: Long = SystemClock.uptimeMillis()) {
+        val p = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE })
+        val c = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = if (buttons != 0) 1f else 0f; size = 1f; setAxisValue(MotionEvent.AXIS_VSCROLL, wheel) })
+        val e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1, p, c, 0, buttons, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+        ins.uiAutomation.injectInputEvent(e, true)
+        e.recycle()
+    }
+    private fun click(x: Float, y: Float, button: Int, to: Pair<Float, Float>? = null) {
+        val t = SystemClock.uptimeMillis()
+        mouse(MotionEvent.ACTION_HOVER_MOVE, x, y)
+        mouse(MotionEvent.ACTION_DOWN, x, y, button, down = t)
+        if (to != null) for (i in 1..20) { mouse(MotionEvent.ACTION_MOVE, x + (to.first - x) * i / 20, y + (to.second - y) * i / 20, button, down = t); Thread.sleep(16) }
+        Thread.sleep(60)
+        mouse(MotionEvent.ACTION_UP, to?.first ?: x, to?.second ?: y, 0, down = t)
+    }
+
+    /** A tablet with a mouse, a keyboard and a trackpad: the script works the last two when it sees the pictures keys-1 and
+     *  keys-2. The list and a computer's page side by side. */
+    @Test fun tablet() {
+        direct()
+        any("menu", 20)
+        sleep(2)
+        val w = dev.displayWidth.toFloat()
+        val h = dev.displayHeight.toFloat()
+        mouse(MotionEvent.ACTION_HOVER_ENTER, w * 0.4f, h * 0.5f)
+        for (i in 0..10) { mouse(MotionEvent.ACTION_HOVER_MOVE, w * (0.4f + i * 0.01f), h * 0.5f); Thread.sleep(16) }
+        sleep(1)
+        shot("hover")
+        click(w * 0.5f, h * 0.5f, MotionEvent.BUTTON_PRIMARY)
+        sleep(1)
+        click(w * 0.6f, h * 0.5f, MotionEvent.BUTTON_SECONDARY)
+        sleep(1)
+        click(w * 0.3f, h * 0.4f, MotionEvent.BUTTON_PRIMARY, w * 0.6f to h * 0.6f)
+        sleep(1)
+        repeat(3) { mouse(MotionEvent.ACTION_SCROLL, w * 0.5f, h * 0.5f, wheel = -1f); Thread.sleep(80) }
+        sleep(1)
+        shot("keys-1")
+        sleep(12)
+        shot("larger")
+        tap("menu")
+        any("panel")
+        tapWord("whole")                                                  // (the trackpad's pinch made it larger)
+        shot("tablet-panel")
+        val n = any("panel").visibleBounds
+        click(n.left + 40f, n.top + 20f, MotionEvent.BUTTON_PRIMARY)      // (on the panel, between its buttons: not the computer's)
+        tap("typing")
+        dev.click((w * 0.1f).toInt(), (h * 0.5f).toInt())                // (beside it: it closes)
+        check(dev.wait(Until.gone(By.res("panel")), 5000)) { "the panel stays" }
+        sleep(1)
+        shot("keys-2")
+        sleep(4)
+        tap("menu")
+        tapWord("disconnect")
+        any("computer-${arg("direct")}")
+        any("enter")
+        shot("two")
     }
 }

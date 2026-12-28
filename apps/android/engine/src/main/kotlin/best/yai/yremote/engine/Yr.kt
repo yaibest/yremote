@@ -4,11 +4,15 @@ package best.yai.yremote.engine
 
 object Yr {
     const val PERM_CONTROL = 2
-    const val OS_MAC = 1                                        // (0: not said)
+    const val OS_MAC = 1; const val OS_WINDOWS = 2; const val OS_LINUX = 3          // (0: not said)
     const val TOUCH_PAD = 0; const val TOUCH_DIRECT = 1
     const val TP_DOWN = 0; const val TP_MOVE = 1; const val TP_UP = 2; const val TP_CANCEL = 3
     const val TS_KEYS = 3
     const val CK_ARROW = 1
+    const val BTN_LEFT = 1; const val BTN_RIGHT = 2; const val BTN_MIDDLE = 3; const val BTN_BACK = 4; const val BTN_FORWARD = 5
+    const val SPEED_MIN = 0.4f; const val SPEED_MAX = 3f        // (YR_TOUCH_SPEED_*)
+    const val KM_PHYSICAL = 0; const val KM_AUTO = 1; const val KM_CTRL_CMD = 2; const val KM_ALT_CMD = 3
+    const val PD_WINDOWS = 0; const val PD_DESKTOP = 1
     const val Q_SMOOTH = 0; const val Q_SHARP = 1; const val Q_ORIGINAL = 2
     const val ON_YES = 1; const val ON_NO = 2
     const val TARGET_BAD = 0; const val TARGET_NUMBER = 1

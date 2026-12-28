@@ -109,7 +109,7 @@ object Engine {
     external fun bookRename(target: ByteArray, note: ByteArray)
     external fun bookForget(target: ByteArray)
     external fun bookClear()
-    external fun bookReached(target: ByteArray, name: ByteArray, path: Int)
+    external fun bookReached(target: ByteArray, name: ByteArray, os: Int, path: Int)
     external fun target(typed: ByteArray): ByteArray
     external fun numberText(n: Long): ByteArray
     external fun invite(text: ByteArray): ByteArray?
@@ -128,10 +128,27 @@ object Engine {
     external fun show(h: Long, painter: Long, density: Float, at: FloatArray): Int
     external fun area(h: Long, w: Float, ht: Float, density: Float, cover: Float)
     external fun zoom(h: Long, z: Float)
+    external fun fill(h: Long, on: Boolean)
+    external fun speed(h: Long, s: Float)
+    external fun lookOnly(h: Long, on: Boolean)
     external fun touchMode(h: Long, mode: Int)
     external fun fingers(h: Long, what: Int, ids: IntArray, xy: FloatArray, n: Int, now: Double)
     external fun tick(h: Long, now: Double): Boolean
-    external fun key(h: Long, usage: Int, down: Boolean)
+    external fun button(h: Long, b: Int, down: Boolean)
+    external fun mouse(h: Long, x: Float, y: Float)
+    external fun mouseGone(h: Long)
+    external fun mouseButton(h: Long, b: Int, down: Boolean, x: Float, y: Float)
+    external fun wheel(h: Long, dx: Float, dy: Float, notches: Boolean)
+    external fun wheelRun(h: Long, vx: Float, vy: Float, now: Double)
+    external fun pinch(h: Long, factor: Float, x: Float, y: Float)
+    /** false: it is this device's input method's */
+    external fun key(h: Long, usage: Int, down: Boolean, composing: Boolean): Boolean
+    external fun keymap(h: Long, preset: Int)
+    external fun typing(h: Long, on: Boolean)
+    external fun desk(h: Long, what: Int)
+    /** width and height each: its own, the one now, the one that fits (0, 0 none), then all; null none told */
+    external fun modes(h: Long): IntArray?
+    external fun mode(h: Long, w: Int, ht: Int)
     external fun tapKey(h: Long, usage: Int)
     external fun mod(h: Long, usage: Int)
     external fun text(h: Long, text: ByteArray)

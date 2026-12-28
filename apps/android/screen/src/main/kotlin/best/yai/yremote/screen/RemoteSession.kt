@@ -29,6 +29,10 @@ data class RemoteFigures(
     val width: Int = 0, val height: Int = 0, val decoded: Long = 0, val failed: Long = 0,
 )
 
+data class RemoteSize(val w: Int, val h: Int)
+/** What the display over there can show: its own setting, what it shows now, the one that fits this screen best, all of them. */
+class RemoteSizes(val own: RemoteSize, val now: RemoteSize, val fit: RemoteSize?, val all: List<RemoteSize>)
+
 /** open: which computer and how is the caller's to say; it calls Engine.open with what it is given (its last: where a
  *  failure's words go) and gives back what that gave. Throws, with those words, when it could not begin. */
 class RemoteSession(
@@ -38,7 +42,8 @@ class RemoteSession(
     var state by mutableStateOf(RemoteState.CONNECTING); private set
     var why by mutableStateOf(""); private set
     var hostName by mutableStateOf(""); private set
-    var mac by mutableStateOf(true); private set                  // the other computer is one (or has not said)
+    var os by mutableIntStateOf(0); private set                   // Yr.OS_*, 0 not known yet
+    val mac get() = os <= Yr.OS_MAC                               // the other computer is one (or has not said)
     var displays by mutableIntStateOf(0); private set
     var display by mutableIntStateOf(0); private set
     var canControl by mutableStateOf(false); private set
@@ -47,16 +52,31 @@ class RemoteSession(
     var files by mutableStateOf(false); private set               // the tools granted, and the host has them
     var terminals by mutableStateOf(false); private set
     var sas by mutableStateOf(false); private set
+    var modes by mutableStateOf(false); private set               // the display can be given another resolution (sizes, size)
+    var zoomed by mutableStateOf(false); private set              // larger than whole here
     var picture by mutableStateOf(!toolsOnly); private set        // false: opened for the tools only, so far
     var figures by mutableStateOf(RemoteFigures()); private set
     var keyboard by mutableStateOf(false)
     private var directly by mutableStateOf(context.resources.configuration.smallestScreenWidthDp >= 600)
     private var quiet by mutableStateOf(false)
     private var how by mutableIntStateOf(Yr.Q_SHARP)
+    private var watched by mutableStateOf(false)
 
     var direct: Boolean
         get() = directly
         set(v) { directly = v; if (h != 0L) Engine.touchMode(h, if (v) Yr.TOUCH_DIRECT else Yr.TOUCH_PAD) }
+    /** Only watched: nothing is sent, the fingers move the picture here. */
+    var lookOnly: Boolean
+        get() = watched
+        set(v) { if (watched != v) { watched = v; if (h != 0L) { Engine.lookOnly(h, v); onNews?.invoke() } } }
+    /** What the fingers and keys do reaches the other computer. */
+    val acts get() = canControl && !watched
+    var speed = 1f                                                // the pad's pointer: Yr.SPEED_*
+        set(v) { field = v; if (h != 0L) Engine.speed(h, v) }
+    var keymap = Yr.KM_AUTO                                       // a real keyboard's: Yr.KM_*
+        set(v) { field = v; if (h != 0L) Engine.keymap(h, v) }
+    /** With a real keyboard: what types goes through this device's input method, and as text. */
+    var typing by mutableStateOf(false)
     var muted: Boolean
         get() = quiet
         set(v) { quiet = v; if (h != 0L) Engine.volume(h, if (v) 0f else 1f) }
@@ -123,7 +143,7 @@ class RemoteSession(
             state = RemoteState.entries.getOrElse(l.getInt("state")) { RemoteState.CLOSED }
             why = l.getString("why")
             hostName = l.getString("host")
-            mac = l.getInt("os") <= Yr.OS_MAC
+            os = l.getInt("os")
             displays = l.getInt("displays")
             display = l.getInt("display")
             canControl = l.getInt("grant") and Yr.PERM_CONTROL != 0
@@ -131,11 +151,14 @@ class RemoteSession(
             files = l.getBoolean("files")
             terminals = l.getBoolean("terms")
             sas = l.getBoolean("sas")
+            modes = l.getBoolean("modes")
         }
         Engine.events(h, sink ?: nobody)
         if (h != 0L && l?.getBoolean("tasks") == true) onTasks?.invoke()
         onNews?.invoke()
     }
+
+    internal fun zoomedTo(z: Float) { val on = z > 1.01f; if (zoomed != on) zoomed = on }
 
     internal fun pictureSize(wh: Int) {
         if (!seen) seen = true
@@ -165,7 +188,26 @@ class RemoteSession(
 
     fun text(s: String) { if (h != 0L) Engine.text(h, s.toByteArray()) }
     fun tapKey(usage: Int) { if (h != 0L) Engine.tapKey(h, usage) }
-    fun key(usage: Int, down: Boolean) { if (h != 0L) Engine.key(h, usage, down) }
+    /** A real keyboard's. False: it is this device's input method's. */
+    fun key(usage: Int, down: Boolean, composing: Boolean = false): Boolean {
+        if (h == 0L) return true
+        val took = Engine.key(h, usage, down, composing)
+        onNews?.invoke()                                          // (a key held is sent again by the frames)
+        return took
+    }
+    internal fun types(on: Boolean) { if (h != 0L) Engine.typing(h, on) }
+    /** A button on the screen (Yr.BTN_*), where the pointer is. */
+    fun button(b: Int, down: Boolean) { if (h != 0L) { Engine.button(h, b, down); onNews?.invoke() } }
+    /** Every window side by side, or the bare desktop. */
+    fun windows() { if (h != 0L) Engine.desk(h, Yr.PD_WINDOWS) }
+    fun desktop() { if (h != 0L) Engine.desk(h, Yr.PD_DESKTOP) }
+    fun sizes(): RemoteSizes? {
+        val v = (if (h != 0L) Engine.modes(h) else null) ?: return null
+        val l = List(v.size / 2) { RemoteSize(v[2 * it], v[2 * it + 1]) }
+        return RemoteSizes(l[0], l[1], l[2].takeIf { it.w > 0 }, l.drop(3))
+    }
+    /** null: the computer's own again. */
+    fun size(s: RemoteSize?) { if (h != 0L) Engine.mode(h, s?.w ?: 0, s?.h ?: 0) }
     fun mod(usage: Int) { if (h != 0L) Engine.mod(h, usage) }
     fun paste(context: Context) {
         val s = clips.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()

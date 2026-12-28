@@ -30,7 +30,7 @@ class Auto(i: Intent?) {
 
     fun start(s: RemoteSession) {
         if (!on || still) return
-        s.direct = false
+        habits.direct = false                            // (its own: App.start)
         main.post(object : Runnable {
             override fun run() {
                 if (s.h == 0L) return

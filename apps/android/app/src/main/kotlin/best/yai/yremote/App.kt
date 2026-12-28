@@ -9,6 +9,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.edit
 import java.io.File
 import java.util.UUID
 
@@ -25,6 +26,8 @@ lateinit var book: Book
     private set
 val router by lazy { Router() }
 var auto = Auto(null)
+    private set
+lateinit var habits: Habits
     private set
 
 /** A word of apps/locales (res/values/words.xml). */
@@ -57,6 +60,9 @@ class MainActivity : ComponentActivity() {
         fresh.deleteRecursively()
         book = Book(if (a?.hasExtra("fresh") == true) File(fresh, UUID.randomUUID().toString()) else File(noBackupFilesDir, "yremote"))
         auto = Auto(a)
+        val own = getSharedPreferences(if (a?.hasExtra("fresh") == true || auto.on) "habits-lab" else "habits", MODE_PRIVATE)
+        if (a?.hasExtra("fresh") == true) own.edit(commit = true) { clear() }
+        habits = Habits(own)
     }
     private companion object { var begun = false }
 }

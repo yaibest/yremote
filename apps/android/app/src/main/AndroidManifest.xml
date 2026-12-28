@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- (Android 16 QPR2: the search key and Alt+Tab of a real keyboard go to the computer looked at) -->
+    <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
     <!-- (the Download folder; from Android 11 on an app puts its files there without asking) -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" tools:ignore="ScopedStorage" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />

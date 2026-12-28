@@ -1,9 +1,10 @@
-// The screen: the picture, the pointer over it, the fingers and the keys. No rule here: the fingers go to the engine, which
-// says where the picture and the pointer are (libyremote viewer/touch.h).
+// The screen: the picture, the pointer over it, the fingers, a mouse and the keyboards. No rule here: what they do goes to
+// the engine, which says where the picture and the pointer are (libyremote viewer/touch.h).
 package best.yai.yremote.screen
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
@@ -12,12 +13,16 @@ import android.text.InputType
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.VelocityTracker
+import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -42,6 +47,18 @@ class ScreenView(context: Context, private val session: RemoteSession) : FrameLa
     private var idle = 0
     private var cover = 0f
     private var keyboard = false
+    private var front = false
+    private var fill = false
+    private var types = false          // a real keyboard's letters go through this device's input method
+    private var low = 0f               // the lower part something else is drawn over (dp)
+    private val glass = Glass(context)
+    private val mouseKeys = MouseKeysView(context, session)
+    private var held = 0               // the mouse's buttons (MotionEvent.BUTTON_*)
+    private var over = false           // it is over this view, nothing between
+    private var edge = Rect()
+    private var pad: VelocityTracker? = null      // two fingers on a trackpad
+    private var padX = 0f
+    private var padY = 0f
 
     init {
         setBackgroundColor(Color.BLACK)
@@ -57,11 +74,13 @@ class ScreenView(context: Context, private val session: RemoteSession) : FrameLa
         composing.background = GradientDrawable().apply { setColor(0xE6303236.toInt()); cornerRadius = 6 * density }
         composing.visibility = GONE
         addView(composing, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        addView(glass, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        mouseKeys.visibility = GONE
+        addView(mouseKeys)
         surface.holder.addCallback(this)
         session.painter = painter
         session.onNews = { draw(); wake() }
         session.onSign = { performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
-        requestFocus()                 // (a real keyboard's keys)
     }
 
     fun end() {
@@ -73,13 +92,33 @@ class ScreenView(context: Context, private val session: RemoteSession) : FrameLa
         Engine.painterFree(painter)
     }
 
-    /** Compose's news: the keyboard wanted or not, and what lies over the picture at the bottom (dp). */
-    fun follow(keys: Boolean, over: Float) {
-        if (cover != over) { cover = over; area() }
-        if (keyboard == keys) return
-        keyboard = keys
-        if (keys) { requestFocus(); post { ime() } } else { hide(); input.hideSoftInputFromWindow(windowToken, 0) }
+    /** Compose's news: the keyboard wanted or not, what lies over the picture at the bottom (dp; low: without the keyboard),
+     *  the picture as high as what is left, whether a real keyboard's keys are this view's. */
+    fun follow(keys: Boolean, over: Float, low: Float, fill: Boolean, front: Boolean) {
+        if (this.fill != fill && session.h != 0L) { this.fill = fill; Engine.fill(session.h, fill) }
+        if (cover != over || this.low != low) { cover = over; this.low = low; edges(); area() }
+        if (front && (!this.front || !hasFocus())) requestFocus()      // (again when another page was in front)
+        if (front && !this.front && !keys) input.hideSoftInputFromWindow(windowToken, 0)      // (that page's: a terminal's)
+        this.front = front
+        if (keyboard != keys) {
+            keyboard = keys
+            // (it had the focus before, and none to type into then: said again, or the input method writes to nothing of ours)
+            if (keys) { requestFocus(); input.restartInput(this); post { ime() } } else { hide(); input.hideSoftInputFromWindow(windowToken, 0) }
+        }
+        typing()
     }
+    fun keys(k: MouseKeys?) = mouseKeys.at(k)
+
+    private fun typing() {
+        val real = resources.configuration.keyboard == Configuration.KEYBOARD_QWERTY
+        val on = session.typing && real && session.acts && front
+        if (on == types) return
+        types = on
+        session.types(on)
+        hide()
+        input.restartInput(this)
+    }
+    override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); typing() }
     private fun ime() { if (keyboard && hasWindowFocus()) { requestFocus(); input.showSoftInput(this, 0) } }
     override fun onWindowFocusChanged(has: Boolean) {
         super.onWindowFocusChanged(has)
@@ -100,8 +139,16 @@ class ScreenView(context: Context, private val session: RemoteSession) : FrameLa
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
-        if (Build.VERSION.SDK_INT >= 29) systemGestureExclusionRects = listOf(Rect(0, 0, w, h))
+        edges()
         area()
+    }
+    /** The system's swipe from a side (back) would take a finger's way: not on the pad, or where there is none, not at all.
+     *  (It lets us have 200 dp of a side.) */
+    private fun edges() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val r = if (low == 0f) Rect(0, 0, width, height) else if (fill) Rect(0, (height - low * density).toInt(), width, height)
+            else Rect(0, (at[1] * density).toInt(), width, ((at[1] + at[3]) * density).toInt())
+        if (r != edge) { edge = r; systemGestureExclusionRects = listOf(r) }
     }
     private fun area() {
         if (session.h == 0L || width == 0) return
@@ -114,6 +161,8 @@ class ScreenView(context: Context, private val session: RemoteSession) : FrameLa
         if (session.h == 0L) return
         val size = Engine.show(session.h, painter, density, at)
         if (size != 0) session.pictureSize(size)
+        session.zoomedTo(at[6])
+        if (low > 0 && !fill) edges()
         pointer.visibility = if (session.seen && session.canControl) VISIBLE else GONE
         pointer.show(session.cursor)
         pointer.translationX = at[4] * density - pointer.middle
@@ -133,11 +182,25 @@ class ScreenView(context: Context, private val session: RemoteSession) : FrameLa
 
     // MARK: fingers
 
+    /** What takes the fingers: a view beside the mouse's buttons, so that the system gives each its own finger. */
     @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(e: MotionEvent): Boolean {
+    private inner class Glass(c: Context) : View(c) {
+        override fun onTouchEvent(e: MotionEvent) = if (mouse(e)) press(e) else fingers(e)
+        override fun onHoverEvent(e: MotionEvent) = mouse(e) && hover(e)
+        override fun onGenericMotionEvent(e: MotionEvent) = if (mouse(e)) press(e) else super.onGenericMotionEvent(e)
+        /** The computer's own pointer is where the mouse is: over the picture the phone's is not shown. */
+        override fun onResolvePointerIcon(e: MotionEvent, i: Int): PointerIcon? {
+            val x = e.x / density
+            val y = e.y / density
+            val on = over && pointer.visibility == VISIBLE && x >= at[0] && x < at[0] + at[2] && y >= at[1] && y < minOf(at[1] + at[3], height / density - cover)
+            return if (on) PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL) else super.onResolvePointerIcon(e, i)
+        }
+    }
+
+    private fun fingers(e: MotionEvent): Boolean {
         if (session.h == 0L) return false
         val what = when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { requestUnbufferedDispatch(e); Yr.TP_DOWN }     // (each move as it comes, not once a frame)
+            MotionEvent.ACTION_DOWN -> { glass.requestUnbufferedDispatch(e); Yr.TP_DOWN }     // (each move as it comes, not once a frame)
             MotionEvent.ACTION_POINTER_DOWN -> Yr.TP_DOWN
             MotionEvent.ACTION_MOVE -> Yr.TP_MOVE
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> Yr.TP_UP
@@ -158,29 +221,108 @@ class ScreenView(context: Context, private val session: RemoteSession) : FrameLa
         return true
     }
 
+    // MARK: a mouse, a trackpad
+
+    private fun mouse(e: MotionEvent) = e.isFromSource(InputDevice.SOURCE_MOUSE) && e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS
+
+    private fun hover(e: MotionEvent): Boolean {
+        if (session.h == 0L) return false
+        over = e.actionMasked != MotionEvent.ACTION_HOVER_EXIT
+        if (!over) Engine.mouseGone(session.h) else Engine.mouse(session.h, e.x / density, e.y / density)
+        draw()
+        wake()
+        return true
+    }
+
+    private fun press(e: MotionEvent): Boolean {
+        if (session.h == 0L) return false
+        val what = e.actionMasked
+        if (what == MotionEvent.ACTION_SCROLL) {     // (a wheel: + away from the person, + to the right)
+            Engine.wheel(session.h, -e.getAxisValue(MotionEvent.AXIS_HSCROLL), e.getAxisValue(MotionEvent.AXIS_VSCROLL), true)
+            wake()
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= 34 && gesture(e)) return true
+        val end = what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL
+        val x = e.x / density
+        val y = e.y / density
+        this.over = true
+        if (what == MotionEvent.ACTION_DOWN) glass.requestUnbufferedDispatch(e)
+        Engine.mouse(session.h, x, y)
+        // (one that says no button when it is pressed: the first)
+        val now = if (end) 0 else if (e.buttonState == 0 && (what == MotionEvent.ACTION_DOWN || what == MotionEvent.ACTION_MOVE)) MotionEvent.BUTTON_PRIMARY else e.buttonState
+        for ((m, b) in buttons) if (now and m != held and m) Engine.mouseButton(session.h, b, now and m != 0, x, y)
+        held = now
+        draw()
+        wake()
+        return true
+    }
+
+    /** What a trackpad's two fingers do, which the system gives as a finger that moves, or two that part. */
+    @androidx.annotation.RequiresApi(34)
+    private fun gesture(e: MotionEvent): Boolean {
+        val over = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
+        if (e.classification == MotionEvent.CLASSIFICATION_PINCH) {
+            var f = e.getAxisValue(MotionEvent.AXIS_GESTURE_PINCH_SCALE_FACTOR)
+            for (i in 0 until e.historySize) f *= e.getHistoricalAxisValue(MotionEvent.AXIS_GESTURE_PINCH_SCALE_FACTOR, i)
+            if (e.actionMasked == MotionEvent.ACTION_MOVE && f > 0) Engine.pinch(session.h, f, (e.x + e.getX(e.pointerCount - 1)) / 2 / density, (e.y + e.getY(e.pointerCount - 1)) / 2 / density)
+            draw()
+            wake()
+            return true
+        }
+        if (e.classification != MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE && pad == null) return false
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { pad?.recycle(); pad = VelocityTracker.obtain(); padX = e.x; padY = e.y }
+        val v = pad ?: return true
+        v.addMovement(e)
+        val dx = e.x - padX
+        val dy = e.y - padY
+        padX = e.x
+        padY = e.y
+        if (dx != 0f || dy != 0f) Engine.wheel(session.h, dx / density, dy / density, false)
+        if (over) {
+            v.computeCurrentVelocity(1000)
+            if (e.actionMasked == MotionEvent.ACTION_UP) Engine.wheelRun(session.h, v.xVelocity / density, v.yVelocity / density, e.eventTime / 1000.0)
+            v.recycle()
+            pad = null
+        }
+        wake()
+        return true
+    }
+
     // MARK: keys
+
+    /** A real keyboard's keys come here before an input method sees them: only what the engine leaves to it goes on. */
+    override fun onKeyPreIme(code: Int, e: KeyEvent): Boolean {
+        val usage = HardKeys.usage(e.keyCode)
+        if (soft(e) || usage == 0) return super.onKeyPreIme(code, e)
+        // (one held is sent again by the engine; the system's own repeats only for what is the input method's)
+        if (e.repeatCount == 0) taken[usage] = session.key(usage, e.action == KeyEvent.ACTION_DOWN, composing.visibility == VISIBLE)
+        return taken[usage]
+    }
+    private val taken = BooleanArray(256)
+    private fun soft(e: KeyEvent) = e.deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD || e.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0
 
     override fun onKeyDown(code: Int, e: KeyEvent) = key(e, true) || super.onKeyDown(code, e)
     override fun onKeyUp(code: Int, e: KeyEvent) = key(e, false) || super.onKeyUp(code, e)
 
     private fun key(e: KeyEvent, down: Boolean): Boolean {
-        val soft = e.deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD || e.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0
         val usage = HardKeys.usage(e.keyCode)
-        if (soft) {      // an input method's: what it means, not where it lies on a keyboard
+        if (soft(e)) {      // an input method's: what it means, not where it lies on a keyboard
             val c = e.unicodeChar
             if (c >= 0x20 && !e.isCtrlPressed && !e.isAltPressed) { if (down) session.text(String(Character.toChars(c))); return true }
             if (usage == 0) return false
             if (down && usage < 0xe0) session.tapKey(usage)
             return true
         }
-        if (usage == 0) return false
-        if (e.repeatCount == 0) session.key(usage, down)
+        if (usage == 0) return false     // (else the input method was to have it and did not take it: the letter it is)
+        val c = e.unicodeChar
+        if (down && c >= 0x20) session.text(String(Character.toChars(c)))
         return true
     }
 
-    override fun onCheckIsTextEditor() = keyboard
+    override fun onCheckIsTextEditor() = keyboard || types
     override fun onCreateInputConnection(o: EditorInfo): InputConnection? {
-        if (!keyboard) return null
+        if (!keyboard && !types) return null
         o.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         o.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_NONE
         o.initialSelStart = 0
@@ -218,4 +360,9 @@ class ScreenView(context: Context, private val session: RemoteSession) : FrameLa
         override fun performEditorAction(a: Int): Boolean { session.tapKey(0x28); return true }
     }
     private fun hide() { composing.visibility = GONE }
+
+    private companion object {
+        val buttons = listOf(MotionEvent.BUTTON_PRIMARY to Yr.BTN_LEFT, MotionEvent.BUTTON_SECONDARY to Yr.BTN_RIGHT, MotionEvent.BUTTON_TERTIARY to Yr.BTN_MIDDLE,
+            MotionEvent.BUTTON_BACK to Yr.BTN_BACK, MotionEvent.BUTTON_FORWARD to Yr.BTN_FORWARD)
+    }
 }

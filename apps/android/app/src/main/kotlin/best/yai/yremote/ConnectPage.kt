@@ -69,7 +69,7 @@ fun ConnectPage(p: Router.Page.New, back: () -> Unit) {
         // (a code is read out in groups)
         val s = if (number) secret.filter { !it.isWhitespace() } else secret.trim()
         if (s.isEmpty() && if (number) !paired else book.secrets.get(Secrets.Kind.KEY, t).isEmpty()) { second.requestFocus(); return }
-        router.go(Connection(t, book.computer(t)?.name ?: if (number) numberText(t.toLong()) else t, s, password, remember && !number, remember && password.isNotEmpty(), p.tool))
+        router.go(Connection(t, book.computer(t)?.name ?: if (number) numberText(t.toLong()) else t, s, password, remember && !number, remember && password.isNotEmpty(), p.tool, p.look))
     }
     Page(w(R.string.new_connection), back, { TextButton({ go() }, Modifier.testTag("connect"), enabled = target.isNotEmpty()) { Text(w(R.string.connect)) } }) { pad ->
         Column(Modifier.padding(pad).imePadding().fillMaxSize().verticalScroll(rememberScrollState()).widthIn(max = 640.dp)) {

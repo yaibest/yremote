@@ -11,6 +11,8 @@ MINE=
 SERIAL=${SERIAL:-emulator-5580}
 adb_() { "$SDK/platform-tools/adb" -s "$SERIAL" "$@"; }
 
+dev_size() { adb_ shell wm size "${1:-reset}"; adb_ shell wm density "$([ -n "${1:-}" ] && echo 160 || echo reset)"; }     # <w x h>, none: its own
+
 dev_start() {
     if ! adb_ get-state > /dev/null 2>&1; then
         [ "$SERIAL" = emulator-5580 ] || { echo "$SERIAL is not attached"; return 1; }
@@ -25,11 +27,12 @@ dev_start() {
     fi
     adb_ shell settings put secure immersive_mode_confirmations confirmed
     adb_ shell cmd uimode night "$([ -n "${DARK:-}" ] && echo yes || echo no)" > /dev/null
-    [ -z "${SIZE_DP:-}" ] || { adb_ shell wm size "$SIZE_DP"; adb_ shell wm density 160; }
+    # (what a run before this one put back may not have been written yet when its emulator was stopped)
+    if [ -n "${SIZE_DP:-}" ]; then dev_size "$SIZE_DP"; elif [ "$SERIAL" = emulator-5580 ]; then dev_size; fi
     [ "$SERIAL" != emulator-5580 ] || adb_ shell settings put secure show_ime_with_hard_keyboard 1
 }
 dev_stop() {
-    [ -z "${SIZE_DP:-}" ] || { adb_ shell wm size reset; adb_ shell wm density reset; }
+    [ -z "${SIZE_DP:-}" ] || dev_size
     [ -z "${DARK:-}" ] || adb_ shell cmd uimode night no > /dev/null
     [ -z "${WORDS:-}" ] || adb_ shell cmd locale set-app-locales best.yai.yremote --user 0 --locales "''" > /dev/null
     [ -z "$MINE" ] || adb_ emu kill > /dev/null 2>&1

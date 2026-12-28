@@ -19,7 +19,9 @@ class Live(val session: RemoteSession) {
 /** One computer being gone to, and what was typed for it: kept until it ends, so that it can be tried again. */
 class Connection(
     val target: String, name: String, secret: String = "", password: String = "", private val rememberKey: Boolean = false,
-    private var rememberPassword: Boolean = false, val tool: Tool = Tool.PICTURE, private val sound: Boolean = true,
+    private var rememberPassword: Boolean = false, val tool: Tool = Tool.PICTURE,
+    val look: Boolean = false,                        // only watched, from the beginning
+    private val sound: Boolean = true,
 ) {
     var live by mutableStateOf<Live?>(null); private set
     var error by mutableStateOf(""); private set
@@ -53,14 +55,14 @@ class Connection(
         if (rememberKey) book.secrets.put(Secrets.Kind.KEY, target, secret)
         if (rememberPassword) book.secrets.put(Secrets.Kind.PASSWORD, target, password)
         if (number) secret = ""            // (a code works once; the keys are pinned now)
-        book.reached(target, s.hostName, s.path)
+        book.reached(target, s.hostName, s.os, s.path)
     }
     fun end() { live?.close(); live = null }
 }
 
 class Router {
     sealed interface Page {
-        data class New(val target: String, val tool: Tool) : Page
+        data class New(val target: String, val tool: Tool, val look: Boolean = false) : Page
         data object Scan : Page
         data object Settings : Page
         data object Licenses : Page
@@ -72,21 +74,24 @@ class Router {
     var linkAsk by mutableStateOf<Invite?>(null)           // asked: a link wants a connection
     var say by mutableStateOf("")                          // a line to be read, with OK
     var waiting by mutableStateOf<Invite?>(null); private set      // its platform's config is coming
+    var chosen by mutableStateOf<String?>(null)            // a target: the one whose own page is shown
     private var offlineTool = Tool.PICTURE
+    private var offlineLook = false
 
-    fun open(c: Computer, tool: Tool = Tool.PICTURE, anyway: Boolean = false) {
+    fun open(c: Computer, tool: Tool = Tool.PICTURE, look: Boolean = false, anyway: Boolean = false) {
         if (c.online == Yr.ON_NO && !anyway) {
             book.refresh()
             offlineTool = tool
+            offlineLook = look
             offline = c
             return
         }
         if (c.number && book.platform.id.isEmpty()) { say = w(R.string.platform_need); page = Page.Settings; return }
         // (a key only when it is remembered; the first time a code, afterwards none)
-        if (if (c.number) !c.paired else book.secrets.get(Secrets.Kind.KEY, c.target).isEmpty()) { page = Page.New(c.target, tool); return }
-        go(Connection(c.target, c.name, tool = tool))
+        if (if (c.number) !c.paired else book.secrets.get(Secrets.Kind.KEY, c.target).isEmpty()) { page = Page.New(c.target, tool, look); return }
+        go(Connection(c.target, c.name, tool = tool, look = look))
     }
-    fun openAnyway() { offline?.let { offline = null; open(it, offlineTool, anyway = true) } }
+    fun openAnyway() { offline?.let { offline = null; open(it, offlineTool, offlineLook, anyway = true) } }
 
     /** Scanned by the person, or a link they were asked about. */
     fun open(v: Invite) {

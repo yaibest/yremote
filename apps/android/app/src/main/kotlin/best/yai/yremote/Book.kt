@@ -17,7 +17,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
-data class Computer(val target: String, val name: String, val sub: String, val group: Int, val online: Int, val saved: Boolean, val paired: Boolean,
+data class Computer(val target: String, val name: String, val sub: String, val group: Int, val online: Int, val os: Int, val saved: Boolean, val paired: Boolean,
                     val last: Long, val number: Boolean)
 data class Platform(val id: String = "", val name: String = "", val address: String = "", val busy: Boolean = false, val why: Int = 0, val text: String = "")
 data class Account(val number: Long = 0, val login: String = "", val busy: Boolean = false, val linking: Boolean = false, val url: String = "",
@@ -56,7 +56,7 @@ class Book(dir: File) : Engine.Ear {
         val l = o(Engine.bookList())
         more = l.optBoolean("more")
         computers = l.getJSONArray("list").map {
-            Computer(it.getString("target"), it.getString("name"), it.getString("sub"), it.getInt("group"), it.getInt("online"), it.getBoolean("saved"),
+            Computer(it.getString("target"), it.getString("name"), it.getString("sub"), it.getInt("group"), it.getInt("online"), it.getInt("os"), it.getBoolean("saved"),
                 it.getBoolean("paired"), it.getLong("last"), it.getBoolean("number"))
         }
         val p = o(Engine.bookPlatform())
@@ -91,7 +91,7 @@ class Book(dir: File) : Engine.Ear {
         RemoteSession(app, sound, toolsOnly) { key, touch, snd, tools, why ->
             Engine.open(key, target.toByteArray(), secret.toByteArray(), password.toByteArray(), name.toByteArray(), touch, snd, tools, why)
         }
-    fun reached(target: String, name: String, path: Int) { Engine.bookReached(target.toByteArray(), name.toByteArray(), path); look() }
+    fun reached(target: String, name: String, os: Int, path: Int) { Engine.bookReached(target.toByteArray(), name.toByteArray(), os, path); look() }
 
     companion object {
         /** What was typed, as a target; null: not one. */

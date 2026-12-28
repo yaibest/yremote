@@ -1,53 +1,59 @@
-// One computer: its picture with a menu over it, its files or its terminals in front, and what is said while there is none.
+// One computer: its picture, what works it around it (a phone held upright: a pad and a bar below; else over it), its files or
+// its terminals in front, and what is said while there is no picture.
 package best.yai.yremote
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
+import android.view.OrientationEventListener
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.VolumeOff
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.HighQuality
-import androidx.compose.material.icons.outlined.Keyboard
-import androidx.compose.material.icons.outlined.KeyboardCommandKey
-import androidx.compose.material.icons.outlined.Mouse
-import androidx.compose.material.icons.outlined.QueryStats
-import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material.icons.outlined.TouchApp
-import androidx.compose.material.icons.outlined.ZoomOutMap
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -65,7 +71,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -78,47 +85,56 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import best.yai.yremote.engine.Yr
+import best.yai.yremote.screen.MouseKeys
 import best.yai.yremote.screen.RemoteScreen
 import best.yai.yremote.screen.RemoteSession
 import best.yai.yremote.screen.RemoteState
+import best.yai.yremote.screen.TouchPad
 import kotlinx.coroutines.delay
 import java.util.Locale
 
+/** Taller than wide by so much: the picture above, what works it below. By the room there is, not by the device: windows
+ *  come in every size. */
+private const val UPRIGHT = 1.2f
+private const val BAR = 56f
+
 @Composable
-fun RemotePage(c: Connection) {
+fun RemotePage(c: Connection) = BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
     val view = LocalView.current
     val window = LocalActivity.current?.window
-    val full = c.shown == Tool.PICTURE
+    val tall = maxHeight > maxWidth * UPRIGHT
+    val full = c.shown == Tool.PICTURE && !tall
+    val dark = c.shown != Tool.FILES
     DisposableEffect(Unit) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
-    DisposableEffect(full, c.shown) {
+    DisposableEffect(full, dark) {
         val bars = window?.let { WindowCompat.getInsetsController(it, view) }
         val light = bars?.isAppearanceLightStatusBars ?: false
         bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (full) bars?.hide(WindowInsetsCompat.Type.systemBars())
-        if (c.shown == Tool.TERMINAL) { bars?.isAppearanceLightStatusBars = false; bars?.isAppearanceLightNavigationBars = false }
+        if (dark) { bars?.isAppearanceLightStatusBars = false; bars?.isAppearanceLightNavigationBars = false }
         onDispose {
             bars?.show(WindowInsetsCompat.Type.systemBars())
             bars?.isAppearanceLightStatusBars = light
             bars?.isAppearanceLightNavigationBars = light
         }
     }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        val l = c.live
-        if (l != null) key(l) { SessionPage(c, l) } else { BackHandler { router.leave() }; Notice(c, null) }
-    }
+    val l = c.live
+    if (l != null) key(l) { SessionPage(c, l, tall, maxWidth.value, maxHeight.value) } else { BackHandler { router.leave() }; Notice(c, null) }
 }
 
 @Composable
-private fun BoxScope.SessionPage(c: Connection, l: Live) {
+private fun BoxScope.SessionPage(c: Connection, l: Live, tall: Boolean, w: Float, h: Float) {
     val s = l.session
+    val activity = LocalActivity.current
+    val turn = remember { activity?.let { Turn(it) } }
     var figures by remember { mutableStateOf(auto.on) }
     var asking by remember { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
+    var panel by remember { mutableStateOf(false) }
     var left by remember { mutableLongStateOf(0L) }
 
     fun show(t: Tool) {
         s.keyboard = false
+        panel = false
         c.shown = t
         s.cover(t != Tool.PICTURE)
     }
@@ -128,25 +144,59 @@ private fun BoxScope.SessionPage(c: Connection, l: Live) {
 
     LaunchedEffect(s.hostName, s.state) { if (s.state == RemoteState.LIVE) c.reached() }
     LaunchedEffect(figures) { while (figures || auto.on) { delay(1000); s.measure(); auto.second(s) } }
-    DisposableEffect(Unit) { auto.start(s); val end = watchNetwork { s.networkChanged() }; onDispose { end() } }
+    LaunchedEffect(habits.direct, habits.speed, habits.keymap, habits.typing) { habits.give(s) }
+    LaunchedEffect(s.seen) { if (s.seen && !s.direct) habits.padSeen++ }
+    DisposableEffect(Unit) {
+        if (c.look) s.lookOnly = true
+        auto.start(s)
+        val end = watchNetwork { s.networkChanged() }
+        onDispose { end(); turn?.end() }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { left = SystemClock.elapsedRealtime(); s.away() }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { if (left != 0L) { s.back((SystemClock.elapsedRealtime() - left) / 1000.0); left = 0 } }
 
-    if (s.picture) RemoteScreen(s, Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)))
-    when (c.shown) {
-        Tool.PICTURE -> {
-            BackHandler { menu = true }
-            Row(Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.displayCutout).padding(2.dp), Arrangement.spacedBy(8.dp)) {
+    val picture = c.shown == Tool.PICTURE && s.seen
+    val edge = WindowInsets.navigationBars.getBottom(LocalDensity.current) / LocalDensity.current.density
+    val zone = minOf(maxOf(h * 0.46f, 320f), 460f, h * 0.56f)     // (as high as a keyboard: that takes its place and the picture stays)
+    val pad = tall && !s.direct && s.acts
+    val names = listOf(w(R.string.mouse_left), w(R.string.mouse_middle), w(R.string.mouse_right))
+    val keys = when {
+        !picture || panel || s.keyboard || s.direct || !s.acts -> null
+        tall -> if (habits.keysTall) MouseKeys(names, (w - minOf(w - 20, 540f)) / 2, BAR + edge, minOf(w - 20, 540f)) else null
+        else -> if (habits.keysWide) MouseKeys(names, 10f, 10f, 220f) else null
+    }
+    KeysToo(picture && s.state == RemoteState.LIVE && s.acts)
+    if (s.picture) RemoteScreen(s, Modifier.fillMaxSize().windowInsetsPadding(if (tall) WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top) else WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+        low = if (!tall) 0f else if (pad) zone else BAR + edge, fill = pad, front = picture && s.state == RemoteState.LIVE, keys = keys)
+    val deeds = Deeds(c.name, tall, figures, { figures = !figures }, turn?.takeIf { it.can }?.let { t -> { panel = false; t.to(wide = tall) } }, ::show, ::end) { panel = false }
+    if (picture) {
+        BackHandler { panel = !panel }
+        if (tall) {
+            Column(Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout)).padding(2.dp)) { if (figures) Figures(s) }
+            // (the phone's keyboard and its bar take this place)
+            if (!s.keyboard) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars), horizontalAlignment = Alignment.CenterHorizontally) {
+                val room = (zone - BAR - edge).dp
+                Box(Modifier.fillMaxWidth().height(room), Alignment.BottomCenter) {
+                    if (pad && !panel) TouchPad(if (habits.padSeen <= 3) listOf(w(R.string.pad_hint), w(R.string.pad_hint_two)) else listOf(),
+                        Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = if (habits.keysTall) 58.dp else 0.dp))
+                    Slid(panel, slideInVertically { it / 3 }, slideOutVertically { it / 3 }) { Panel(s, deeds, Modifier.widthIn(max = 560.dp).fillMaxSize().padding(start = 8.dp, end = 8.dp, top = 8.dp)) }
+                }
+                BottomBar(s, panel, { panel = it }, Modifier.height(BAR.dp))
+            }
+        } else Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) {
+            if (panel) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { panel = false } })
+            else Row(Modifier.align(Alignment.TopEnd).padding(2.dp), Arrangement.spacedBy(8.dp)) {
                 if (figures) Figures(s)
-                Box {
-                    // (the whole of it is the button: what misses it is a finger on the screen)
-                    Box(Modifier.size(56.dp, 48.dp).clickable { menu = true }.testTag("menu"), Alignment.Center) {
-                        Box(Modifier.size(42.dp, 32.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape), Alignment.Center) { Icon(Icons.Filled.MoreHoriz, w(R.string.menu), tint = Color.White) }
-                    }
-                    Menu(menu, s, { menu = false }, { figures = !figures }, ::show, ::end)
+                // (the whole of it is the button: what misses it is a finger on the screen)
+                Box(Modifier.size(56.dp, 48.dp).clickable { panel = true }.testTag("menu"), Alignment.Center) {
+                    Box(Modifier.size(42.dp, 32.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape), Alignment.Center) { Icon(Icons.Filled.MoreHoriz, w(R.string.menu), tint = Color.White) }
                 }
             }
+            Slid(panel, slideInHorizontally { it / 3 }, slideOutHorizontally { it / 3 }, Modifier.align(Alignment.TopEnd)) { Panel(s, deeds, Modifier.width(356.dp).padding(8.dp)) }
         }
+    }
+    when (c.shown) {
+        Tool.PICTURE -> {}
         Tool.FILES -> FilesPage(l.files, s, c.name, ::back)
         Tool.TERMINAL -> TerminalPage(l.terminals, s, c.name, ::back)
     }
@@ -155,32 +205,37 @@ private fun BoxScope.SessionPage(c: Connection, l: Live) {
 }
 
 @Composable
-private fun Menu(open: Boolean, s: RemoteSession, close: () -> Unit, figures: () -> Unit, show: (Tool) -> Unit, end: () -> Unit) {
-    var quality by remember(open) { mutableStateOf(false) }
-    val activity = LocalActivity.current
-    DropdownMenu(open, close) {
-        @Composable fun item(text: String, icon: ImageVector?, tag: String = "", bad: Boolean = false, on: Boolean = false, tap: () -> Unit) = Item(text, icon, tag, bad = bad, on = on) { close(); tap() }
-        if (quality) {
-            for ((q, t) in listOf(Yr.Q_SMOOTH to R.string.q_smooth, Yr.Q_SHARP to R.string.q_sharp, Yr.Q_ORIGINAL to R.string.q_original))
-                item(w(t), if (s.quality == q) Icons.Filled.Check else null, on = true) { s.quality = q }
-            return@DropdownMenu
-        }
-        item(w(R.string.keyboard), Icons.Outlined.Keyboard, "menu-keyboard") { s.keyboard = !s.keyboard }
-        item(w(if (s.direct) R.string.touch_pad else R.string.touch_direct), if (s.direct) Icons.Outlined.Mouse else Icons.Outlined.TouchApp) { s.direct = !s.direct }
-        item(w(R.string.whole), Icons.Outlined.ZoomOutMap) { s.zoom(1f) }
-        item(w(R.string.send_clip), Icons.Outlined.ContentPaste) { activity?.let { s.paste(it) } }
-        if (s.sas) item(w(R.string.sas), Icons.Outlined.KeyboardCommandKey) { s.sendSAS() }
-        HorizontalDivider()
-        item(w(R.string.open_files), Icons.Outlined.Folder, "menu-files") { show(Tool.FILES) }
-        item(w(R.string.open_term), Icons.Outlined.Terminal, "menu-terminal") { show(Tool.TERMINAL) }
-        HorizontalDivider()
-        if (s.displays > 1) for (i in 0 until s.displays) item(w(R.string.display_n, "${i + 1}"), if (i == s.display) Icons.Filled.Check else Icons.Outlined.DesktopWindows, on = i == s.display) { s.showDisplay(i) }
-        Item(w(R.string.quality), Icons.Outlined.HighQuality) { quality = true }
-        item(w(R.string.mute), if (s.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp, on = s.muted) { s.muted = !s.muted }
-        item(w(R.string.figures), Icons.Outlined.QueryStats, tap = figures)
-        if (s.state == RemoteState.LIVE && s.seen && !s.canControl) Note(w(R.string.view_only))
-        item(w(R.string.disconnect), Icons.Filled.Close, "menu-disconnect", bad = true, tap = end)
+private fun Slid(on: Boolean, enter: EnterTransition, exit: ExitTransition, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
+    AnimatedVisibility(on, modifier, enter + fadeIn(), exit + fadeOut()) { content() }
+
+/** A real keyboard's keys that are else the system's (the search key, Alt+Tab) are the other computer's while its picture is
+ *  in front. (Android 16 QPR2 on; Esc held gives them back) */
+@Composable
+private fun KeysToo(on: Boolean) {
+    val window = LocalActivity.current?.window ?: return
+    if (Build.VERSION.SDK_INT >= 36 && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) DisposableEffect(on) {
+        window.attributes = window.attributes.apply { setKeyboardCaptureEnabled(on) }
+        onDispose { if (on) window.attributes = window.attributes.apply { setKeyboardCaptureEnabled(false) } }
     }
+}
+
+/** Turns the phone's picture without the phone (its lock on turning does not matter then). Where the lock is off the phone
+ *  has its say again once it is held that way. */
+private class Turn(private val a: Activity) : OrientationEventListener(a) {
+    private var wide = false
+    val can = a.resources.configuration.smallestScreenWidthDp < 600      // (a larger one: the system does not listen)
+    fun to(wide: Boolean) {
+        this.wide = wide
+        a.requestedOrientation = if (wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        if (Settings.System.getInt(a.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1) enable()
+    }
+    override fun onOrientationChanged(deg: Int) {
+        if (deg == ORIENTATION_UNKNOWN) return
+        val side = deg in 60..120 || deg in 240..300
+        val up = deg !in 30..330 || deg in 150..210
+        if (if (wide) side else up) end()
+    }
+    fun end() { disable(); a.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
 }
 
 @Composable

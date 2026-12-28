@@ -177,7 +177,7 @@ F(jbyteArray, bookList)(JNIEnv *e, jclass k) {
     yyjson_mut_val *a = yyjson_mut_obj_add_arr(d, root, "list");
     for (int i = 0; i < n; i++) {
         yyjson_mut_val *o = yyjson_mut_arr_add_obj(d, a);
-        S("target", l[i].target); S("name", l[i].name); S("sub", l[i].sub);
+        S("target", l[i].target); S("name", l[i].name); S("sub", l[i].sub); I("os", l[i].os);
         I("group", l[i].group); I("online", l[i].online); B("saved", l[i].pinned); B("paired", l[i].recent >= 0); I("last", l[i].last);
         B("number", yr_target_number(l[i].target));
     }
@@ -237,9 +237,9 @@ F(void, bookRename)(JNIEnv *e, jclass k, jbyteArray target, jbyteArray note) {
 }
 F(void, bookForget)(JNIEnv *e, jclass k, jbyteArray target) { char *t = str(e, target); yr_book_forget(book, t); free(t); }
 F(void, bookClear)(JNIEnv *e, jclass k) { yr_book_clear(book); }
-F(void, bookReached)(JNIEnv *e, jclass k, jbyteArray target, jbyteArray name, jint path) {
+F(void, bookReached)(JNIEnv *e, jclass k, jbyteArray target, jbyteArray name, jint os, jint path) {
     char *t = str(e, target), *n = str(e, name);
-    yr_book_reached(book, t, n, path);
+    yr_book_reached(book, t, n, os, path);
     free(t);
     free(n);
 }
@@ -299,7 +299,7 @@ F(jbyteArray, look)(JNIEnv *e, jclass k, jlong h) {
     yyjson_mut_val *o;
     yyjson_mut_doc *d = obj(&o);
     I("state", l.state); S("why", l.why); S("host", l.host_name); I("grant", l.grant); I("os", l.host_os); I("cursor", l.cursor);
-    I("displays", l.ndisplays); I("display", l.display); I("mods", l.mods); B("files", l.files); B("terms", l.terms); B("tasks", l.tasks); B("sas", l.sas);
+    I("displays", l.ndisplays); I("display", l.display); I("mods", l.mods); B("files", l.files); B("terms", l.terms); B("tasks", l.tasks); B("sas", l.sas); B("modes", l.modes);
     return json(e, d);
 }
 
@@ -395,6 +395,9 @@ F(jint, show)(JNIEnv *e, jclass k, jlong h, jlong pa, jfloat density, jfloatArra
 }
 F(void, area)(JNIEnv *e, jclass k, jlong h, jfloat w, jfloat ht, jfloat density, jfloat cover) { yr_phone_area(PH(h)->p, w, ht, density, cover); }
 F(void, zoom)(JNIEnv *e, jclass k, jlong h, jfloat z) { yr_phone_zoom(PH(h)->p, z); }
+F(void, fill)(JNIEnv *e, jclass k, jlong h, jboolean on) { yr_phone_fill(PH(h)->p, on); }
+F(void, speed)(JNIEnv *e, jclass k, jlong h, jfloat s) { yr_phone_speed(PH(h)->p, s); }
+F(void, lookOnly)(JNIEnv *e, jclass k, jlong h, jboolean on) { yr_phone_look_only(PH(h)->p, on); }
 F(void, touchMode)(JNIEnv *e, jclass k, jlong h, jint mode) { yr_phone_touch_mode(PH(h)->p, mode); }
 F(void, fingers)(JNIEnv *e, jclass k, jlong h, jint what, jintArray ids, jfloatArray xy, jint n, jdouble now) {
     yr_finger f[16];
@@ -407,7 +410,30 @@ F(void, fingers)(JNIEnv *e, jclass k, jlong h, jint what, jintArray ids, jfloatA
     yr_phone_fingers(PH(h)->p, what, f, n, now);
 }
 F(jboolean, tick)(JNIEnv *e, jclass k, jlong h, jdouble now) { return yr_phone_tick(PH(h)->p, now); }
-F(void, key)(JNIEnv *e, jclass k, jlong h, jint usage, jboolean down) { yr_phone_key(PH(h)->p, (uint16_t)usage, down); }
+F(void, button)(JNIEnv *e, jclass k, jlong h, jint b, jboolean down) { yr_phone_button(PH(h)->p, b, down); }
+F(void, mouse)(JNIEnv *e, jclass k, jlong h, jfloat x, jfloat y) { yr_phone_mouse(PH(h)->p, x, y); }
+F(void, mouseGone)(JNIEnv *e, jclass k, jlong h) { yr_phone_mouse_gone(PH(h)->p); }
+F(void, mouseButton)(JNIEnv *e, jclass k, jlong h, jint b, jboolean down, jfloat x, jfloat y) { yr_phone_mouse_button(PH(h)->p, b, down, x, y); }
+F(void, wheel)(JNIEnv *e, jclass k, jlong h, jfloat dx, jfloat dy, jboolean notches) { yr_phone_wheel(PH(h)->p, dx, dy, notches); }
+F(void, wheelRun)(JNIEnv *e, jclass k, jlong h, jfloat vx, jfloat vy, jdouble now) { yr_phone_wheel_run(PH(h)->p, vx, vy, now); }
+F(void, pinch)(JNIEnv *e, jclass k, jlong h, jfloat factor, jfloat x, jfloat y) { yr_phone_pinch(PH(h)->p, factor, x, y); }
+F(jboolean, key)(JNIEnv *e, jclass k, jlong h, jint usage, jboolean down, jboolean composing) { return yr_phone_key(PH(h)->p, (uint16_t)usage, down, composing); }
+F(void, keymap)(JNIEnv *e, jclass k, jlong h, jint preset) { yr_phone_keymap(PH(h)->p, preset); }
+F(void, typing)(JNIEnv *e, jclass k, jlong h, jboolean on) { yr_phone_typing(PH(h)->p, on); }
+F(void, desk)(JNIEnv *e, jclass k, jlong h, jint what) { yr_phone_desk(PH(h)->p, what); }
+/* the resolutions of the display shown, width and height each: its own, the one now, the one that fits (0, 0 none), then all; NULL none told */
+F(jintArray, modes)(JNIEnv *e, jclass k, jlong h) {
+    yr_dmodes d;
+    yr_dmode fit;
+    if (!yr_phone_modes(PH(h)->p, &d, &fit)) return NULL;
+    jint v[2 * (3 + YR_DMODES_MAX)] = { d.own.w, d.own.h, d.now.w, d.now.h, fit.w, fit.h };
+    int n = d.n < YR_DMODES_MAX ? d.n : YR_DMODES_MAX;
+    for (int i = 0; i < n; i++) { v[6 + 2 * i] = d.m[i].w; v[7 + 2 * i] = d.m[i].h; }
+    jintArray a = (*e)->NewIntArray(e, 6 + 2 * n);
+    if (a) (*e)->SetIntArrayRegion(e, a, 0, 6 + 2 * n, v);
+    return a;
+}
+F(void, mode)(JNIEnv *e, jclass k, jlong h, jint w, jint ht) { yr_phone_mode(PH(h)->p, (uint16_t)w, (uint16_t)ht); }
 F(void, tapKey)(JNIEnv *e, jclass k, jlong h, jint usage) { yr_phone_tap_key(PH(h)->p, (uint16_t)usage); }
 F(void, mod)(JNIEnv *e, jclass k, jlong h, jint usage) { yr_phone_mod(PH(h)->p, (uint16_t)usage); }
 F(void, text)(JNIEnv *e, jclass k, jlong h, jbyteArray text) { char *t = str(e, text); yr_phone_text(PH(h)->p, t); free(t); }
