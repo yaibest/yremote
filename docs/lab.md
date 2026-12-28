@@ -837,6 +837,7 @@ NVIDIA、AMD 没有机器量：照旧固定码率。日志里出现 `the encoder
 tools/build-phone.sh ios                              # 引擎 → build-phone/out/YRemoteEngine.xcframework
 (cd apps/ios && xcodegen generate)                    # 工程由 project.yml 生成
 tools/lab/phone-run.sh sim 15                         # 开着窗口的模拟器，经 127.0.0.1
+SIM=yremote-ui tools/lab/phone-run.sh sim 15          # 指定哪一台（同时开着几台时）；不开窗口也行
 tools/lab/phone-run.sh <设备号> 20                    # 真机：解锁，和电脑同一个网；设备号看 xcrun devicectl list devices
 NETEM="--delay 40 --loss 1 --rate 12" tools/lab/phone-run.sh sim 15
 AWAY="5 6" tools/lab/phone-run.sh sim 15              # 5 秒后离开 6 秒
@@ -853,6 +854,7 @@ tools/lab/phone-away.sh                               # 1 GB 传到一半切后�
 | 模拟器，单程 40 ms、丢 1 %、12 Mbit/s | 约 60 | 约 3 ms | 约 2 ms | 109–129 ms | 0 |
 | iPhone 16 Pro，Wi-Fi（RTT 7–18 ms） | 60 | 5–7 ms | 约 18 ms | 60–66 ms | 0 |
 
+- 第 15 批（触摸板、外接鼠标）前后各量一次，没有变化：本机输入到上屏 16.7 → 14.4–15.6 ms，单程 40 ms、丢 1 % 是 116–126 → 116–120 ms，都是 60 帧（2026-12-28）。
 - 模拟器拿不到真正上屏的时刻，记的是 GPU 画完，所以比真机小。
 - 真机另一次跑时 Wi-Fi 的 RTT 在 12–236 ms 之间跳，帧率掉到 15–39。
 - 真机上试过只用两张画布（`maximumDrawableCount = 2`）：解出到上屏变成 41 ms，更差；去掉浮在画面上的字：没差别。都没留。
