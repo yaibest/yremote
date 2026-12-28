@@ -48,6 +48,26 @@ jobs:
       - run: build/yremote_unit
       - run: build/yremote_app_unit
 
+  end-to-end:   # (what works, not how fast: a viewer and a host of the lab's on one machine)
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { submodules: true }
+      - run: cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release && cmake --build build-rel -j4 --target yremote-lab
+      - name: The lab's checks
+        run: |
+          bad=
+          for c in password grant reconnect revoke files tasks service user-host privacy; do
+            echo "::group::$c"
+            LAB_TMP=$RUNNER_TEMP/lab tools/lab/$c-check.sh build-rel && r=ok || { r=FAILED; bad="$bad $c"; }
+            echo "::endgroup::"; echo "$c $r"
+          done
+          [ -z "$bad" ] || { echo "::error::failed:$bad"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        if: failure()
+        with: { name: lab-logs, path: '${{ runner.temp }}/lab/**/*.log', retention-days: 7 }
+
   packages:
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     uses: ./.github/workflows/packages.yml
