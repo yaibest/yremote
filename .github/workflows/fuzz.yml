@@ -4,6 +4,8 @@ name: fuzz
 on:
   schedule:
     - cron: '23 18 * * *'
+  push:
+    paths: ['.github/workflows/fuzz.yml']
   workflow_dispatch:
     inputs:
       seconds: { description: Seconds a target, default: '90' }
