@@ -6,6 +6,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 third_party/libyremote/tools/check-deps.sh
 tools/check-secrets.sh
+tools/version.sh --check
 tools/gen-third-party-licenses.py --check
 tools/gen-i18n.sh --check   # (the text tables are what the .ftl files make)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON >/dev/null

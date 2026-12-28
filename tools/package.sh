@@ -13,12 +13,14 @@
 #   tools/package.sh win <folder with YRemote.exe> [--sign SHA1]
 #       dist/YRemote-<ver>-windows.zip. --sign: signtool with that certificate of the Windows machine's store (run
 #       there, or by `make package-win`, which builds on WIN_HOST over ssh).
-# The version is Info.plist's CFBundleShortVersionString (packaging/macos/Info.plist.in).
+# The version is Info.plist's CFBundleShortVersionString (tools/version.sh). YREMOTE_PKG_LABEL names the files instead
+# (0.2.0-beta.1, a CI build's 0.2.0-dev.abc1234); the programs in them say the version.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 VER=$(sed -n 's/.*CFBundleShortVersionString<\/key><string>\([^<]*\)<.*/\1/p' packaging/macos/Info.plist.in)
 BUILD=${YREMOTE_PKG_BUILD:-build-rel}
+LABEL=${YREMOTE_PKG_LABEL:-$VER}
 mkdir -p dist
 
 # the identity to sign with: auto -> Developer ID Application, else Apple Development; the SHA-1 printed
@@ -36,7 +38,7 @@ pick_identity() {
 # the window's size and the icons' places set by Finder in a writable image, then compressed (UDZO). Finder not
 # scriptable here (no permission, a headless session): the same image without the layout
 make_dmg() {
-    local app=$1 dmg=$2 vol="YRemote $VER" rw=dist/dmg-rw.dmg mnt
+    local app=$1 dmg=$2 vol="YRemote $LABEL" rw=dist/dmg-rw.dmg mnt
     rm -rf dist/dmg "$rw" && mkdir -p dist/dmg/.background
     cp -R "$app" dist/dmg/ && ln -s /Applications dist/dmg/Applications
     cp packaging/macos/dmg-background.png dist/dmg/.background/background.png
@@ -101,6 +103,11 @@ mac() {
     rm -rf dist/mac && mkdir -p dist/mac
     cp -R "$BUILD/YRemote.app" dist/mac/
     local app=dist/mac/YRemote.app id="" what="ad hoc"
+    # (an app that says it runs on an older macOS than it was built for does not start there)
+    local want got
+    want=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")
+    got=$(otool -l "$app/Contents/MacOS/YRemote" | awk '$1 == "minos" { print $2; exit }')
+    [ "$want" = "$got" ] || { echo "package: built for macOS $got, Info.plist says $want (an old $BUILD? cmake -U CMAKE_OSX_DEPLOYMENT_TARGET)"; exit 1; }
     mkdir -p "$app/Contents/Resources" && cp THIRD-PARTY-LICENSES.txt "$app/Contents/Resources/"   # (before signing; the dmg has only the app)
     if [ -n "$sign" ]; then
         id=$(pick_identity "$sign")
@@ -118,7 +125,7 @@ mac() {
     fi
     cp LICENSE dist/mac/LICENSE
     cp THIRD-PARTY-LICENSES.txt dist/mac/
-    local zip="dist/YRemote-$VER-macos.zip" dmg="dist/YRemote-$VER-macos.dmg"
+    local zip="dist/YRemote-$LABEL-macos.zip" dmg="dist/YRemote-$LABEL-macos.dmg"
     rm -f "$zip" "$dmg"
     (cd dist/mac && ditto -c -k --keepParent YRemote.app "../$(basename "$zip")" && zip -q "../$(basename "$zip")" LICENSE THIRD-PARTY-LICENSES.txt)
     make_dmg "$app" "$dmg"
@@ -149,9 +156,9 @@ win() {
     cp THIRD-PARTY-LICENSES.txt dist/win/YRemote/
     printf 'YRemote %s%s\r\n\r\nRun YRemote.exe. To take connections with nobody logged in, from an administrator prompt:\r\n  YRemote.exe --install-service\r\n  YRemote.exe --set-platform ycc.yai.best\r\n  YRemote.exe --set-password <access password>\r\nand to remove it:\r\n  YRemote.exe --uninstall-service\r\n' \
         "$VER" "$([ -n "$sign" ] || echo ' (unsigned)')" > dist/win/YRemote/README.txt
-    rm -f "dist/YRemote-$VER-windows.zip"
-    (cd dist/win && zip -qr "../YRemote-$VER-windows.zip" YRemote)
-    echo "dist/YRemote-$VER-windows.zip"
+    rm -f "dist/YRemote-$LABEL-windows.zip"
+    (cd dist/win && zip -qr "../YRemote-$LABEL-windows.zip" YRemote)
+    echo "dist/YRemote-$LABEL-windows.zip"
 }
 
 # the installer (packaging/windows/yremote.nsi) from dist/win/YRemote (what `win` staged): makensis here (Homebrew's
@@ -159,7 +166,7 @@ win() {
 win_installer() {
     [ -f dist/win/YRemote/YRemote.exe ] || { echo "package: no dist/win/YRemote (tools/package.sh win <folder> first)"; exit 1; }
     command -v makensis >/dev/null || { echo "package: no makensis (brew install makensis)"; exit 1; }
-    local out="$ROOT/dist/YRemote-$VER-windows-x64-setup.exe"
+    local out="$ROOT/dist/YRemote-$LABEL-windows-x64-setup.exe"
     (cd packaging/windows && makensis -V2 -DVERSION="$VER" -DSRC="$ROOT/dist/win/YRemote" -DOUT="$out" yremote.nsi)
     echo "dist/$(basename "$out")"
 }

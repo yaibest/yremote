@@ -11,7 +11,10 @@ on someone: [`docs/blockers.md`](docs/blockers.md).
 
 Build: `make` (debug) or `make release`; tests: `make test`; packages: `make package`, signed with this Mac's certificate
 `make package-signed`, Windows `make package-win` ([`docs/packaging.md`](docs/packaging.md); `make help` lists all).
+Releases and CI: [`docs/releasing.md`](docs/releasing.md).
 After cloning: `git submodule update --init` (CUI, YKit and libnpf are submodules; libuv, yyjson and Monocypher are vendored, as in ycode).
+
+The website and its film are in [`site/`](site/README.md).
 
 ## License
 

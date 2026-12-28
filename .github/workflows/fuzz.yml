@@ -1,0 +1,38 @@
+# The parsers of outside input fuzzed each night, a minute and a half a target; what was found so far is kept and gone
+# on from. A crash fails it: the input is in the artifact, to be kept as a seed (libyremote's tests/fuzz/corpus).
+name: fuzz
+on:
+  schedule:
+    - cron: '23 18 * * *'
+  workflow_dispatch:
+    inputs:
+      seconds: { description: Seconds a target, default: '90' }
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { submodules: true }
+      - run: sudo apt-get update -q && sudo apt-get install -yq cmake clang libx11-dev
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
+        with:
+          path: third_party/libyremote/build-fuzz/corpus
+          key: fuzz-${{ github.run_id }}
+          restore-keys: fuzz-
+      - env:
+          SECONDS_EACH: ${{ inputs.seconds || '90' }}
+        run: CC=clang third_party/libyremote/tools/fuzz.sh "$SECONDS_EACH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        if: failure()
+        with:
+          name: crashes
+          path: |
+            third_party/libyremote/build-fuzz/corpus/*/crash-*
+            third_party/libyremote/build-fuzz/corpus/*/oom-*
+            third_party/libyremote/build-fuzz/corpus/*/timeout-*
+            third_party/libyremote/build-fuzz/corpus/*/leak-*

@@ -14,7 +14,7 @@
 | `make identities` | 本机钥匙串里能签代码的身份 |
 | `make clean` / `make distclean` | 删构建目录 / 连 `dist/` 一起删 |
 
-- 版本号只有一处：`packaging/macos/Info.plist.in` 的 `CFBundleShortVersionString`（`make version`）。
+- 版本号只有一处：`packaging/macos/Info.plist.in` 的 `CFBundleShortVersionString`（`make version`；手机应用的跟着它，`tools/version.sh`）。CI 和发版：`releasing.md`。
 - 这台 Mac 上有两个身份（2026-12-19）：`Developer ID Application: xiaoxiang Li (K3A8GL65N8)`、`Apple Development: yuworm@163.com (XR5XTC2Q2D)`；`make package-signed` 用前者，签出来的程序在 hardened runtime 下照常运行（截图验过）。
 - 第三方许可证：根目录 `THIRD-PARTY-LICENSES.txt`，`tools/gen-third-party-licenses.py` 生成（加了库就改它的 `PARTS`，`tests/run.sh` 用 `--check` 查）；macOS 放在 app 的 `Resources` 里和 zip 里，Windows 放在程序旁边。
 - 大小（第 13 批 T3 加了终端，`libghostty-vt`）：macOS 可执行文件 4.43 → 7.09 MB，zip 2.40 → 3.61 MB；Windows 的 exe 3.29 → 5.45 MB，压缩后 1.58 → 2.60 MB。

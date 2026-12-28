@@ -1,0 +1,134 @@
+# The macOS and Windows packages, by the repository's own scripts (tools/package.sh; docs/packaging.md). Called by ci.yml
+# (unsigned) and release.yml (sign: true). The artifacts: macos, windows; what is in them is what a release has.
+name: packages
+on:
+  workflow_call:
+    inputs:
+      label: { type: string, default: '' }     # the files' version; none: 0.1.0-dev.<commit>
+      sign: { type: boolean, default: false }
+    outputs:
+      signed: { value: "${{ jobs.macos.outputs.signed }}" }   # true: signed with a Developer ID and notarized
+    secrets:
+      MACOS_CERT_P12: { required: false }        # base64 of a "Developer ID Application" certificate with its key (.p12)
+      MACOS_CERT_PASSWORD: { required: false }
+      APPLE_ID: { required: false }              # the notary's: with APPLE_TEAM_ID and an app password
+      APPLE_TEAM_ID: { required: false }
+      APPLE_APP_PASSWORD: { required: false }
+
+permissions:
+  contents: read
+
+env:
+  LABEL_IN: ${{ inputs.label }}
+
+jobs:
+  macos:
+    runs-on: macos-26   # (Apple silicon)
+    timeout-minutes: 60   # (Apple's notary can take a while)
+    outputs:
+      signed: ${{ steps.package.outputs.signed }}
+    env:
+      CAN_SIGN: ${{ inputs.sign && secrets.MACOS_CERT_P12 != '' && secrets.APPLE_ID != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { submodules: true }
+      - name: The certificate and the notary's profile, in a keychain of this job's
+        if: env.CAN_SIGN == 'true'
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12 }}
+          P12_PW: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          APP_PW: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          umask 077
+          K=$RUNNER_TEMP/yremote.keychain-db; KPW=$(uuidgen)
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KPW" "$K"
+          security set-keychain-settings -lut 7200 "$K"
+          security unlock-keychain -p "$KPW" "$K"
+          security import "$RUNNER_TEMP/cert.p12" -k "$K" -P "$P12_PW" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KPW" "$K" > /dev/null
+          security list-keychains -d user -s "$K"
+          security default-keychain -s "$K"
+          xcrun notarytool store-credentials yremote-ci --apple-id "$APPLE_ID" --team-id "$TEAM" --password "$APP_PW"
+      - name: Package
+        id: package
+        run: |
+          export YREMOTE_PKG_LABEL=${LABEL_IN:-$(tools/version.sh)-dev.${GITHUB_SHA::7}}
+          if [ "$CAN_SIGN" = true ]; then
+            tools/package.sh mac --sign "Developer ID Application" --notarize yremote-ci
+            xcrun stapler validate dist/YRemote-*-macos.dmg
+            spctl --assess --type execute --verbose=2 dist/mac/YRemote.app   # (what Gatekeeper says elsewhere: fails when not accepted)
+          else
+            tools/package.sh mac
+          fi
+          echo "signed=$CAN_SIGN" >> "$GITHUB_OUTPUT"
+      - name: The packaged program starts
+        run: dist/mac/YRemote.app/Contents/MacOS/YRemote --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: macos
+          path: |
+            dist/YRemote-*-macos.dmg
+            dist/YRemote-*-macos.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-build:
+    runs-on: windows-2022   # (Visual Studio 2022, as tools/win-build.sh)
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { submodules: true }
+      - run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - run: cmake --build build --config Release --target YRemote yremote_unit yremote_app_unit -- /m /v:minimal
+      - run: build\Release\yremote_unit.exe
+      - run: build\Release\yremote_app_unit.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: windows-exe
+          path: build/Release/YRemote.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  windows:   # the zip and the installer (NSIS runs on Linux too)
+    needs: windows-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1   # (packaging/ and tools/ only: no submodules)
+      - run: sudo apt-get update -q && sudo apt-get install -yq nsis zip
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with: { name: windows-exe, path: win-exe }
+      - run: |
+          export YREMOTE_PKG_LABEL=${LABEL_IN:-$(tools/version.sh)-dev.${GITHUB_SHA::7}}
+          tools/package.sh win win-exe
+          tools/package.sh win-installer
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: windows
+          path: |
+            dist/YRemote-*-windows.zip
+            dist/YRemote-*-windows-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-install:   # installed, started, taken away again, silently
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with: { name: windows, path: dist }
+      - shell: pwsh
+        run: |
+          $setup = (Get-Item dist/*-setup.exe).FullName
+          $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) { throw "the installer: $($p.ExitCode)" }
+          $dir = "$env:ProgramFiles\YRemote"
+          $p = Start-Process "$dir\YRemote.exe" -ArgumentList '--version' -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode) { throw "YRemote.exe: $($p.ExitCode)" }
+          Start-Process "$dir\Uninstall.exe" -ArgumentList "/S _?=$dir" -Wait   # (_?=: it does not go on in a copy of itself)
+          if (Test-Path "$dir\YRemote.exe") { throw 'YRemote.exe is still there' }

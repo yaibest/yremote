@@ -56,7 +56,7 @@
 - 应用内更新：清单放哪（照 ycode 放 code.yai.best？）、自动下载默认关（照 ycode）。
 - 第一个公开版本的时间和渠道；GitHub 上建不建仓库（之前说过建之前要问你）。
 - 建议：照 ycode 的做法全套搬过来（minisign 签清单、code.yai.best、Windows 不签），先发测试版给自己用。
-- 决定：
+- 决定（2026-12-28，部分）：官网用 `remote.yai.best`；构建、打包、发布、官网部署用 GitHub Actions 自动做（`releasing.md`）。应用内更新和第一版的时间还没定。
 
 ### B3. 合并 CUI 的改动、拆出 CUI / libnpf / kit
 

@@ -1,0 +1,53 @@
+# Each push and pull request: the checks, the fuzz seeds, the unit tests on macOS (ASan, UBSan) and Windows, and the
+# packages made as a release makes them (packages.yml), unsigned, kept as artifacts for a week. The end-to-end checks
+# (tests/run.sh) need a hardware video encoder, which GitHub's machines are not known to have: they are run on a Mac,
+# and tools/release.sh runs them before a release. release.yml calls this for a tag, and makes the packages itself.
+name: ci
+on:
+  push:
+    branches: [master, 'yremote/**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { submodules: true }
+      - name: Layers, secrets, versions, and what is generated
+        run: |
+          third_party/libyremote/tools/check-deps.sh
+          tools/check-secrets.sh
+          tools/version.sh --check
+          tools/gen-third-party-licenses.py --check
+          tools/gen-i18n.sh --check
+      - name: The scripts parse
+        run: for f in tools/*.sh tools/lab/*.sh tests/*.sh site/*.sh site/tools/*.sh; do bash -n "$f"; done
+      - run: sudo apt-get update -q && sudo apt-get install -yq cmake clang libx11-dev   # (X11: ybase looks for it on Linux)
+      - name: The fuzz seeds, once each
+        run: CC=clang third_party/libyremote/tools/fuzz.sh replay
+
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { submodules: true }
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON
+      - run: cmake --build build -j4
+      - run: build/yremote_unit
+      - run: build/yremote_app_unit
+
+  packages:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    uses: ./.github/workflows/packages.yml

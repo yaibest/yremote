@@ -1,0 +1,93 @@
+# A release (docs/releasing.md): tools/release.sh pushes a tag vX.Y.Z or vX.Y.Z-beta.N. The tests again, the packages
+# signed and notarized, their SHA256SUMS and provenance (gh attestation verify), a GitHub release with changelog/X.Y.Z.md
+# as its notes, then the website, whose download page has it. Without the signing secrets the release is a draft: a
+# Mac would refuse the program, so a person decides. By hand (workflow_dispatch): the signed packages as artifacts,
+# nothing released.
+#
+# Secrets: packages.yml's five, site.yml's two.
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  version:   # the tag is the version the program says, and it has its changelog
+    runs-on: ubuntu-24.04
+    outputs:
+      label: ${{ steps.v.outputs.label }}
+      number: ${{ steps.v.outputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - id: v
+        run: |
+          tools/version.sh --check
+          N=$(tools/version.sh); L=$N-dev.${GITHUB_SHA::7}
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            L=${GITHUB_REF_NAME#v}
+            [[ "$L" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::$GITHUB_REF_NAME is not vX.Y.Z[-beta.N]"; exit 1; }
+            [ "${L%%-*}" = "$N" ] || { echo "::error::tag $GITHUB_REF_NAME, but the program says $N (tools/version.sh)"; exit 1; }
+            [ -s "changelog/$N.md" ] || { echo "::error::no changelog/$N.md"; exit 1; }
+          fi
+          { echo "label=$L"; echo "number=$N"; } >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  packages:
+    needs: version
+    uses: ./.github/workflows/packages.yml
+    with:
+      label: ${{ needs.version.outputs.label }}
+      sign: true
+    secrets: inherit
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, tests, packages]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write        # (the provenance)
+      attestations: write
+    outputs:
+      published: ${{ steps.make.outputs.published }}
+    env:
+      LABEL: ${{ needs.version.outputs.label }}
+      NUMBER: ${{ needs.version.outputs.number }}
+      SIGNED: ${{ needs.packages.outputs.signed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with: { name: macos, path: dist }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with: { name: windows, path: dist }
+      - run: cd dist && sha256sum -- YRemote-* > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8   # v4.2.2
+        with: { subject-path: 'dist/YRemote-*' }
+      - id: make
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=(); case "$LABEL" in *-*) args+=(--prerelease) ;; *) args+=(--latest) ;; esac
+          published=true
+          if [ "$SIGNED" != true ]; then
+            args+=(--draft); published=false
+            echo "::warning::the macOS package is not signed (docs/releasing.md: the secrets): the release is a draft"
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "YRemote $LABEL" --notes-file "changelog/$NUMBER.md" "${args[@]}"
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+
+  website:   # (what GITHUB_TOKEN releases starts no other workflow: called from here)
+    if: needs.release.outputs.published == 'true'
+    needs: release
+    uses: ./.github/workflows/site.yml
+    secrets: inherit

@@ -50,6 +50,7 @@
 | `apps/android/` | Android 应用：`engine/` 是 JNI 和画图，`screen/` 是画面组件（规矩同 `RemoteScreen/`），`app/` 是应用，`uitest/` 是界面测试 | `apps/engine/` 打出来的引擎 |
 | `apps/locales/` | 手机应用的词（`<语言>/phone.ftl`），`tools/gen-i18n.sh` 生成 `Words.swift`、`words.xml` 等（不手改） | |
 | `apps/engine/` | 把库的控制端合成给手机用的包（`tools/build-phone.sh`） | 库、`src/app/ident.c` |
+| `site/` | 官网（Hugo，中英文）和宣传片：实录、合成、配乐、编码的脚本；画面里的桌面和文件都是编的，不录用户的东西（`site/README.md`） | 实验台、`src/app/take.h` |
 | `tools/lab/` | 实验台 `yremote-lab` 和端到端检查 | 库、`src/app/ident.c` |
 
 界面上给人看的词一律放进 `.ftl`，改完跑 `tools/gen-i18n.sh`；`tests/run.sh` 用 `--check` 查生成的文件是不是最新的。
@@ -78,5 +79,7 @@
 | `docs/privacy.md` | 防窥：黑窗口、锁输入、看门狗、核对截屏、实测和没测的 |
 | `docs/record.md` | 截图、录像（MP4）、重启和关机、远程开机：怎么做的、坑、实测 |
 | `docs/security-review-2.md` | 第二次安全审查（V0–V15）、各种攻击者能做到什么；改认证、权限、服务、收文件的代码前 |
+| `site/README.md` | 官网和宣传片怎么做、怎么重录、哪些数字要一起改 |
+| `docs/releasing.md` | CI、发版、官网部署：各工作流、要配置的 secrets、发版步骤；改 `.github/`、版本号、最低系统前 |
 | `docs/decisions.md` | 等用户决定的事（产品行为、平台和发布、以后做不做） |
 | `docs/blockers.md` | 卡住的和要用户做的 |
