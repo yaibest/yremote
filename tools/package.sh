@@ -34,6 +34,17 @@ pick_identity() {
     { grep '"Developer ID Application:' <<<"$list" || grep '"Apple Development:' <<<"$list" || true; } | head -1 | awk '{print $2}'
 }
 
+# hdiutil, again when it fails: a busy machine (a hosted one above all) refuses now and then. What it said is told.
+hdi() {
+    local i out
+    for i in 1 2 3 4 5; do
+        out=$(hdiutil "$@" 2>&1) && return 0
+        echo "package: hdiutil $1, try $i: $out" >&2
+        [ $i = 5 ] || sleep $((i * 3))
+    done
+    return 1
+}
+
 # the disk image: the app and a link to Applications on a background with an arrow (packaging/macos/dmg-background*.png),
 # the window's size and the icons' places set by Finder in a writable image, then compressed (UDZO). Finder not
 # scriptable here (no permission, a headless session): the same image without the layout
@@ -48,7 +59,7 @@ make_dmg() {
     local bg=background.tiff
     [ -f dist/dmg/.background/background.tiff ] || bg=background.png
     local mb=$(( $(du -sm dist/dmg | cut -f1) + 16 ))   # (room for the volume icon and Finder's .DS_Store: -srcfolder alone is tight)
-    hdiutil create -quiet -volname "$vol" -srcfolder dist/dmg -ov -format UDRW -fs HFS+ -size "${mb}m" "$rw"
+    hdi create -volname "$vol" -srcfolder dist/dmg -ov -format UDRW -fs HFS+ -size "${mb}m" "$rw"
     mnt=$(hdiutil attach -readwrite -noverify -noautoopen "$rw" | sed -n 's|.*\(/Volumes/.*\)$|\1|p' | tail -1)
     if [ -n "$mnt" ]; then
         if ! perl -e 'alarm 60; exec @ARGV' osascript - "$(basename "$mnt")" "$bg" >/dev/null 2>&1 <<'OSA'
@@ -81,10 +92,10 @@ OSA
         cp packaging/macos/YRemote.icns "$mnt/.VolumeIcon.icns" && SetFile -a C "$mnt" || echo "package: no volume icon"
         chmod -Rf go-w "$mnt" 2>/dev/null || true
         sync
-        hdiutil detach -quiet "$mnt" || hdiutil detach -quiet -force "$mnt"
+        hdi detach "$mnt" || hdiutil detach -force "$mnt"
     fi
     rm -f "$dmg"
-    hdiutil convert -quiet "$rw" -format UDZO -imagekey zlib-level=9 -o "$dmg"
+    hdi convert "$rw" -ov -format UDZO -imagekey zlib-level=9 -o "$dmg"
     rm -rf dist/dmg "$rw"
 }
 
