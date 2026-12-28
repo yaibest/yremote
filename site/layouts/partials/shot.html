@@ -1,0 +1,9 @@
+{{- /* a picture: name, alt, theme, sizes, eager */ -}}
+{{- $e := partial "media-entry.html" . -}}
+{{- if $e -}}
+{{- $b := site.Params.mediaBase -}}
+<picture>
+  <source type="image/avif" srcset="{{ range $i, $w := slice 800 1600 2400 }}{{ with index $e.files (printf "avif-%d" $w) }}{{ if $i }}, {{ end }}{{ $b }}{{ .path }} {{ $w }}w{{ end }}{{ end }}" sizes="{{ .sizes | default "(max-width: 1280px) 100vw, 1200px" }}">
+  <img src="{{ $b }}{{ (index $e.files "jpg-1600").path }}" width="{{ div $e.w 2 }}" height="{{ div $e.h 2 }}" alt="{{ .alt }}"{{ if not .eager }} loading="lazy"{{ end }} decoding="async">
+</picture>
+{{- else -}}<div class="missing">{{ .name }}</div>{{- end -}}

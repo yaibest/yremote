@@ -1,0 +1,112 @@
+{{ define "bodyclass" }}home{{ end }}
+{{ define "main" }}
+{{ $film := partial "media-entry.html" (dict "name" "film") }}
+{{ $url := partial "media-url.html" (dict "name" "film" "file" "mp4") }}
+<section class="hero" aria-labelledby="hero-title">
+  <div class="intro wrap">
+    <div class="particle-mark" aria-hidden="true"><canvas id="field"></canvas></div>
+    <h1 id="hero-title">{{ T "hero_title" }}<span>{{ T "hero_accent" }}</span></h1>
+    <p>{{ T "hero_lede" }}</p>
+    <div class="actions">
+      {{ with $url }}<a href="{{ . }}" class="go watch-tour" aria-controls="film">{{ partial "play.html" }}{{ T "watch_film" }} <span>{{ printf "0:%02d" (int $film.seconds) }}</span></a>{{ end }}
+      <a class="more" href="{{ "/download/" | relLangURL }}">{{ T "nav_download" }}</a>
+    </div>
+    <small class="platform-note">{{ T "hero_meta" }}</small>
+  </div>
+  <div class="wrap showcase">
+    <div class="cinema">
+      {{ partial "shot.html" (dict "name" "session" "alt" (T "hero_cover") "eager" true "sizes" "(max-width: 1280px) 94vw, 1200px") }}
+      {{ with $url }}
+        {{ with partial "media-url.html" (dict "name" "switch" "file" "mp4") }}<video class="teaser" muted playsinline preload="none" data-src="{{ . }}" aria-hidden="true"></video>{{ end }}
+        <a href="{{ . }}" class="cover-play" aria-controls="film" aria-label="{{ T "watch_full" }}"><span class="play-symbol">{{ partial "play.html" }}</span><span class="play-title">{{ T "watch_full" }} <span>{{ printf "0:%02d" (int $film.seconds) }}</span></span></a>
+        <button class="stop-teaser" type="button" aria-label="{{ T "stop_teaser" }}" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2h3v12H3zm7 0h3v12h-3z"/></svg></button>
+        {{ partial "film.html" (dict "name" "film" "label" (T "watch_full") "url" .) }}
+        <button class="close-tour" type="button" aria-label="{{ T "film_close" }}" hidden>×</button>
+      {{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="s" id="picture">
+  <div class="wrap">
+    <div class="head reveal"><div class="cap"><b>01</b>{{ T "pic_cap" }}</div><div><h2>{{ T "pic_h" }}</h2><p>{{ T "pic_p" }}</p></div></div>
+    <div class="reveal"><div class="frame">{{ partial "clip.html" (dict "name" "switch" "label" (T "pic_clip")) }}</div><div class="tagv">{{ T "pic_clip" }}</div></div>
+    <div class="nums reveal" style="margin-top:56px">
+      {{ range slice (dict "n" "60" "u" "FPS" "k" "fps") (dict "n" "43" "u" "MS" "k" "near") (dict "n" "0" "u" "" "k" "far") (dict "n" "4" "u" "MB" "k" "size") }}
+      <div class="num"><b><span class="cnt" data-to="{{ .n }}">{{ .n }}</span>{{ with .u }}<small>{{ . }}</small>{{ end }}</b><span>{{ T (printf "num_%s" .k) }}</span></div>{{ end }}
+    </div>
+    <p class="fine">{{ T "num_fine" }} <a href="{{ site.Params.repo }}/blob/master/docs/lab.md">docs/lab.md</a></p>
+  </div>
+</section>
+
+{{ $tour := slice (dict "k" "open" "m" "connect" "clip" true) (dict "k" "files" "m" "files" "clip" true) (dict "k" "term" "m" "terminal" "clip" true) (dict "k" "ports" "m" "ports") (dict "k" "cc" "m" "control" "clip" true) (dict "k" "sec" "m" "tools") }}
+<section class="s" id="tools">
+  <div class="wrap">
+    <div class="head reveal"><div class="cap"><b>02</b>{{ T "tour_cap" }}</div><div><h2>{{ T "tour_h" }}</h2><p>{{ T "tour_p" }}</p></div></div>
+    <div class="tour reveal">
+      <div class="tlist" id="tlist">{{ range $i, $t := $tour }}<button class="ti" type="button"><div class="n">{{ printf "%02d" (add $i 1) }}</div><b>{{ T (printf "tour_%s" $t.k) }}</b><span>{{ T (printf "tour_%s_sub" $t.k) }}</span><div class="bar"></div></button>{{ end }}</div>
+      <div class="media" id="media">{{ range $tour }}<div class="slot">{{ if .clip }}{{ partial "clip.html" (dict "name" .m "class" "tv" "label" (T (printf "tour_%s" .k))) }}{{ else }}{{ partial "shot.html" (dict "name" .m "alt" (T (printf "tour_%s" .k))) }}{{ end }}</div>{{ end }}</div>
+    </div>
+    <div class="more-list reveal">{{ range slice "sound" "clip" "screens" "record" "power" "keys" }}<div><b>{{ T (printf "more_%s" .) }}</b><span>{{ T (printf "more_%s_p" .) }}</span></div>{{ end }}</div>
+  </div>
+</section>
+
+<section class="s" id="phone">
+  <div class="wrap">
+    <div class="phonegrid">
+      <div class="reveal">
+        <div class="cap"><b>03</b>{{ T "phone_cap" }}</div>
+        <h2>{{ T "phone_h" }}</h2><p>{{ T "phone_p" }}</p>
+        <ul class="ticks">{{ range slice "a" "b" "c" "d" }}<li>{{ T (printf "phone_%s" .) }}</li>{{ end }}</ul>
+        <p class="tagv">{{ T "phone_note" }}</p>
+      </div>
+      <div class="phones reveal">{{ range slice "phone-home" "phone-term" }}<div class="handset">{{ partial "shot.html" (dict "name" . "alt" (T (replace . "-" "_")) "sizes" "300px") }}</div>{{ end }}</div>
+    </div>
+    <div class="handset wide reveal">{{ partial "shot.html" (dict "name" "phone-desk" "alt" (T "phone_desk")) }}</div>
+  </div>
+</section>
+
+<section class="s" id="security">
+  <div class="wrap">
+    <div class="head reveal"><div class="cap"><b>04</b>{{ T "sec_cap" }}</div><div><h2>{{ T "sec_h" }}</h2><p>{{ T "sec_p" }}</p></div></div>
+    <div class="route reveal" role="img" aria-label="{{ T "route_alt" }}">
+      <div class="end"><b>{{ T "route_you" }}</b><span>{{ T "route_you_p" }}</span></div>
+      <div class="wire"><i></i><span>{{ T "route_direct" }}</span></div>
+      <div class="end"><b>{{ T "route_there" }}</b><span>{{ T "route_there_p" }}</span></div>
+      <div class="relay"><span>{{ T "route_relay" }}</span></div>
+    </div>
+    <div class="cards reveal">{{ range slice "a" "b" "c" }}<div class="c"><h3>{{ T (printf "sec_%s_h" .) }}</h3><p>{{ T (printf "sec_%s_p" .) }}</p></div>{{ end }}</div>
+    <p class="fine"><a href="{{ "/security/" | relLangURL }}">{{ T "sec_more" }}</a></p>
+  </div>
+</section>
+
+<section class="s">
+  <div class="wrap">
+    <div class="head reveal"><div class="cap"><b>05</b>{{ T "look_cap" }}</div><div><h2>{{ T "look_h" }}</h2><p>{{ T "look_p" }}</p></div></div>
+    <div class="cmp reveal" id="cmp">
+      <div class="l">{{ partial "shot.html" (dict "name" "home-light" "alt" (T "look_light")) }}</div>
+      <div class="r">{{ partial "shot.html" (dict "name" "home" "alt" (T "look_dark")) }}</div>
+      <div class="knob"></div>
+      <input type="range" min="0" max="100" value="50" aria-label="{{ T "look_compare" }}">
+    </div>
+  </div>
+</section>
+
+<section class="dl" id="download">
+  <canvas id="field2" aria-hidden="true"></canvas>
+  <div class="wrap inner">
+    <h2>{{ T "dl_h" }}</h2>
+    <div class="meta">{{ with hugo.Data.releases }}{{ with .version }}{{ . }} · {{ end }}{{ end }}{{ T "dl_p" }}</div>
+    {{ partial "platforms.html" . }}
+  </div>
+</section>
+
+<section class="s">
+  <div class="wrap">
+    <div class="head reveal">
+      <div class="cap"><b>06</b>{{ T "faq_cap" }}</div>
+      <div class="faq">{{ range $n := slice 1 2 3 4 5 }}<details><summary><span class="n">{{ printf "%02d" $n }}</span>{{ T (printf "faq_%d_q" $n) }}</summary><p>{{ T (printf "faq_%d_a" $n) }}</p></details>{{ end }}</div>
+    </div>
+  </div>
+</section>
+{{ end }}

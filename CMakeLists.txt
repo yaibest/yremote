@@ -4,6 +4,11 @@
 # yyjson and Monocypher are vendored there, the same bytes as ycode's (CLAUDE.md "语言与依赖"):
 #   git submodule update --init
 cmake_minimum_required(VERSION 3.20)
+# the oldest macOS it runs on (Info.plist.in's LSMinimumSystemVersion; libghostty-vt is built for it): unset, it is the
+# building Mac's own, and the program does not start on an older one. tools/package.sh checks what came out
+if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)   # (read on macOS only; before project())
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 13.0 CACHE STRING "The oldest macOS" FORCE)
+endif()
 if(APPLE)
     project(yremote C OBJC)
 else()
@@ -47,20 +52,22 @@ function(yr_program name)
 endfunction()
 
 if(YREMOTE_UI AND (APPLE OR WIN32))
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS packaging/macos/Info.plist.in)   # (the version: tools/version.sh)
+    file(STRINGS ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in yr_ver_line REGEX "CFBundleShortVersionString")
+    string(REGEX REPLACE ".*<string>([^<]+)<.*" "\\1" YR_VER_TEXT "${yr_ver_line}")
     # the icon (tools/gen-icons.py): the bundle's Resources on macOS; on Windows the resource script's icon and version
     if(APPLE)
         set(YR_APP_RES ${PROJECT_SOURCE_DIR}/packaging/macos/YRemote.icns)
         set_source_files_properties(${YR_APP_RES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     elseif(WIN32)
-        file(STRINGS ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in yr_ver_line REGEX "CFBundleShortVersionString")
         string(REGEX REPLACE ".*<string>([0-9]+)\\.([0-9]+)\\.([0-9]+).*" "\\1,\\2,\\3" YR_VER_COMMAS "${yr_ver_line}")
-        string(REGEX REPLACE ".*<string>([^<]+)<.*" "\\1" YR_VER_TEXT "${yr_ver_line}")
         configure_file(${PROJECT_SOURCE_DIR}/packaging/windows/yremote.rc.in ${CMAKE_CURRENT_BINARY_DIR}/yremote.rc @ONLY)
         set(YR_APP_RES ${CMAKE_CURRENT_BINARY_DIR}/yremote.rc)
     endif()
-    add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/app/record_page.c src/app/wake_page.c src/app/demo.c src/app/secrets.c src/app/tray.c src/app/tray_icon.c src/app/strings.c src/app/tr_table.c
+    add_executable(yremote MACOSX_BUNDLE src/app/main.c src/app/window.c src/app/record_page.c src/app/wake_page.c src/app/demo.c src/app/take.c src/app/secrets.c src/app/tray.c src/app/tray_icon.c src/app/strings.c src/app/tr_table.c
         ${YR_APP_RES})
     yr_program(yremote)
+    target_compile_definitions(yremote PRIVATE YREMOTE_VERSION="${YR_VER_TEXT}")   # (--version)
     target_link_libraries(yremote PRIVATE yremote_ident yremote_core yremote_ui cui ykit)
     if(APPLE)   # (secrets.c: the Keychain)
         target_link_libraries(yremote PRIVATE "-framework Security" "-framework CoreFoundation")
@@ -87,7 +94,7 @@ if(APPLE)
     target_link_libraries(yremote_app_unit PRIVATE "-framework Security" "-framework CoreFoundation")
 endif()
 
-add_executable(yremote-lab tools/lab/lab.c tools/lab/account.c tools/lab/tasks.c tools/lab/terms.c tools/lab/privacy.c tools/lab/keep.c tools/lab/synth.c tools/lab/pages.c tools/lab/netem.c tools/lab/bench.c tools/lab/measure.c tools/lab/capcheck.c tools/lab/keycheck.c)
+add_executable(yremote-lab tools/lab/lab.c tools/lab/account.c tools/lab/tasks.c tools/lab/terms.c tools/lab/privacy.c tools/lab/keep.c tools/lab/synth.c tools/lab/play.c tools/lab/pages.c tools/lab/netem.c tools/lab/bench.c tools/lab/measure.c tools/lab/capcheck.c tools/lab/keycheck.c)
 if(APPLE)
     target_sources(yremote-lab PRIVATE tools/lab/keycheck.m)
     set_source_files_properties(tools/lab/keycheck.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")

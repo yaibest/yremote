@@ -1,0 +1,8 @@
+<footer>
+  <div class="wrap">
+    <div><div class="brand" style="color:var(--text);margin-bottom:12px">{{ partial "logo.html" . }}<span class="word">YRemote</span></div>{{ T "footer_note" }}</div>
+    <div><h5 class="cap">{{ T "footer_product" }}</h5><a href="{{ "/" | relLangURL }}#tools">{{ T "nav_tools" }}</a><a href="{{ "/download/" | relLangURL }}">{{ T "nav_download" }}</a><a href="{{ "/security/" | relLangURL }}">{{ T "nav_security" }}</a></div>
+    <div><h5 class="cap">{{ T "footer_resources" }}</h5><a href="{{ site.Params.repo }}">GitHub</a><a href="{{ site.Params.repo }}/blob/master/THIRD-PARTY-LICENSES.txt">{{ T "credits" }}</a><a href="{{ site.Params.ycode }}">YCode</a></div>
+    <div><h5 class="cap">{{ T "footer_language" }}</h5>{{ range site.Home.AllTranslations }}<a href="{{ .RelPermalink }}" hreflang="{{ .Language.Locale }}">{{ .Language.Label }}</a>{{ end }}</div>
+  </div>
+</footer>

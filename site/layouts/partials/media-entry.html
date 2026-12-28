@@ -1,0 +1,4 @@
+{{- /* the entry of a picture or video in this language and theme (dark unless asked), or nothing */ -}}
+{{- $e := false -}}
+{{- with index hugo.Data.media site.Language.Lang -}}{{- with index . ($.theme | default "dark") -}}{{- $e = index . $.name -}}{{- end -}}{{- end -}}
+{{- return $e -}}

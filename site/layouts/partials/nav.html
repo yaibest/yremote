@@ -1,0 +1,19 @@
+{{ $other := "" }}{{ range .Translations }}{{ $other = .RelPermalink }}{{ end }}
+{{ if not $other }}{{ range site.Home.AllTranslations }}{{ if ne .Language.Lang site.Language.Lang }}{{ $other = .RelPermalink }}{{ end }}{{ end }}{{ end }}
+<nav class="top{{ if not .IsHome }} solid{{ end }}" id="nav" aria-label="YRemote">
+  <div class="wrap">
+    <a class="brand" href="{{ "/" | relLangURL }}" aria-label="YRemote">{{ partial "logo.html" . }}<span class="word">YRemote</span></a>
+    <div class="links cap">
+      {{ $h := "/" | relLangURL }}
+      <a href="{{ $h }}#picture">{{ T "nav_picture" }}</a>
+      <a href="{{ $h }}#tools">{{ T "nav_tools" }}</a>
+      <a href="{{ $h }}#phone">{{ T "nav_phone" }}</a>
+      <a href="{{ "/security/" | relLangURL }}"{{ if eq .Type "security" }} aria-current="page"{{ end }}>{{ T "nav_security" }}</a>
+      <a href="{{ site.Params.repo }}">GitHub</a>
+    </div>
+    <div class="right">
+      <a class="box cap lang" href="{{ $other }}" hreflang="{{ if eq site.Language.Lang "en" }}zh-CN{{ else }}en{{ end }}">{{ T "nav_other_lang" }}</a>
+      <a class="box cap" href="{{ "/download/" | relLangURL }}">{{ T "nav_download" }}</a>
+    </div>
+  </div>
+</nav>

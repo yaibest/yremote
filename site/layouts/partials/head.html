@@ -1,0 +1,18 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{ $title := cond .IsHome (printf "YRemote — %s%s" (T "hero_title") (T "hero_accent")) (printf "%s · YRemote" .Title) }}
+<title>{{ $title }}</title>
+{{ $desc := .Description | default (T "hero_lede") }}
+<meta name="description" content="{{ $desc }}">
+<meta name="color-scheme" content="dark">
+<link rel="canonical" href="{{ .Permalink }}">
+{{ range .AllTranslations }}<link rel="alternate" hreflang="{{ .Language.Locale }}" href="{{ .Permalink }}">
+{{ end }}
+<meta property="og:title" content="{{ $title }}">
+<meta property="og:description" content="{{ $desc }}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{ .Permalink }}">
+{{ with partial "media-url.html" (dict "name" "session" "file" "jpg-1600") }}<meta property="og:image" content="{{ . | absURL }}">{{ end }}
+<link rel="icon" href="{{ "favicon.svg" | relURL }}" type="image/svg+xml">
+{{ $css := resources.Get "css/site.css" | minify | fingerprint }}
+<link rel="stylesheet" href="{{ $css.RelPermalink }}" integrity="{{ $css.Data.Integrity }}">

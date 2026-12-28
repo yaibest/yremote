@@ -1,0 +1,7 @@
+public/
+resources/
+.hugo_build.lock
+static/media/
+data/media.json
+data/releases.json
+__pycache__/

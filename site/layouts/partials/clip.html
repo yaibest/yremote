@@ -1,0 +1,9 @@
+{{- /* a video, played when in view (site.js): name, theme, class ("lazy" for the page's own observer, "tv" for the tour's) */ -}}
+{{- $e := partial "media-entry.html" . -}}
+{{- if $e -}}
+{{- $b := site.Params.mediaBase -}}
+<video class="{{ .class | default "lazy" }}" muted loop playsinline preload="none" data-seconds="{{ $e.seconds }}" width="{{ $e.w }}" height="{{ $e.h }}" poster="{{ $b }}{{ (index $e.files (cond (isset $e.files "avif") "avif" "jpg")).path }}"{{ with .label }} aria-label="{{ . }}"{{ end }}>
+  {{ with index $e.files "av1.mp4" }}<source data-src="{{ $b }}{{ .path }}" type="video/mp4; codecs=av01.0.08M.08">{{ end }}
+  {{ with index $e.files "mp4" }}<source data-src="{{ $b }}{{ .path }}" type="video/mp4">{{ end }}
+</video>
+{{- else -}}<div class="missing">{{ .name }}</div>{{- end -}}

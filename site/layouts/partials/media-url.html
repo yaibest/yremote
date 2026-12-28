@@ -1,0 +1,4 @@
+{{- /* one file's URL: name, file (jpg-1600, avif-800 ..., av1.mp4, mp4, avif, jpg), theme */ -}}
+{{- $u := "" -}}
+{{- with partial "media-entry.html" . -}}{{- with index .files $.file -}}{{- $u = printf "%s%s" site.Params.mediaBase .path -}}{{- end -}}{{- end -}}
+{{- return $u -}}

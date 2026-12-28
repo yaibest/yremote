@@ -37,6 +37,7 @@
 #include "yremote/proto/recent.h"
 #include "yremote/ui/remote_view.h"
 #include "app/strings.h"
+#include "app/take.h"
 #include "yremote/ui/desk_words.h"
 #include "yremote/viewer/viewer.h"
 
@@ -1194,6 +1195,7 @@ static int service_command(int argc, char **argv) {
     const char *cmd = argv[1];
     char dir[1100], err[256] = "";
     yr_conf_service_dir(dir, sizeof dir);
+    if (!strcmp(cmd, "--version")) { printf("YRemote %s\n", YREMOTE_VERSION); return 0; }   /* (a package's check too: .github/workflows/packages.yml) */
     if (!strcmp(cmd, "--service")) {
         signal(SIGINT, on_signal);
         signal(SIGTERM, on_signal);
@@ -1424,11 +1426,15 @@ static void present_measure(cui_app *app) {
 
 /* (tests: YREMOTE_TEST_INPUT="SECONDS WHAT ..;..": a person's hand, in order: "3 m 200 300" the pointer there, "d" / "u"
  * the left button, "D" / "U" the right one, "k CODE MODS" a key (cui_key, CUI_MOD_*), "t TEXT" typed, "K CODE DOWN MODS" a
- * key as the system says it (its own code) to the picture, "f 0" another window in front, "f 1" this one again) */
+ * key as the system says it (its own code) to the picture, "f 0" another window in front, "f 1" this one again; for takes
+ * (take.h): "g X Y S" the pointer glides there over S seconds, "w DY" the wheel, "r 1" / "r 0" the frames written or held
+ * back, "s NAME" a still, "q" the end) */
 static void test_input(cui_ctx *ui) {
     static const char *at;
     static double t0;
     static bool begun, behind;
+    static float gx0, gy0, gx1, gy1, px, py;   /* a glide: from, to; the pointer */
+    static double g0, gs;
     if (!begun) {
         begun = true;
         at = getenv("YREMOTE_TEST_INPUT");
@@ -1440,6 +1446,15 @@ static void test_input(cui_ctx *ui) {
     }
     if (!at || !*at) return;
     cui_request_wakeup(ui, 0.016f);
+    if (gs > 0) {
+        double k = (cui_time(ui) - g0) / gs;
+        if (k > 1) k = 1;
+        float u = (float)(k * k * k * (k * (k * 6 - 15) + 10));
+        px = gx0 + (gx1 - gx0) * u;
+        py = gy0 + (gy1 - gy0) * u;
+        cui_input_mouse_move(ui, px, py);
+        if (k >= 1) gs = 0;
+    }
     cui_input_focus(ui, !behind);   /* (a test's window is not the front one: as if it were) */
     char *e, what;
     double t = strtod(at, &e);
@@ -1448,7 +1463,17 @@ static void test_input(cui_ctx *ui) {
     what = *e ? *e++ : 0;
     const char *end = strchr(e, ';');
     size_t n = end ? (size_t)(end - e) : strlen(e);
-    if (what == 'm') { float x = strtof(e, &e), y = strtof(e, NULL); cui_input_mouse_move(ui, x, y); }
+    if (what == 'm') { px = strtof(e, &e); py = strtof(e, NULL); cui_input_mouse_move(ui, px, py); }
+    else if (what == 'g') { gx0 = px; gy0 = py; gx1 = strtof(e, &e); gy1 = strtof(e, &e); gs = strtod(e, NULL); g0 = cui_time(ui); }
+    else if (what == 'w') cui_input_scroll(ui, 0, strtof(e, NULL));
+    else if (what == 'r') take_set(strtol(e, NULL, 10) != 0);
+    else if (what == 'p') take_pointer(strtol(e, NULL, 10) != 0);
+    else if (what == 'q') cui_app_quit(A.app);
+    else if (what == 's' && n > 1) {
+        char name[64];
+        yb_snprintf(name, sizeof name, "%.*s", (int)(n - 1 < 63 ? n - 1 : 63), e + 1);
+        take_still(name);
+    }
     else if (what == 'd' || what == 'u') cui_input_mouse_button(ui, CUI_MOUSE_LEFT, what == 'd');
     else if (what == 'D' || what == 'U') cui_input_mouse_button(ui, CUI_MOUSE_RIGHT, what == 'D');
     else if (what == 'k') { int k = (int)strtol(e, &e, 10), m = (int)strtol(e, NULL, 10); cui_input_key(ui, (cui_key)k, true, m); cui_input_key(ui, (cui_key)k, false, m); }
@@ -1488,13 +1513,14 @@ int main(int argc, char **argv) {
         app_secrets_take_saved(old);
     }
     yr_host_name(A.name, sizeof A.name);
+    if (A.demo && getenv("YREMOTE_NAME")) yb_snprintf(A.name, sizeof A.name, "%s", getenv("YREMOTE_NAME"));   /* (a demo's computer) */
     int win_w = 1280, win_h = 800;   /* (YREMOTE_WINDOW=WxH: a small window to check the layout in) */
     if (getenv("YREMOTE_WINDOW")) sscanf(getenv("YREMOTE_WINDOW"), "%dx%d", &win_w, &win_h);
     cui_app *app = cui_app_create(&(cui_app_desc){ .title = S(STR_app), .width = win_w, .height = win_h, .min_width = 760,
                                                    .min_height = 520, .renderer = CUI_RENDERER_GPU,
                                                    /* (YREMOTE_LIGHT, YREMOTE_DARK: that theme, not the system's: screenshots) */
                                                    .follow_system_theme = !getenv("YREMOTE_LIGHT") && !getenv("YREMOTE_DARK"),
-                                                   .accent = CUI_ACCENT_NEUTRAL,
+                                                   .accent = CUI_ACCENT_NEUTRAL, .fixed_dt = take_dt(),
 #ifdef __APPLE__
                                                    /* (the window's buttons over the sidebar's card, as ycode's: window.c) */
                                                    .custom_titlebar = true, .titlebar_height = 2 * KIT_MARGIN + KIT_TOP_BAR,
@@ -1657,8 +1683,10 @@ int main(int argc, char **argv) {
             free(px);
             cui_app_quit(app);
         }
+        take_frame(ui, app);
         frame_built_us = yr_now_us();   /* (the frame built: its present follows in cui_app_frame) */
     }
+    take_end();
     yr_desk_free(&A.desk);
     if (WK.started) {   /* (the worker ends within a second; an HTTP fetch at most its timeout) */
         uv_mutex_lock(&A.prompt_lock);

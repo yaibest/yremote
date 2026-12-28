@@ -1,0 +1,14 @@
+{{ define "main" }}
+<div class="page wrap">
+  <header class="phead"><div class="cap">{{ T "nav_download" }}</div><h1>{{ .Title }}</h1><p>{{ .Description }}</p></header>
+  {{ partial "platforms.html" . }}
+  {{ with hugo.Data.releases }}{{ with .assets }}
+  <div class="tablewrap" style="margin-top:48px"><table class="files">
+    <tr><th>{{ T "download_file" }}</th><th>{{ T "download_size" }}</th><th>SHA-256</th></tr>
+    {{ range . }}<tr><td><a href="{{ .url }}">{{ .name }}</a></td><td>{{ div .size 1000000.0 | lang.FormatNumber 1 }} MB</td>
+      <td>{{ with .sha256 }}<code class="sha">{{ substr . 0 16 }}…</code> <button class="copybtn" data-copy="{{ . }}">{{ T "download_copy" }}</button>{{ end }}</td></tr>{{ end }}
+  </table></div>
+  {{ end }}{{ end }}
+  <div class="prose" style="margin-top:56px">{{ .Content }}</div>
+</div>
+{{ end }}

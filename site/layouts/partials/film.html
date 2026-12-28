@@ -1,0 +1,4 @@
+{{- /* the film, loaded when it is asked for: name, label, url */ -}}
+<video controls playsinline preload="none" width="1920" height="1080" aria-label="{{ .label }}" id="{{ .name }}" hidden>
+  <a href="{{ .url }}">{{ .label }}</a>
+</video>

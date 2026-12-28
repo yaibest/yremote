@@ -1,0 +1,29 @@
+baseURL = "https://remote.yai.best/"
+title = "YRemote"
+defaultContentLanguage = "en"
+defaultContentLanguageInSubdir = false
+enableRobotsTXT = true
+disableKinds = ["taxonomy", "term", "section", "RSS"]
+
+[params]
+  mediaBase = "/media/"
+  repo = "https://github.com/yaibest/yremote"
+  ycode = "https://code.yai.best/"
+
+[markup.goldmark.renderer]
+  unsafe = false
+
+[languages]
+  [languages.en]
+    label = "English"
+    locale = "en"
+    contentDir = "content/en"
+    weight = 1
+  [languages.zh]
+    label = "简体中文"
+    locale = "zh-CN"
+    contentDir = "content/zh"
+    weight = 2
+
+[minify]
+  minifyOutput = true

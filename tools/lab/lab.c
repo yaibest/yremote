@@ -156,8 +156,9 @@ int lab_host(const lab_opts *o) {
     node_common(o, &c.node, psk, &platform, &plen);
     c.node.direct_port = (uint16_t)o->port;
     c.node.psk = psk;
-    c.name = "lab host";
-    c.source = o->src && !strcmp(o->src, "screen") ? yr_source_screen() : lab_synth_source(o->w, o->h, o->motion);
+    c.name = getenv("YREMOTE_LAB_NAME") ? getenv("YREMOTE_LAB_NAME") : "lab host";
+    c.source = o->src && !strcmp(o->src, "screen") ? yr_source_screen()
+             : o->src && strchr(o->src, '.') ? lab_play_source(o->src, o->w, o->h) : lab_synth_source(o->w, o->h, o->motion);
     c.hooks.decide = decide_all;
     c.hooks.file = file_ev;
     c.hooks.u = "lab host";

@@ -26,7 +26,7 @@ typedef struct {
     const char *grant;               /* host: one-time grants' tokens (hex, comma separated); view: the one to give */
     bool grant_only;
     const char *psk;                 /* direct: the key itself (64 hex), over --key's passphrase */                 /* host: only grants let a viewer in */
-    const char *src;                 /* host: synth | screen */
+    const char *src;                 /* host: synth | screen | a film (play.c) */
     int w, h, fps, motion, seconds, fec;
     bool relays_only, same_clock, input, log_input;
     bool lan;                        /* netem: a viewer on another machine too (else this one's only) */
@@ -123,5 +123,6 @@ bool lab_pages_picture(const yr_vpic *pic, uint64_t captured, uint64_t decoded);
 void lab_pages_end(void);
 yr_audio_source *lab_tone_source(void);
 yr_source *lab_synth_source(int w, int h, int motion);
+yr_source *lab_play_source(const char *file, int w, int h);   /* play.c: a film as the screen */
 
 #endif

@@ -1,0 +1,6 @@
+{{ define "main" }}
+<div class="page wrap narrow">
+  <header class="phead"><h1>{{ .Title }}</h1>{{ with .Description }}<p>{{ . }}</p>{{ end }}</header>
+  <article class="prose" data-pagefind-body>{{ .Content }}</article>
+</div>
+{{ end }}
