@@ -97,6 +97,9 @@ import java.util.Locale
  *  come in every size. */
 private const val UPRIGHT = 1.2f
 private const val BAR = 56f
+/** How far the panel comes in from. No further: what of it began off the screen could stay unknown to a screen reader (what
+ *  the system keeps of the page then is not told of the move). */
+private val SLIDE = 24.dp
 
 @Composable
 fun RemotePage(c: Connection) = BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
@@ -156,6 +159,7 @@ private fun BoxScope.SessionPage(c: Connection, l: Live, tall: Boolean, w: Float
     LifecycleEventEffect(Lifecycle.Event.ON_START) { if (left != 0L) { s.back((SystemClock.elapsedRealtime() - left) / 1000.0); left = 0 } }
 
     val picture = c.shown == Tool.PICTURE && s.seen
+    val slide = with(LocalDensity.current) { SLIDE.roundToPx() }
     val edge = WindowInsets.navigationBars.getBottom(LocalDensity.current) / LocalDensity.current.density
     val zone = minOf(maxOf(h * 0.46f, 320f), 460f, h * 0.56f)     // (as high as a keyboard: that takes its place and the picture stays)
     val pad = tall && !s.direct && s.acts
@@ -179,7 +183,7 @@ private fun BoxScope.SessionPage(c: Connection, l: Live, tall: Boolean, w: Float
                 Box(Modifier.fillMaxWidth().height(room), Alignment.BottomCenter) {
                     if (pad && !panel) TouchPad(if (habits.padSeen <= 3) listOf(w(R.string.pad_hint), w(R.string.pad_hint_two)) else listOf(),
                         Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = if (habits.keysTall) 58.dp else 0.dp))
-                    Slid(panel, slideInVertically { it / 3 }, slideOutVertically { it / 3 }) { Panel(s, deeds, Modifier.widthIn(max = 560.dp).fillMaxSize().padding(start = 8.dp, end = 8.dp, top = 8.dp)) }
+                    Slid(panel, slideInVertically { slide }, slideOutVertically { slide }) { Panel(s, deeds, Modifier.widthIn(max = 560.dp).fillMaxSize().padding(start = 8.dp, end = 8.dp, top = 8.dp)) }
                 }
                 BottomBar(s, panel, { panel = it }, Modifier.height(BAR.dp))
             }
@@ -192,7 +196,7 @@ private fun BoxScope.SessionPage(c: Connection, l: Live, tall: Boolean, w: Float
                     Box(Modifier.size(42.dp, 32.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape), Alignment.Center) { Icon(Icons.Filled.MoreHoriz, w(R.string.menu), tint = Color.White) }
                 }
             }
-            Slid(panel, slideInHorizontally { it / 3 }, slideOutHorizontally { it / 3 }, Modifier.align(Alignment.TopEnd)) { Panel(s, deeds, Modifier.width(356.dp).padding(8.dp)) }
+            Slid(panel, slideInHorizontally { slide }, slideOutHorizontally { slide }, Modifier.align(Alignment.TopEnd)) { Panel(s, deeds, Modifier.width(356.dp).padding(8.dp)) }
         }
     }
     when (c.shown) {

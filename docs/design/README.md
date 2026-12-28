@@ -41,6 +41,7 @@
 | 设了访问密码，同账号的设备也要输（可在被控端本机关掉）；密码验证改成 CPace，不留旧协议 | 12-23 | [`security.md`](security.md) |
 | 安全审查的“高”没修完，不发公开版本、不加新功能 | 12-23 | [`../security-review-2.md`](../security-review-2.md) |
 | 手机端：先 iOS、先做独立的应用；只做控制端；Swift、Kotlin 只在 `apps/` 里写界面和系统接口；画面组件是 `apps/` 里独立的模块，不进 libyremote | 12-25 | [`mobile.md`](mobile.md) |
+| 手机竖着拿时上面是画面、下面是触摸板，按宽窄排不按机型；“所有窗口”“显示桌面”发系统默认的快捷键，不加协议 | 12-28 | [`mobile.md`](mobile.md) |
 
 ## 文件
 
@@ -58,7 +59,7 @@
 | [`app.md`](app.md) | 程序壳：设备列表、连接、控制窗口、托盘、设置；CUI 要加的东西 |
 | [`device-home.md`](device-home.md) | 设计提案：设备卡片、本地保存、在线状态和一键重连 |
 | [`embed.md`](embed.md) | 接进 ycode：拆成库、进程、身份和平台、交接的凭据、控制端在 ycode 里 |
-| [`mobile.md`](mobile.md) | 手机端：分层、触控、键盘、扫码、文件和终端、离开和回来、Android 不一样的地方 |
+| [`mobile.md`](mobile.md) | 手机端：分层、竖屏和横屏的画面页、触控、外接鼠标和键盘、首页和设备页、扫码、文件和终端、离开和回来、Android 不一样的地方 |
 
 ## 不做
 

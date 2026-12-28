@@ -50,7 +50,7 @@ dev_install() {
 dev_test() {
     local t=$1 a=" -e lang ${WORDS:-en-US}" D=/sdcard/Android/media/best.yai.yremote.uitest; shift
     while [ $# -gt 1 ]; do a="$a -e $1 '$2'"; shift 2; done
-    adb_ shell "rm -f $D/*.png"
+    adb_ shell "rm -f $D/*.png $D/*.xml"
     adb_ shell "am instrument -w -e class best.yai.yremote.uitest.AppTest#$t $a best.yai.yremote.uitest/androidx.test.runner.AndroidJUnitRunner" > "$S/test-$t.log" 2>&1
     [ -z "${SHOTS:-}" ] || { mkdir -p "$SHOTS"; adb_ pull "$D/." "$SHOTS/" > /dev/null 2>&1; }
     if grep -q "^OK (1 test)" "$S/test-$t.log"; then echo "$(basename "$0" .sh): $t: ok"; else

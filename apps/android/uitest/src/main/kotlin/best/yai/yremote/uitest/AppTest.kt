@@ -36,7 +36,7 @@ class AppTest {
     private val shots = ins.context.externalMediaDirs[0]
 
     private fun arg(k: String): String = env.getString(k) ?: error("no argument $k")
-    private fun wait(s: BySelector, seconds: Int = 15): UiObject2 = dev.wait(Until.findObject(s), seconds * 1000L) ?: run { shot("failed"); throw AssertionError("not there: $s") }
+    private fun wait(s: BySelector, seconds: Int = 15): UiObject2 = dev.wait(Until.findObject(s), seconds * 1000L) ?: run { shot("failed"); dev.dumpWindowHierarchy(File(shots, "failed.xml")); throw AssertionError("not there: $s") }
     private fun any(id: String, seconds: Int = 15) = wait(By.res(id), seconds)
     /** The app's own word (the names of res/values/words.xml), in the language the run has; up to what it puts in. */
     private val words by lazy {
@@ -45,6 +45,8 @@ class AppTest {
     }
     private fun say(name: String): String = words.getString(words.getIdentifier(name, "string", APP).also { check(it != 0) { "no word $name" } }).substringBefore("%1")
     private fun word(name: String, seconds: Int = 15) = wait(By.text(say(name)), seconds)
+    /** A transfer's line when it is through: "Done · 1.07 GB" (the sheet's own button says only "Done"). */
+    private fun through(seconds: Int = 15) = wait(By.text(Pattern.compile("${Pattern.quote(say("tk_done"))} · .*")), seconds)
     private fun starts(name: String, seconds: Int = 15) = wait(By.text(Pattern.compile("${Pattern.quote(say(name))}.*", Pattern.DOTALL)), seconds)
     /** (what is found may be made anew before it is touched: found again then) */
     private fun <T> on(s: BySelector, seconds: Int = 15, f: (UiObject2) -> T): T {
@@ -68,7 +70,7 @@ class AppTest {
     /** Its files or its terminals, or to end it, from the panel. */
     private fun tool(name: String) {
         tap("menu", 20)
-        on(By.res("panel")) { it.wait(Until.findObject(By.text(say(name))), 5000)!!.click() }
+        on(By.text(say(name)).hasAncestor(By.res("panel"))) { it.click() }
     }
 
     @Before fun awake() { dev.wakeUp(); dev.executeShellCommand("wm dismiss-keyguard") }
@@ -127,7 +129,7 @@ class AppTest {
         tap("entry-hello.txt")
         tapWord("download")
         tap("transfers")
-        starts("tk_done")
+        through()
         shot("transfers")
         tap("transfers-done")
         tap("folder-menu")
@@ -153,11 +155,15 @@ class AppTest {
         tool("disconnect")
         any("computer-${arg("number")}")
         shot("home-after")
-        tap("more-${arg("number")}")
-        any("enter")
-        shot("computer")
-        tap("back")
-        tap("computer-${arg("number")}")        // (paired: no code; the password was not kept: asked)
+        val wide = dev.findObject(By.res("enter")) != null     // (its page beside the list: a tap shows it)
+        fun go() { tap("computer-${arg("number")}"); if (wide) tap("enter") }
+        if (!wide) {
+            tap("more-${arg("number")}")
+            any("enter")
+            shot("computer")
+            tap("back")
+        }
+        go()        // (paired: no code; the password was not kept: asked)
         type("ask-password", arg("password"))
         tapWord("remember")
         tap("again")
@@ -165,7 +171,7 @@ class AppTest {
             tap("menu", 20)
             word("keyboard", 20)                // (only there once it may be controlled)
             on(By.res("disconnect")) { b -> b.click() }
-            if (it == 0) tap("computer-${arg("number")}")
+            if (it == 0) go()
         }
         any("settings")
     }
@@ -211,7 +217,7 @@ class AppTest {
         tool("open_files")
         tap("transfers")
         shot("going")
-        starts("tk_done", 150)
+        through(200)
         shot("done")
     }
 

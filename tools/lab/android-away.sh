@@ -7,7 +7,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 . "$ROOT/tools/lab/android-dev.sh"
 L=$ROOT/build-rel/yremote-lab
-P=${PORT:-7300}
+P=${PORT:-7310}      # (7300 is the program's own: a YRemote that runs here has it)
 S=$(mktemp -d "${TMPDIR:-/tmp}/android-away.XXXXXX")
 F=lab-$$.bin
 there() { adb_ "$@" 2>/dev/null | tr -d '\r'; }
