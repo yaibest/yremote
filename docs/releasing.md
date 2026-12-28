@@ -4,14 +4,14 @@ GitHub Actions，都在 `.github/workflows/`；构建和打包用仓库自己的
 
 | 工作流 | 什么时候跑 | 做什么 |
 |---|---|---|
-| `ci.yml` | 每次推 `master`、`yremote/**`，每个 PR | 分层、密钥、版本、生成文件的检查；fuzz 种子；macOS（ASan / UBSan）的单元测试和功能类的端到端检查；再调 `packages.yml` 打没签名的包（留 7 天） |
+| `ci.yml` | 每次推 `master`、`yremote/**`，每个 PR | 分层、密钥、版本、生成文件的检查；fuzz 种子；macOS（ASan / UBSan）的单元测试；再调 `packages.yml` 打没签名的包（留 7 天） |
 | `packages.yml` | 被 `ci.yml`、`release.yml` 调用 | macOS 的 dmg、zip（发布时签名、公证）；Windows 用 VS 2022 编、跑单元测试，在 Ubuntu 上打 zip 和 NSIS 安装程序，再到干净的 Windows 上静默安装、启动、卸载 |
 | `phone.yml` | `apps/`、`third_party/` 等变了 | 手机引擎，iOS（模拟器）和 Android（debug、release）的应用；debug APK 留 7 天。只编不测 |
 | `fuzz.yml` | 每天一次 | 每个 fuzz 目标 90 秒，语料接着上次的跑；崩了就失败，输入在 artifact 里 |
 | `release.yml` | 推 `v*` 的 tag | 上面的测试和包，`SHA256SUMS`、来源证明，建 GitHub release，再更新官网 |
 | `site.yml` | `site/` 变了、发布或撤回了版本、手动 | 官网构建、检查，`master` 的部署到 Cloudflare Pages |
 
-端到端检查在 CI 里只跑功能类的九项（`tools/lab/ci-checks.sh`，macOS）；帧率、多显示器这些要量速度的，和全部检查（`tests/run.sh`）一起由 `tools/release.sh` 在本机跑。GitHub 的 macOS 虚拟机有硬件编码器，Windows 的没有，那边跳过 `video_codec`、`video_rate`、`video_floor`。
+端到端检查（`tests/run.sh`）和会编码的单元测试（`video_codec`、`video_rate`、`video_floor`）不在 CI 里，由 `tools/release.sh` 在本机跑。GitHub 的 Windows 虚拟机没有硬件编码器；macOS 的有，但系统的编码服务会停住不回应：2026-12-28 试过在上面跑九项端到端检查，三台机器都在三轮之内卡死，线程栈都停在 `VTCompressionSessionEncodeFrame` 等 XPC 回应，我们的代码不在回调里。
 
 GitHub 的 macOS 机器常不够：排队满 15 分钟，任务没开始就被取消。`retry.yml` 把这种任务重排，最多两次；它要在 `master` 上才起作用。
 

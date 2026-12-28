@@ -1,7 +1,8 @@
 # Each push and pull request: the checks, the fuzz seeds, the unit tests on macOS (ASan, UBSan) and Windows, and the
-# packages made as a release makes them (packages.yml), unsigned, kept as artifacts for a week. Of the end-to-end checks
-# those of what works (tools/lab/ci-checks.sh); all of them, the pictures' speed too, are tests/run.sh's, on a Mac:
-# tools/release.sh runs it before a release. release.yml calls this for a tag, and makes the packages itself.
+# packages made as a release makes them (packages.yml), unsigned, kept as artifacts for a week. The end-to-end checks
+# (tests/run.sh) and the tests that encode are not run here: Windows has no hardware encoder, and macOS's stops
+# answering now and then (docs/releasing.md). tools/release.sh runs them on a Mac before a release.
+# release.yml calls this for a tag, and makes the packages itself.
 name: ci
 on:
   push:
@@ -37,29 +38,16 @@ jobs:
       - name: The fuzz seeds, once each
         run: CC=clang third_party/libyremote/tools/fuzz.sh replay
 
-  macos:   # (one job: GitHub is short of these machines)
+  macos:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with: { submodules: true }
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON
       - run: cmake --build build -j4
-      - run: build/yremote_unit
+      - run: build/yremote_unit -video_codec -video_rate -video_floor   # (the encoder of GitHub's Macs stops answering at times)
       - run: build/yremote_app_unit
-      - run: cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release && cmake --build build-rel -j4 --target yremote-lab
-      - name: The lab's end-to-end checks (what works, not how fast)
-        env:
-          LAB_TMP: ${{ runner.temp }}/lab
-        run: tools/lab/ci-checks.sh build-rel
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
-        if: failure()
-        with:
-          name: lab-logs
-          path: |
-            ${{ runner.temp }}/lab/**/*.log
-            ${{ runner.temp }}/lab/*.out
-          retention-days: 7
 
   packages:
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
