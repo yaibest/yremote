@@ -56,17 +56,17 @@ jobs:
         with: { submodules: true }
       - run: cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release && cmake --build build-rel -j4 --target yremote-lab
       - name: The lab's checks
-        run: |
-          bad=
-          for c in password grant reconnect revoke files tasks service user-host privacy; do
-            echo "::group::$c"
-            LAB_TMP=$RUNNER_TEMP/lab tools/lab/$c-check.sh build-rel && r=ok || { r=FAILED; bad="$bad $c"; }
-            echo "::endgroup::"; echo "$c $r"
-          done
-          [ -z "$bad" ] || { echo "::error::failed:$bad"; exit 1; }
+        env:
+          LAB_TMP: ${{ runner.temp }}/lab
+        run: tools/lab/ci-checks.sh build-rel
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         if: failure()
-        with: { name: lab-logs, path: '${{ runner.temp }}/lab/**/*.log', retention-days: 7 }
+        with:
+          name: lab-logs
+          path: |
+            ${{ runner.temp }}/lab/**/*.log
+            ${{ runner.temp }}/lab/*.out
+          retention-days: 7
 
   packages:
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
