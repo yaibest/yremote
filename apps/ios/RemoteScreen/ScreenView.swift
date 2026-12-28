@@ -7,12 +7,15 @@ import YRemoteEngine
 
 public struct RemoteScreen: UIViewRepresentable {
     @ObservedObject var session: RemoteSession
-    let low: CGFloat, fill: Bool, front: Bool
+    let low: CGFloat, fill: Bool, split: Bool, front: Bool, words: BoardWords
     /// low: how much of its lower part something else is drawn over (a pad): the picture is above it, the fingers there are the
-    /// screen's all the same. fill: the picture as high as what is left (yr_touch_fill). front: a real keyboard's keys are its.
-    public init(_ s: RemoteSession, low: CGFloat = 0, fill: Bool = false, front: Bool = true) { session = s; self.low = low; self.fill = fill; self.front = front }
-    public func makeUIView(context: Context) -> ScreenView { ScreenView(session) }
-    public func updateUIView(_ v: ScreenView, context: Context) { v.follow(low: low, fill: fill, front: front) }
+    /// screen's all the same. fill: the picture as high as what is left (yr_touch_fill). split: a pad is under it, and the picture's fingers are its own
+    /// (yr_touch_split). front: a real keyboard's keys are its.
+    public init(_ s: RemoteSession, words: BoardWords, low: CGFloat = 0, fill: Bool = false, split: Bool = false, front: Bool = true) {
+        session = s; self.words = words; self.low = low; self.fill = fill; self.split = split; self.front = front
+    }
+    public func makeUIView(context: Context) -> ScreenView { ScreenView(session, words) }
+    public func updateUIView(_ v: ScreenView, context: Context) { v.follow(low: low, fill: fill, split: split, front: front) }
     public static func dismantleUIView(_ v: ScreenView, coordinator: ()) { v.end() }
 }
 
@@ -21,7 +24,7 @@ public final class ScreenView: UIView, UIGestureRecognizerDelegate, UIPointerInt
     private let session: RemoteSession
     private var painter: Painter?
     private let pointer = Pointer()
-    private let field = KeyField()
+    private let field: KeyField
     private let marked = UILabel()
     private var link: CADisplayLink?
     private var dirty = true
@@ -29,15 +32,16 @@ public final class ScreenView: UIView, UIGestureRecognizerDelegate, UIPointerInt
     private var ids = [ObjectIdentifier: Int32](), nextID: Int32 = 1
     private var low: CGFloat = 0, keyboard: CGFloat = 0     // (both from the bottom: the larger one covers)
     private var cover: CGFloat { max(low, keyboard) }
-    private var fill = false, front = false
+    private var fill = false, split = false, front = false
     private var idle = 0
     private var hard = GCKeyboard.coalesced != nil          // a real keyboard is there
     private var held: UIEvent.ButtonMask = []               // the mouse's
     private var over = CGRect.zero                          // where the picture is seen: the mouse's own pointer is not shown on it
     private lazy var hides = UIPointerInteraction(delegate: self)
 
-    init(_ s: RemoteSession) {
+    init(_ s: RemoteSession, _ w: BoardWords) {
         session = s
+        field = KeyField(w)
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         isAccessibilityElement = true
@@ -79,10 +83,11 @@ public final class ScreenView: UIView, UIGestureRecognizerDelegate, UIPointerInt
     public override func didMoveToWindow() { focus() }
 
     /// SwiftUI's news: the keyboard wanted or not, the bar's modifiers, what is around the picture.
-    func follow(low l: CGFloat, fill f: Bool, front t: Bool) {
-        field.bar(mods: session.mods, mac: Int(session.hostOS) <= YR_OS_MAC)
+    func follow(low l: CGFloat, fill f: Bool, split s: Bool, front t: Bool) {
+        field.bar(mods: session.mods, locked: session.locked, mac: Int(session.hostOS) <= YR_OS_MAC, page: session.board)
         front = t
         focus()
+        if s != split, let p = session.p { split = s; yr_phone_split(p, s) }
         if f != fill, let p = session.p { fill = f; yr_phone_fill(p, f); wake() }
         if l != low { low = l; area() }
     }
@@ -92,9 +97,10 @@ public final class ScreenView: UIView, UIGestureRecognizerDelegate, UIPointerInt
     private func focus() {
         guard front, window != nil else { return }
         let types = session.typing && hard && session.acts
-        let wanted = session.keyboard || types
+        let own = session.keyboard && session.board == BoardPage.typing
+        let wanted = own || types
         session.types(session.typing && wanted)
-        field.barless = !session.keyboard
+        field.barless = !own
         if wanted { if !field.isFirstResponder { field.becomeFirstResponder() } } else if !isFirstResponder { becomeFirstResponder() }
     }
     @objc private func hardKeys() { hard = GCKeyboard.coalesced != nil; focus() }

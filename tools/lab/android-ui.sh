@@ -17,7 +17,7 @@ WANT=${*:-phone tablet}
 ALL=${SHOTS:-}
 RC=0
 host() {
-    YREMOTE_LAB_LOG_KEYS=1 YREMOTE_LAB_LOG_POINTS=1 YREMOTE_NO_CLIP=1 "$ROOT/build-rel/yremote-lab" host --port "$P" --key "$KEY" --log-input --seconds 170 --dir "$S/h" > "$S/$1.log" 2>&1 &
+    YREMOTE_LAB_LOG_KEYS=1 YREMOTE_LAB_LOG_POINTS=1 YREMOTE_NO_CLIP=1 "$ROOT/build-rel/yremote-lab" host --port "$P" --key "$KEY" --log-input --seconds 320 --dir "$S/h" > "$S/$1.log" 2>&1 &
     H=$!
 }
 want() { if grep -qE "$3" "$S/$1.log"; then echo "android-ui: $1: $2: ok"; else echo "android-ui: $1: $2: FAILED"; RC=1; fi; }
@@ -30,16 +30,24 @@ if [[ $WANT == *phone* ]]; then
     run phone back
     kill $H; wait $H 2>/dev/null
     want phone "the pointer moved" "point move"
-    count phone "a click and the button held, nothing while only watching" 2 "point down .* button 1"
+    count phone "clicks and drags on the pad and on the picture, nothing while only watching" 5 "point down .* button 1"
     count phone "right clicks" 1 "point down .* button 2"
     count phone "the middle button" 1 "point down .* button 3"
     want phone "every window (Ctrl+Up)" "key 52 down mods 01"
+    want phone "a key of a phone on its side" "key 3c down"
+    if [ "$(grep -cE "key 1a down" "$S/phone.log")" -ge 10 ]; then echo "android-ui: phone: a drawn key held: ok"; else echo "android-ui: phone: a drawn key held: FAILED"; RC=1; fi
+    count phone "Ctrl for one key" 1 "key 1b down mods 01"
+    count phone "... and no more" 1 "key 1b down mods 00"
+    count phone "Shift that stays" 2 "key 1d down mods 02"
+    if grep -E "key (04|0f) " "$S/phone.log" | head -2 | grep -c down | grep -qx 2; then echo "android-ui: phone: two keys at once: ok"; else echo "android-ui: phone: two keys at once: FAILED"; RC=1; fi
+    want phone "F5 of the other page" "key 3e down"
+    want phone "Cmd+C of the shortcuts" "key 06 down mods 08"
     want phone "a letter" "text h"
     want phone "a word composed" "text 你好"
     want phone "a letter taken back" "key 2a down"
     want phone "Ctrl+C from the bar" "key 06 down mods 01"
     want phone "Esc" "key 29 down"
-    want phone "a key of a keyboard" "key 3e down"
+    want phone "a key of a keyboard" "key 3f down"
 fi
 if [[ $WANT == *tablet* ]]; then
     seen() { for i in $(seq 120); do adb_ shell ls "/sdcard/Android/media/best.yai.yremote.uitest/$1.png" > /dev/null 2>&1 && return; sleep 0.5; done; }
@@ -69,6 +77,7 @@ if [[ $WANT == *tablet* ]]; then
     want tablet "the wheel" "point wheel .* notches"
     want tablet "the trackpad's two fingers" "point wheel .* fine"
     want tablet "Ctrl+C is the Mac's Cmd+C" "key 06 down mods 08"
+    want tablet "a drawn key" "key 3b down"
     want tablet "Tab" "key 2b down"
     want tablet "the arrow" "key 51 down"
     want tablet "a letter as its key" "key 04 down"

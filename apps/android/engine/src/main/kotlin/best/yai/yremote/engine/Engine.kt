@@ -129,6 +129,7 @@ object Engine {
     external fun area(h: Long, w: Float, ht: Float, density: Float, cover: Float)
     external fun zoom(h: Long, z: Float)
     external fun fill(h: Long, on: Boolean)
+    external fun split(h: Long, on: Boolean)
     external fun speed(h: Long, s: Float)
     external fun lookOnly(h: Long, on: Boolean)
     external fun touchMode(h: Long, mode: Int)
@@ -151,6 +152,12 @@ object Engine {
     external fun mode(h: Long, w: Int, ht: Int)
     external fun tapKey(h: Long, usage: Int)
     external fun mod(h: Long, usage: Int)
+    // (viewer/keypad.h) a row: usage and width each
+    external fun padKey(h: Long, usage: Int, down: Boolean)
+    external fun shortcut(h: Long, id: Int)
+    external fun padRow(page: Int, row: Int): IntArray
+    external fun padLabel(usage: Int, shift: Boolean, page: Int, os: Int): ByteArray
+    external fun shortcutKeys(id: Int, os: Int): ByteArray
     external fun text(h: Long, text: ByteArray)
     external fun clipSend(h: Long, text: ByteArray)
     external fun display(h: Long, i: Int)

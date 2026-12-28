@@ -3,6 +3,7 @@ package best.yai.yremote.screen
 
 import android.view.KeyEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -63,20 +64,23 @@ private val barKeys = listOf(
 ) + (1..12).map { BarKey("F$it", 0x39 + it) }
 
 /** The keys a phone's keyboard lacks; over the picture's keyboard, and an app's terminals have the same. mods: a bit each
- *  from usage 0xE0, those that are down. mac: the other computer is one (its ⌘ is the Windows key elsewhere). */
+ *  from usage 0xE0, those that are down; locked: that stay so. mac: the other computer is one (its ⌘ is the Windows key
+ *  elsewhere). hide: null where the pages' names are beside it (Tabs): the F keys are on another page there. */
 @Composable
-fun KeyBar(mods: Int, mac: Boolean, modifier: Modifier = Modifier, hide: () -> Unit, tap: (BarKey) -> Unit) {
+fun KeyBar(mods: Int, mac: Boolean, modifier: Modifier = Modifier, locked: Int = 0, hide: (() -> Unit)?, tap: (BarKey) -> Unit) {
     Row(modifier.fillMaxWidth().background(Color(0xFF1B1D20)).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp), Arrangement.spacedBy(6.dp)) {
-            for (k in barKeys) {
+            for (k in barKeys) if (hide != null || k.usage !in 0x3a..0x45) {
+                val stays = k.usage >= 0xe0 && locked shr (k.usage - 0xe0) and 1 != 0
                 val on = k.usage >= 0xe0 && mods shr (k.usage - 0xe0) and 1 != 0
                 Box(Modifier.height(34.dp).widthIn(min = 38.dp).clip(RoundedCornerShape(7.dp)).background(if (on) Color(0xFF3D6FC4) else Color(0xFF33363B))
+                    .then(if (stays) Modifier.border(1.5.dp, Color.White, RoundedCornerShape(7.dp)) else Modifier)
                     .clickable { tap(k) }.testTag("key-${k.name}").padding(horizontal = 11.dp), Alignment.Center) {
                     BasicText(if (k.usage == 0xe3 && !mac) "win" else k.name, style = TextStyle(Color.White, 15.sp))
                 }
             }
         }
-        Box(Modifier.size(48.dp, 44.dp).clickable(onClick = hide).testTag("key-hide"), Alignment.Center) {
+        if (hide != null) Box(Modifier.size(48.dp, 44.dp).clickable(onClick = hide).testTag("key-hide"), Alignment.Center) {
             Image(Icons.Outlined.KeyboardHide, null, colorFilter = ColorFilter.tint(Color.White))
         }
     }

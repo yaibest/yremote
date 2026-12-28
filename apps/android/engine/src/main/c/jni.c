@@ -299,7 +299,7 @@ F(jbyteArray, look)(JNIEnv *e, jclass k, jlong h) {
     yyjson_mut_val *o;
     yyjson_mut_doc *d = obj(&o);
     I("state", l.state); S("why", l.why); S("host", l.host_name); I("grant", l.grant); I("os", l.host_os); I("cursor", l.cursor);
-    I("displays", l.ndisplays); I("display", l.display); I("mods", l.mods); B("files", l.files); B("terms", l.terms); B("tasks", l.tasks); B("sas", l.sas); B("modes", l.modes);
+    I("displays", l.ndisplays); I("display", l.display); I("mods", l.mods); I("locked", l.locked); B("files", l.files); B("terms", l.terms); B("tasks", l.tasks); B("sas", l.sas); B("modes", l.modes);
     return json(e, d);
 }
 
@@ -396,6 +396,7 @@ F(jint, show)(JNIEnv *e, jclass k, jlong h, jlong pa, jfloat density, jfloatArra
 F(void, area)(JNIEnv *e, jclass k, jlong h, jfloat w, jfloat ht, jfloat density, jfloat cover) { yr_phone_area(PH(h)->p, w, ht, density, cover); }
 F(void, zoom)(JNIEnv *e, jclass k, jlong h, jfloat z) { yr_phone_zoom(PH(h)->p, z); }
 F(void, fill)(JNIEnv *e, jclass k, jlong h, jboolean on) { yr_phone_fill(PH(h)->p, on); }
+F(void, split)(JNIEnv *e, jclass k, jlong h, jboolean on) { yr_phone_split(PH(h)->p, on); }
 F(void, speed)(JNIEnv *e, jclass k, jlong h, jfloat s) { yr_phone_speed(PH(h)->p, s); }
 F(void, lookOnly)(JNIEnv *e, jclass k, jlong h, jboolean on) { yr_phone_look_only(PH(h)->p, on); }
 F(void, touchMode)(JNIEnv *e, jclass k, jlong h, jint mode) { yr_phone_touch_mode(PH(h)->p, mode); }
@@ -436,6 +437,28 @@ F(jintArray, modes)(JNIEnv *e, jclass k, jlong h) {
 F(void, mode)(JNIEnv *e, jclass k, jlong h, jint w, jint ht) { yr_phone_mode(PH(h)->p, (uint16_t)w, (uint16_t)ht); }
 F(void, tapKey)(JNIEnv *e, jclass k, jlong h, jint usage) { yr_phone_tap_key(PH(h)->p, (uint16_t)usage); }
 F(void, mod)(JNIEnv *e, jclass k, jlong h, jint usage) { yr_phone_mod(PH(h)->p, (uint16_t)usage); }
+F(void, padKey)(JNIEnv *e, jclass k, jlong h, jint usage, jboolean down) { yr_phone_pad_key(PH(h)->p, (uint16_t)usage, down); }
+F(void, shortcut)(JNIEnv *e, jclass k, jlong h, jint id) { yr_phone_shortcut(PH(h)->p, id); }
+/* a row of the drawn keyboard: usage and width each */
+F(jintArray, padRow)(JNIEnv *e, jclass k, jint page, jint row) {
+    yr_kp_key r[YR_KP_KEYS];
+    jint v[2 * YR_KP_KEYS];
+    int n = yr_kp_row(page, row, r);
+    for (int i = 0; i < n; i++) { v[2 * i] = r[i].usage; v[2 * i + 1] = r[i].width; }
+    jintArray a = (*e)->NewIntArray(e, 2 * n);
+    if (a) (*e)->SetIntArrayRegion(e, a, 0, 2 * n, v);
+    return a;
+}
+F(jbyteArray, padLabel)(JNIEnv *e, jclass k, jint usage, jboolean shift, jint page, jint os) {
+    char l[32];
+    yr_kp_label((uint16_t)usage, shift, page, os, l, sizeof l);
+    return bytes(e, l, strlen(l));
+}
+F(jbyteArray, shortcutKeys)(JNIEnv *e, jclass k, jint id, jint os) {
+    char l[48];
+    yr_sc_label(id, os, l, sizeof l);
+    return bytes(e, l, strlen(l));
+}
 F(void, text)(JNIEnv *e, jclass k, jlong h, jbyteArray text) { char *t = str(e, text); yr_phone_text(PH(h)->p, t); free(t); }
 F(void, clipSend)(JNIEnv *e, jclass k, jlong h, jbyteArray text) { char *t = str(e, text); yr_phone_clip(PH(h)->p, t); free(t); }
 F(void, display)(JNIEnv *e, jclass k, jlong h, jint i) { yr_phone_display(PH(h)->p, i); }

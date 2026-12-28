@@ -24,7 +24,7 @@ one() {   # <phone|tablet> <simulator> <port> <the test>
     mkdir -p "$d"
     xcrun simctl bootstatus "$u" -b > /dev/null
     key=$(openssl rand -hex 16)
-    YREMOTE_LAB_LOG_KEYS=1 YREMOTE_LAB_LOG_POINTS=1 YREMOTE_NO_CLIP=1 "$ROOT/build-rel/yremote-lab" host --port "$p" --key "$key" --log-input --seconds 170 --dir "$d/h" > "$d/host.log" 2>&1 &
+    YREMOTE_LAB_LOG_KEYS=1 YREMOTE_LAB_LOG_POINTS=1 YREMOTE_NO_CLIP=1 "$ROOT/build-rel/yremote-lab" host --port "$p" --key "$key" --log-input --seconds 320 --dir "$d/h" > "$d/host.log" 2>&1 &
     h=$!
     TEST_RUNNER_YREMOTE_DIRECT=127.0.0.1:$p TEST_RUNNER_YREMOTE_KEY=$key xcodebuild test-without-building -project "$ROOT/apps/ios/YRemote.xcodeproj" -scheme YRemote \
         -destination "platform=iOS Simulator,id=$u,arch=arm64" -only-testing:"YRemoteUITests/ScreenTests/$4" -derivedDataPath "$DD" -resultBundlePath "$d/r.xcresult" > "$d/x.log" 2>&1
@@ -37,7 +37,14 @@ one() {   # <phone|tablet> <simulator> <port> <the test>
     want "the pointer moved" "point move"
     want "Ctrl+C" "key 06 down mods 01"
     if [ "$n" = phone ]; then
-        count "a click and the button held, nothing while only watching" 2 "point down .* button 1"
+        count "clicks and drags on the pad and on the picture, nothing while only watching" 5 "point down .* button 1"
+        want "Cmd+C of the shortcuts" "key 06 down mods 08"
+        if [ "$(grep -cE "key 1a down" "$d/host.log")" -ge 10 ]; then echo "phone-ui: $n: a drawn key held: ok"; else echo "phone-ui: $n: a drawn key held: FAILED"; rc=1; fi
+        count "Ctrl for one key" 1 "key 1b down mods 01"
+        count "... and no more" 1 "key 1b down mods 00"
+        count "Shift that stays" 2 "key 1d down mods 02"
+        want "F5 of the other page" "key 3e down"
+        want "a key of a phone on its side" "key 3c down"
         count "right clicks" 1 "point down .* button 2"
         count "the middle button" 1 "point down .* button 3"
         want "every window (Ctrl+Up)" "key 52 down mods 01"
@@ -48,6 +55,7 @@ one() {   # <phone|tablet> <simulator> <port> <the test>
         count "a right click, none from the drag" 1 "point down .* button 2"
         want "the wheel" "point wheel"
         want "Tab" "key 2b down"
+        want "a drawn key" "key 3b down"
         want "the arrow" "key 51 down"
         want "Cmd+W is the computer's" "key 1a down"
         want "Cmd+V is the computer's" "key 19 down"

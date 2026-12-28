@@ -31,10 +31,12 @@ public struct RemoteSizes {
     @Published public private(set) var displays = 0
     @Published public private(set) var display = 0
     @Published public private(set) var canControl = false
-    @Published public private(set) var mods: UInt32 = 0
+    @Published public private(set) var mods: UInt32 = 0        // the drawn modifiers down; those that stay so
+    @Published public private(set) var locked: UInt32 = 0
     public let meter = RemoteMeter()
     public private(set) var figures: RemoteFigures { get { meter.figures } set { meter.figures = newValue } }
     @Published public var keyboard = false
+    @Published public var board = BoardPage.typing             // which page of it
     @Published public var direct: Bool { didSet { if let p { yr_phone_touch_mode(p, Int32(direct ? YR_TOUCH_DIRECT : YR_TOUCH_PAD)) } } }
     @Published public private(set) var seen = false    // a picture came
     @Published public private(set) var hostOS: Int32 = 0       // YR_OS_*, 0 not known yet
@@ -125,6 +127,7 @@ public struct RemoteSizes {
         let control = l.grant & UInt32(YR_PERM_CONTROL) != 0
         if control != canControl { canControl = control }
         if l.mods != mods { mods = l.mods }
+        if l.locked != locked { locked = l.locked }
         if l.host_os != hostOS { hostOS = l.host_os }
         if l.files != files { files = l.files }
         if l.terms != terminals { terminals = l.terms }
@@ -202,6 +205,15 @@ public struct RemoteSizes {
     }
     /// nil: the computer's own again.
     public func size(_ s: RemoteSizes.Size?) { if let p { yr_phone_mode(p, UInt16(s?.w ?? 0), UInt16(s?.h ?? 0)) } }
+    /// A finger on a key of the drawn keyboard, or off it.
+    func padKey(_ usage: UInt16, _ down: Bool) { if let p { yr_phone_pad_key(p, usage, down); onNews?() } }
+    /// YR_SC_*: its keys pressed; how they are written over there.
+    func shortcut(_ i: Int) { if let p { yr_phone_shortcut(p, Int32(i)) } }
+    func shortcutKeys(_ i: Int) -> String {
+        var b = [CChar](repeating: 0, count: 48)
+        yr_sc_label(Int32(i), hostOS, &b, 48)
+        return String(cString: b)
+    }
     public func mod(_ usage: UInt16) { if let p { yr_phone_mod(p, usage) } }
     public func paste() { if let p, let s = UIPasteboard.general.string { yr_phone_clip(p, s) } }
     public func show(display i: Int) { if let p { yr_phone_display(p, Int32(i)) } }

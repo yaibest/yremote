@@ -85,6 +85,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import best.yai.yremote.screen.BoardAt
+import best.yai.yremote.screen.BoardPage
+import best.yai.yremote.screen.BoardWords
 import best.yai.yremote.screen.MouseKeys
 import best.yai.yremote.screen.RemoteScreen
 import best.yai.yremote.screen.RemoteSession
@@ -169,19 +172,25 @@ private fun BoxScope.SessionPage(c: Connection, l: Live, tall: Boolean, w: Float
         tall -> if (habits.keysTall) MouseKeys(names, (w - minOf(w - 20, 540f)) / 2, BAR + edge, minOf(w - 20, 540f)) else null
         else -> if (habits.keysWide) MouseKeys(names, 10f, 10f, 220f) else null
     }
+    val board = if (!picture || !s.keyboard || s.board == BoardPage.TYPING || !s.acts) null else {
+        val glass = !tall && h < 500                               // (a phone on its side: the keys over the picture, seen through)
+        BoardAt(if (tall) zone - edge else if (glass) minOf(h * 0.62f, 260f) else minOf(h * 0.45f, 380f), edge, glass)
+    }
+    LaunchedEffect(s.board) { habits.board = s.board }
     KeysToo(picture && s.state == RemoteState.LIVE && s.acts)
-    if (s.picture) RemoteScreen(s, Modifier.fillMaxSize().windowInsetsPadding(if (tall) WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top) else WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-        low = if (!tall) 0f else if (pad) zone else BAR + edge, fill = pad, front = picture && s.state == RemoteState.LIVE, keys = keys)
+    if (s.picture) RemoteScreen(s, boardWords(s.mac), Modifier.fillMaxSize().windowInsetsPadding(if (tall) WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top) else WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+        low = if (board != null) (if (board.glass) 0f else board.height + edge) else if (!tall) 0f else if (pad) zone else BAR + edge,
+        fill = tall && s.acts && (pad || w < 600), split = tall && !s.direct, front = picture && s.state == RemoteState.LIVE, keys = keys, board = board)
     val deeds = Deeds(c.name, tall, figures, { figures = !figures }, turn?.takeIf { it.can }?.let { t -> { panel = false; t.to(wide = tall) } }, ::show, ::end) { panel = false }
     if (picture) {
-        BackHandler { panel = !panel }
+        BackHandler { if (board != null) s.keyboard = false else panel = !panel }
         if (tall) {
             Column(Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout)).padding(2.dp)) { if (figures) Figures(s) }
             // (the phone's keyboard and its bar take this place)
             if (!s.keyboard) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars), horizontalAlignment = Alignment.CenterHorizontally) {
                 val room = (zone - BAR - edge).dp
                 Box(Modifier.fillMaxWidth().height(room), Alignment.BottomCenter) {
-                    if (pad && !panel) TouchPad(if (habits.padSeen <= 3) listOf(w(R.string.pad_hint), w(R.string.pad_hint_two)) else listOf(),
+                    if (pad && !panel) TouchPad(if (habits.padSeen <= 3) listOf(w(R.string.pad_hint), w(R.string.pad_hint_two), w(R.string.pad_hint_picture)) else listOf(),
                         Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = if (habits.keysTall) 58.dp else 0.dp))
                     Slid(panel, slideInVertically { slide }, slideOutVertically { slide }) { Panel(s, deeds, Modifier.widthIn(max = 560.dp).fillMaxSize().padding(start = 8.dp, end = 8.dp, top = 8.dp)) }
                 }
@@ -207,6 +216,12 @@ private fun BoxScope.SessionPage(c: Connection, l: Live, tall: Boolean, w: Float
     if (s.state != RemoteState.LIVE || c.shown == Tool.PICTURE && !s.seen) { BackHandler { end() }; Notice(c, s, ::end) }
     if (asking) Ask(w(R.string.tasks_going), w(R.string.tasks_going_d), w(R.string.disconnect), leave = { asking = false }) { router.leave() }
 }
+
+@Composable
+private fun boardWords(mac: Boolean) = BoardWords(listOf(w(R.string.board_typing), w(R.string.board_shortcuts), w(R.string.board_keys)), w(R.string.board_hide), listOf(     // (by YR_SC_*)
+    R.string.sc_copy, R.string.sc_paste, R.string.sc_cut, R.string.sc_undo, R.string.sc_redo, R.string.sc_all, R.string.sc_save, R.string.sc_find, R.string.sc_switch, R.string.sc_windows,
+    R.string.sc_desktop, R.string.sc_tab_new, R.string.sc_close, R.string.sc_quit, R.string.sc_full, R.string.sc_reload, R.string.sc_shot,
+    if (mac) R.string.sc_tasks_mac else R.string.sc_tasks, if (mac) R.string.sc_start_mac else R.string.sc_start, R.string.sc_input).map { w(it) })
 
 @Composable
 private fun Slid(on: Boolean, enter: EnterTransition, exit: ExitTransition, modifier: Modifier = Modifier, content: @Composable () -> Unit) =

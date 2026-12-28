@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Pending
 import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.ViewQuilt
 import androidx.compose.material.icons.outlined.Visibility
@@ -98,7 +99,7 @@ fun Panel(s: RemoteSession, d: Deeds, modifier: Modifier = Modifier) = Look(dark
         }
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp)) {
             Tiles(s, d)
-            if (s.acts) { Touch(d.tall); Keys() }
+            if (s.acts) { if (!d.tall || !habits.direct) Touch(d.tall); Keys() }
             Picture(s)
         }
     }
@@ -186,7 +187,8 @@ private fun Pick(now: String, tag: String, items: @Composable (close: () -> Unit
 
 @Composable
 private fun Touch(tall: Boolean) = Group {
-    Choice(listOf(false to w(R.string.touch_pad), true to w(R.string.touch_direct)), habits.direct) { habits.direct = it }
+    // (upright the bar has it: the pad there or put away)
+    if (!tall) Choice(listOf(false to w(R.string.touch_pad), true to w(R.string.touch_direct)), habits.direct) { habits.direct = it }
     if (!habits.direct) {
         Line(w(R.string.speed)) { Slider(habits.speed, { habits.speed = it }, Modifier.widthIn(max = 180.dp).semantics { contentDescription = w(R.string.speed) }, valueRange = Yr.SPEED_MIN..Yr.SPEED_MAX) }
         Line(w(R.string.mouse_keys)) { Switch(if (tall) habits.keysTall else habits.keysWide, { if (tall) habits.keysTall = it else habits.keysWide = it }, Modifier.testTag("mouse-keys")) }
@@ -226,7 +228,7 @@ private fun Picture(s: RemoteSession) = Group {
     if (s.seen && !s.canControl) Text(w(R.string.view_only), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
 }
 
-/** The four at the bottom of a phone held upright. */
+/** The five at the bottom of a phone held upright. */
 @Composable
 fun BottomBar(s: RemoteSession, panel: Boolean, set: (Boolean) -> Unit, modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth(), Alignment.Center) {
     Row(Modifier.widthIn(max = 560.dp).fillMaxHeight()) {
@@ -239,6 +241,8 @@ fun BottomBar(s: RemoteSession, panel: Boolean, set: (Boolean) -> Unit, modifier
         if (s.acts) {
             item(R.string.all_windows, Icons.Outlined.ViewQuilt, "bar-windows") { s.windows() }
             item(R.string.show_desktop, Icons.Outlined.DesktopWindows, "bar-desktop") { s.desktop() }
+            // (the pad, or its room to the picture; from the panel first the pad again)
+            item(R.string.touch_pad, Icons.Outlined.TouchApp, "bar-pad", !habits.direct && !panel) { if (!panel || habits.direct) habits.direct = !habits.direct; set(false) }
             item(R.string.keyboard, Icons.Outlined.Keyboard, "bar-keyboard") { set(false); s.keyboard = true }
         }
         item(R.string.menu, if (panel) Icons.Outlined.ExpandCircleDown else Icons.Outlined.Pending, "menu", panel) { set(!panel) }

@@ -31,7 +31,7 @@ struct Panel: View {
             ScrollView {
                 VStack(spacing: 12) {
                     tiles
-                    if session.acts { touch; keys }
+                    if session.acts { if !deeds.tall || !habits.direct { touch }; keys }
                     picture
                 }
                 .padding(.horizontal, 12).padding(.bottom, 14)
@@ -93,11 +93,13 @@ struct Panel: View {
 
     private var touch: some View {
         group {
-            Picker(W.touch, selection: $habits.direct) {
-                Text(W.touchPad).tag(false)
-                Text(W.touchDirect).tag(true)
+            if !deeds.tall {      // (upright the bar has it: the pad there or put away)
+                Picker(W.touch, selection: $habits.direct) {
+                    Text(W.touchPad).tag(false)
+                    Text(W.touchDirect).tag(true)
+                }
+                .pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
             if !habits.direct {
                 row(W.speed) {
                     Image(systemName: "tortoise").foregroundStyle(.secondary)
@@ -163,9 +165,10 @@ struct Panel: View {
     }
 }
 
-/// The four at the bottom of a phone held upright.
+/// The five at the bottom of a phone held upright.
 struct BottomBar: View {
     @ObservedObject var session: RemoteSession
+    @ObservedObject var habits = Habits.shared
     @Binding var panel: Bool
 
     var body: some View {
@@ -173,6 +176,11 @@ struct BottomBar: View {
             if session.acts {
                 item(W.allWindows, "rectangle.3.group") { session.windows() }
                 item(W.showDesktop, "menubar.dock.rectangle") { session.desktop() }
+                item(W.touchPad, habits.direct ? "rectangle.and.hand.point.up.left" : "rectangle.and.hand.point.up.left.filled", on: !habits.direct && !panel) {
+                    // (the pad, or its room to the picture; from the panel first the pad again)
+                    if panel, !habits.direct { panel = false } else { panel = false; habits.direct.toggle() }
+                }
+                .accessibilityIdentifier("bar-pad")
                 item(W.keyboard, "keyboard") { panel = false; session.keyboard = true }
             }
             item(W.menu, panel ? "chevron.down.circle.fill" : "ellipsis.circle", on: panel) { panel.toggle() }.accessibilityIdentifier("menu")

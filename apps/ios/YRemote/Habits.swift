@@ -11,7 +11,8 @@ import YRemoteEngine
     @AppStorage("mouse-keys-wide") var keysWide = false
     @AppStorage("key-map") var keymap = Int(YR_KM_AUTO)
     @AppStorage("typing") var typing = false
-    @AppStorage("pad-seen") var padSeen = 0              // sessions with the pad: its hints go after the first ones
+    @AppStorage("board") var board = BoardPage.typing     // the keyboard's page
+    @AppStorage("pad-seen-2") var padSeen = 0              // sessions with the pad: its hints go after the first ones
 
     struct Values: Equatable { var direct: Bool, speed: Double, keymap: Int, typing: Bool }
     var values: Values { Values(direct: direct, speed: speed, keymap: keymap, typing: typing) }
@@ -20,5 +21,6 @@ import YRemoteEngine
         s.speed = Float(speed)
         s.keymap = Int32(keymap)
         if s.typing != typing { s.typing = typing }
+        if s.board != board { s.board = board }
     }
 }

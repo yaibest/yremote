@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import best.yai.yremote.engine.Yr
+import best.yai.yremote.screen.BoardPage
 import best.yai.yremote.screen.RemoteSession
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
@@ -26,12 +27,14 @@ class Habits(private val p: SharedPreferences) {
     var keysWide by flag("mouse-keys-wide", false)
     var keymap by count("key-map", Yr.KM_AUTO)
     var typing by flag("typing", false)
-    var padSeen by count("pad-seen", 0)                  // sessions with the pad: its hints go after the first ones
+    var board by count("board", BoardPage.TYPING)        // the keyboard's page
+    var padSeen by count("pad-seen-2", 0)                // sessions with the pad: its hints go after the first ones
 
     fun give(s: RemoteSession) {
         if (s.direct != direct) s.direct = direct
         s.speed = speed
         s.keymap = keymap
         s.typing = typing
+        s.board = board
     }
 }

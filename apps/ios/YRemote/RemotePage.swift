@@ -63,6 +63,12 @@ private struct SessionPage: View {
     /// come in every size.
     private static let upright: CGFloat = 1.2
     private static let bar: CGFloat = 54
+    private var words: BoardWords {
+        let mac = Int(session.hostOS) <= YR_OS_MAC
+        return BoardWords(pages: [W.boardTyping, W.boardShortcuts, W.boardKeys], hide: W.boardHide,
+                   shortcuts: [W.scCopy, W.scPaste, W.scCut, W.scUndo, W.scRedo, W.scAll, W.scSave, W.scFind, W.scSwitch, W.scWindows, W.scDesktop, W.scTabNew, W.scClose, W.scQuit,
+                               W.scFull, W.scReload, W.scShot, mac ? W.scTasksMac : W.scTasks, mac ? W.scStartMac : W.scStart, W.scInput])     // (by YR_SC_*)
+    }
 
     var body: some View {
         GeometryReader { g in
@@ -70,13 +76,21 @@ private struct SessionPage: View {
             let tall = h > w * Self.upright
             let zone = min(max(h * 0.46, 320), 460, h * 0.56)     // (as high as a keyboard: that takes its place and the picture stays)
             let pad = tall && !session.direct && session.acts
+            let board = session.keyboard && session.board != BoardPage.typing && session.acts && tool == .picture
+            let glass = h < 500                                   // (a phone on its side: the keys over the picture, seen through)
+            let keys = tall ? zone : glass ? min(h * 0.62, 260) : min(h * 0.45, 380) + safe.bottom
+            let low = board ? (glass && !tall ? 0 : keys) : !tall ? 0 : pad ? zone : Self.bar + safe.bottom
             ZStack(alignment: .topTrailing) {
                 if session.picture {
-                    RemoteScreen(session, low: !tall ? 0 : pad ? zone : Self.bar + safe.bottom, fill: pad, front: tool == .picture && session.seen && session.state == .live)
+                    RemoteScreen(session, words: words, low: low, fill: tall && session.acts && (pad || w < 600), split: tall && !session.direct, front: tool == .picture && session.seen && session.state == .live)
                         .ignoresSafeArea(.all, edges: tall ? .bottom : .vertical).accessibilityHidden(tool != .picture)     // (the keyboard's too: the view says itself what it covers)
                 }
                 if tool == .picture, session.seen {
-                    if tall { below(pad: pad, room: zone - Self.bar - safe.bottom) } else { over }
+                    if tall { below(pad: pad, room: zone - Self.bar - safe.bottom, board: board) } else { over }
+                    if board {
+                        Board(session, words: words, glass: glass && !tall).frame(height: keys - safe.bottom).background(Color(white: 0.09).opacity(glass && !tall ? 0 : 1).ignoresSafeArea(edges: [.bottom, .horizontal]))
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                    }
                 }
                 switch tool {
                 case .files: FilesPage(files: files, session: session, name: connection.name) { back() }
@@ -105,6 +119,7 @@ private struct SessionPage: View {
         }
         .onDisappear { net.stop(); release(); if turned { Turn.to(.portrait) } }
         .onChange(of: habits.values) { _, _ in habits.give(session) }
+        .onChange(of: session.board) { _, b in if habits.board != b { habits.board = b } }
         .onChange(of: session.seen) { _, s in if s, !session.direct { habits.padSeen += 1 } }
         .onChange(of: session.hostName) { _, _ in connection.live() }
         .onChange(of: session.state) { _, s in if s == .live { connection.live() } }
@@ -144,16 +159,18 @@ private struct SessionPage: View {
     }
 
     /// Held upright: the pad (or the panel in its place) and the bar, where the thumbs are.
-    private func below(pad: Bool, room: CGFloat) -> some View {
+    private func below(pad: Bool, room: CGFloat, board: Bool) -> some View {
         VStack(spacing: 0) {
             HStack { Spacer(minLength: 0); if figures { Figures(meter: session.meter) } }.padding(2)
             Spacer(minLength: 0).allowsHitTesting(false)
-            if panel {
+            if board {
+                EmptyView()
+            } else if panel {
                 Panel(session: session, deeds: deeds(tall: true)).frame(maxWidth: 560).frame(height: room - 8).padding(.horizontal, 8).padding(.top, 8).transition(.move(edge: .bottom).combined(with: .opacity))
             } else if pad {
-                TouchPad(session, hints: habits.padSeen <= 3 ? [W.padHint, W.padHintTwo] : [], names: habits.keysTall ? [W.mouseLeft, W.mouseMiddle, W.mouseRight] : nil).frame(height: room)
+                TouchPad(session, hints: habits.padSeen <= 3 ? [W.padHint, W.padHintTwo, W.padHintPicture] : [], names: habits.keysTall ? [W.mouseLeft, W.mouseMiddle, W.mouseRight] : nil).frame(height: room)
             }
-            BottomBar(session: session, panel: $panel).frame(height: Self.bar)
+            if !board { BottomBar(session: session, panel: $panel).frame(height: Self.bar) }
         }
     }
 

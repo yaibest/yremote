@@ -154,6 +154,33 @@ enum W {
     static var mouseRight: String { s("mouse-right") }
     static var padHint: String { s("pad-hint") }
     static var padHintTwo: String { s("pad-hint-two") }
+    static var padHintPicture: String { s("pad-hint-picture") }
+    static var boardTyping: String { s("board-typing") }
+    static var boardShortcuts: String { s("board-shortcuts") }
+    static var boardKeys: String { s("board-keys") }
+    static var boardHide: String { s("board-hide") }
+    static var scCopy: String { s("sc-copy") }
+    static var scPaste: String { s("sc-paste") }
+    static var scCut: String { s("sc-cut") }
+    static var scUndo: String { s("sc-undo") }
+    static var scRedo: String { s("sc-redo") }
+    static var scAll: String { s("sc-all") }
+    static var scSave: String { s("sc-save") }
+    static var scFind: String { s("sc-find") }
+    static var scSwitch: String { s("sc-switch") }
+    static var scWindows: String { s("sc-windows") }
+    static var scDesktop: String { s("sc-desktop") }
+    static var scTabNew: String { s("sc-tab-new") }
+    static var scClose: String { s("sc-close") }
+    static var scQuit: String { s("sc-quit") }
+    static var scFull: String { s("sc-full") }
+    static var scReload: String { s("sc-reload") }
+    static var scShot: String { s("sc-shot") }
+    static var scTasks: String { s("sc-tasks") }
+    static var scStart: String { s("sc-start") }
+    static var scInput: String { s("sc-input") }
+    static var scTasksMac: String { s("sc-tasks-mac") }
+    static var scStartMac: String { s("sc-start-mac") }
     static var keyMap: String { s("key-map") }
     static var kmAuto: String { s("km-auto") }
     static var kmCtrlCmd: String { s("km-ctrl-cmd") }

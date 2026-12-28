@@ -241,23 +241,32 @@ class AppTest {
     private fun touch(vararg at: Pair<Float, Float>) = fingers(at.toList(), listOf())
 
     /** The first of them down, then the others; along (each a move of the last one); up in the other order. */
-    private fun fingers(at: List<Pair<Float, Float>>, along: List<Pair<Float, Float>>) {
+    private fun fingers(at: List<Pair<Float, Float>>, along: List<Pair<Float, Float>>, rest: Long = 300) {
         val t = SystemClock.uptimeMillis()
+        val quick = along.isEmpty()        // (a tap is as long as it is meant to be, however slowly this machine takes it)
+        var step = 0L
         val now = at.toMutableList()
         fun send(action: Int, n: Int) {
             val p = Array(n) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
             val c = Array(n) { MotionEvent.PointerCoords().apply { x = now[it].first; y = now[it].second; pressure = 1f; size = 1f } }
-            val e = MotionEvent.obtain(t, SystemClock.uptimeMillis(), action, n, p, c, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            val e = MotionEvent.obtain(t, if (quick) t + 10 * step++ else SystemClock.uptimeMillis(), action, n, p, c, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
             ins.uiAutomation.injectInputEvent(e, true)
             e.recycle()
         }
         send(MotionEvent.ACTION_DOWN, 1)
-        if (along.isNotEmpty()) Thread.sleep(300)
+        if (along.isNotEmpty()) Thread.sleep(rest)
         for (i in 1 until at.size) send(MotionEvent.ACTION_POINTER_DOWN or (i shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), i + 1)
         for (m in along) { now[now.size - 1] = m; send(MotionEvent.ACTION_MOVE, now.size); Thread.sleep(16) }
         Thread.sleep(40)
         for (i in at.size - 1 downTo 1) send(MotionEvent.ACTION_POINTER_UP or (i shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), i + 1)
         send(MotionEvent.ACTION_UP, 1)
+    }
+    /** One finger, resting first. */
+    private fun slid(along: List<Pair<Float, Float>>, rest: Long) = fingers(listOf(along[0]), along, rest)
+    /** A key of the drawn keyboard, by its usage. */
+    private fun press(key: String, times: Int = 1, ms: Long = 0) {
+        val at = on(By.res("pad-$key")) { middle(it) }
+        repeat(times) { if (ms > 0) slid(listOf(at), ms) else touch(at); Thread.sleep(80) }
     }
     private fun middle(o: UiObject2) = o.visibleCenter.let { it.x.toFloat() to it.y.toFloat() }
 
@@ -284,6 +293,23 @@ class AppTest {
             fingers(listOf(left, w * 0.7f to y), List(20) { w * (0.7f - it * 0.015f) to y - it * 4 })
             sleep(1)
             on(By.desc(say("mouse_middle"))) { it.click() }
+            // on the picture: a finger moves it, a tap clicks there, held first it drags; the pad put away, the same
+            dev.swipe(w / 2, (h * 0.3f).toInt(), w * 3 / 20, (h * 0.3f).toInt(), 20)
+            sleep(1)
+            shot("moved")
+            touch(w / 2f to h * 0.3f)
+            sleep(1)
+            slid(List(20) { w * (0.4f + it * 0.01f) to h * (0.3f + it * 0.002f) }, 800)
+            sleep(1)
+            tap("bar-pad")
+            check(dev.wait(Until.gone(By.desc(say("mouse_left"))), 5000)) { "the mouse's keys stay" }
+            fingers(listOf(w * 0.45f to h * 0.4f, w * 0.55f to h * 0.4f), List(20) { w * (0.55f + it * 0.012f) to h * 0.4f }, 0)
+            sleep(1)
+            shot("no-pad")
+            touch(w / 2f to h * 0.6f)
+            sleep(1)
+            tap("bar-pad")
+            wait(By.desc(say("mouse_left")))
             tap("bar-windows")
             sleep(1)
 
@@ -308,11 +334,47 @@ class AppTest {
             tap("menu")
             word("keyboard")
             shot("wide-panel")
+            tapWord("keyboard")
+            tap("board-2")
+            any("pad-3c")
+            sleep(1)
+            shot("wide-keys")
+            press("3c")
+            tap("board-1")
+            any("shortcut-19")
+            shot("wide-shortcuts")
+            tap("board-2")
+            tap("key-hide")
+            tap("menu")
             tapWord("rotate")
             sleep(3)
             check(dev.displayWidth < dev.displayHeight) { "not upright" }
 
             tap("bar-keyboard")
+            any("pad-1a")                           // (the page it had last)
+            shot("keys-drawn")
+            press("1a", ms = 1500)
+            press("e0")
+            press("1b")
+            press("1b")
+            press("e1", times = 2)
+            sleep(1)
+            shot("keys-shift")
+            press("1d", times = 2)
+            press("e1")
+            // two at once: one held, the other touched
+            fingers(listOf(middle(any("pad-04")), middle(any("pad-0f"))), listOf())
+            press("01")
+            any("pad-3e")
+            sleep(1)
+            shot("keys-more")
+            press("3e")
+            tap("board-1")
+            any("shortcut-0")
+            sleep(1)
+            shot("shortcuts")
+            tap("shortcut-0")
+            tap("board-0")
             any("key-ctrl")
             fun write(f: InputConnection.() -> Unit) {
                 for (i in 0 until 50) { if (TestKeyboard.now?.currentInputConnection != null) break; Thread.sleep(100) }
@@ -333,7 +395,7 @@ class AppTest {
             tap("key-hide")
             sleep(1)
             shot("no-keys")
-            dev.executeShellCommand("input keyboard keyevent KEYCODE_F5")
+            dev.executeShellCommand("input keyboard keyevent KEYCODE_F6")
             sleep(1)
         } finally { dev.executeShellCommand("ime reset") }
     }
@@ -384,6 +446,14 @@ class AppTest {
         shot("tablet-panel")
         val n = any("panel").visibleBounds
         click(n.left + 40f, n.top + 20f, MotionEvent.BUTTON_PRIMARY)      // (on the panel, between its buttons: not the computer's)
+        tapWord("keyboard")
+        tap("board-2")
+        any("pad-3b")
+        sleep(1)
+        shot("tablet-keys")
+        press("3b")
+        tap("key-hide")
+        tap("menu")
         tap("typing")
         dev.click((w * 0.1f).toInt(), (h * 0.5f).toInt())                // (beside it: it closes)
         check(dev.wait(Until.gone(By.res("panel")), 5000)) { "the panel stays" }

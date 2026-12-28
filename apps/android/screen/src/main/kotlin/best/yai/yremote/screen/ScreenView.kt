@@ -49,10 +49,12 @@ class ScreenView(context: Context, private val session: RemoteSession) : FrameLa
     private var keyboard = false
     private var front = false
     private var fill = false
+    private var split = false
     private var types = false          // a real keyboard's letters go through this device's input method
     private var low = 0f               // the lower part something else is drawn over (dp)
     private val glass = Glass(context)
     private val mouseKeys = MouseKeysView(context, session)
+    private val keypad = KeypadView(context, session)
     private var held = 0               // the mouse's buttons (MotionEvent.BUTTON_*)
     private var over = false           // it is over this view, nothing between
     private var edge = Rect()
@@ -77,6 +79,8 @@ class ScreenView(context: Context, private val session: RemoteSession) : FrameLa
         addView(glass, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         mouseKeys.visibility = GONE
         addView(mouseKeys)
+        keypad.visibility = GONE
+        addView(keypad)
         surface.holder.addCallback(this)
         session.painter = painter
         session.onNews = { draw(); wake() }
@@ -94,7 +98,8 @@ class ScreenView(context: Context, private val session: RemoteSession) : FrameLa
 
     /** Compose's news: the keyboard wanted or not, what lies over the picture at the bottom (dp; low: without the keyboard),
      *  the picture as high as what is left, whether a real keyboard's keys are this view's. */
-    fun follow(keys: Boolean, over: Float, low: Float, fill: Boolean, front: Boolean) {
+    fun follow(keys: Boolean, over: Float, low: Float, fill: Boolean, split: Boolean, front: Boolean) {
+        if (this.split != split && session.h != 0L) { this.split = split; Engine.split(session.h, split) }
         if (this.fill != fill && session.h != 0L) { this.fill = fill; Engine.fill(session.h, fill) }
         if (cover != over || this.low != low) { cover = over; this.low = low; edges(); area() }
         if (front && (!this.front || !hasFocus())) requestFocus()      // (again when another page was in front)
@@ -108,6 +113,8 @@ class ScreenView(context: Context, private val session: RemoteSession) : FrameLa
         typing()
     }
     fun keys(k: MouseKeys?) = mouseKeys.at(k)
+    /** The drawn keyboard; wide: the room it has across (dp). */
+    fun pad(b: BoardAt?, wide: Float) { keypad.at(b, wide); keypad.looks(session.mods, session.locked, session.os) }
 
     private fun typing() {
         val real = resources.configuration.keyboard == Configuration.KEYBOARD_QWERTY

@@ -48,6 +48,7 @@ class RemoteSession(
     var display by mutableIntStateOf(0); private set
     var canControl by mutableStateOf(false); private set
     var mods by mutableIntStateOf(0); private set                 // a bit each from HID usage 0xE0
+    var locked by mutableIntStateOf(0); private set               // those of them that stay so
     var seen by mutableStateOf(false); private set                // a picture came
     var files by mutableStateOf(false); private set               // the tools granted, and the host has them
     var terminals by mutableStateOf(false); private set
@@ -57,6 +58,7 @@ class RemoteSession(
     var picture by mutableStateOf(!toolsOnly); private set        // false: opened for the tools only, so far
     var figures by mutableStateOf(RemoteFigures()); private set
     var keyboard by mutableStateOf(false)
+    var board by mutableIntStateOf(BoardPage.TYPING)              // which page of it
     private var directly by mutableStateOf(context.resources.configuration.smallestScreenWidthDp >= 600)
     private var quiet by mutableStateOf(false)
     private var how by mutableIntStateOf(Yr.Q_SHARP)
@@ -148,6 +150,7 @@ class RemoteSession(
             display = l.getInt("display")
             canControl = l.getInt("grant") and Yr.PERM_CONTROL != 0
             mods = l.getInt("mods")
+            locked = l.getInt("locked")
             files = l.getBoolean("files")
             terminals = l.getBoolean("terms")
             sas = l.getBoolean("sas")
@@ -208,6 +211,9 @@ class RemoteSession(
     }
     /** null: the computer's own again. */
     fun size(s: RemoteSize?) { if (h != 0L) Engine.mode(h, s?.w ?: 0, s?.h ?: 0) }
+    /** A finger on a key of the drawn keyboard, or off it. */
+    internal fun padKey(usage: Int, down: Boolean) { if (h != 0L) { Engine.padKey(h, usage, down); onNews?.invoke() } }
+    internal fun shortcut(i: Int) { if (h != 0L) Engine.shortcut(h, i) }
     fun mod(usage: Int) { if (h != 0L) Engine.mod(h, usage) }
     fun paste(context: Context) {
         val s = clips.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
