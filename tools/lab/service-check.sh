@@ -57,6 +57,7 @@ was=$(ups)
 "$B/yremote-lab" setpw --dir "$S/d" --password "right password 1" > /dev/null
 YREMOTE_SERVICE_DIR="$S/d" "$B/yremote-lab" svc-conf --seconds 30 > "$S/conf.log" 2>&1 &
 CP=$!
+for i in $(seq 60); do grep -q '^tools' "$S/conf.log" && break; sleep 0.05; done   # (connected: it hears the first change too)
 printf fs > "$S/d/tools"; reread
 sleep 1.5   # (the password is new too: the session process starts again)
 printf 'fs term' > "$S/d/tools"; reread
