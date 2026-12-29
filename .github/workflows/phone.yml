@@ -1,6 +1,7 @@
 # The phone apps, when they or what they are made of change: the engine (tools/build-phone.sh), then the iOS app for the
 # simulator and the Android app, debug and release (R8), unsigned. Built only: their tests need the lab beside them
-# (tools/lab/phone-*.sh, android-*.sh). The debug APK is kept a week, to try on a phone. Not in a release yet.
+# (tools/lab/phone-*.sh, android-*.sh). The debug APK is kept a week, to try on a phone. A release's Android
+# app is made by packages.yml.
 name: phone
 on:
   push:

@@ -1,8 +1,13 @@
 ---
 title: "下载 YRemote"
-description: "首个公开版本正在准备。在那之前，可以从源码构建。"
+description: "macOS、Windows 和 Android 的安装包，也可以从源码构建。"
 type: download
 ---
+
+## 第一次打开
+
+- **Windows**：安装包没有签名，SmartScreen 会询问。点“更多信息”，再点“仍要运行”。
+- **Android**：安装包不经过应用商店，系统会问要不要允许浏览器或文件管理器安装应用。同意后再点一次安装包。
 
 ## 自己构建
 

@@ -4,7 +4,7 @@
 # Mac would refuse the program, so a person decides. By hand (workflow_dispatch): the signed packages as artifacts,
 # nothing released.
 #
-# Secrets: packages.yml's five, site.yml's two.
+# Secrets: packages.yml's nine, site.yml's two.
 name: release
 on:
   push:
@@ -70,6 +70,9 @@ jobs:
         with: { name: macos, path: dist }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
         with: { name: windows, path: dist }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        if: needs.packages.outputs.android == 'true'
+        with: { name: android, path: dist }
       - run: cd dist && sha256sum -- YRemote-* > SHA256SUMS && cat SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8   # v4.2.2
         with: { subject-path: 'dist/YRemote-*' }

@@ -1,5 +1,6 @@
-# The macOS and Windows packages, by the repository's own scripts (tools/package.sh; docs/packaging.md). Called by ci.yml
-# (unsigned) and release.yml (sign: true). The artifacts: macos, windows; what is in them is what a release has.
+# The macOS and Windows packages, by the repository's own scripts (tools/package.sh; docs/packaging.md), and for a release
+# the Android app. Called by ci.yml (unsigned) and release.yml (sign: true). The artifacts: macos, windows, android; what
+# is in them is what a release has.
 name: packages
 on:
   workflow_call:
@@ -8,12 +9,17 @@ on:
       sign: { type: boolean, default: false }
     outputs:
       signed: { value: "${{ jobs.macos.outputs.signed }}" }   # true: signed with a Developer ID and notarized
+      android: { value: "${{ jobs.android.outputs.signed }}" }   # true: there is a signed APK
     secrets:
       MACOS_CERT_P12: { required: false }        # base64 of a "Developer ID Application" certificate with its key (.p12)
       MACOS_CERT_PASSWORD: { required: false }
       APPLE_ID: { required: false }              # the notary's: with APPLE_TEAM_ID and an app password
       APPLE_TEAM_ID: { required: false }
       APPLE_APP_PASSWORD: { required: false }
+      ANDROID_KEYSTORE: { required: false }      # base64 of the .jks; without it the app is not in the release
+      ANDROID_KEYSTORE_PASSWORD: { required: false }
+      ANDROID_KEY_ALIAS: { required: false }
+      ANDROID_KEY_PASSWORD: { required: false }
 
 permissions:
   contents: read
@@ -132,3 +138,61 @@ jobs:
           if ($p.ExitCode) { throw "YRemote.exe: $($p.ExitCode)" }
           Start-Process "$dir\Uninstall.exe" -ArgumentList "/S _?=$dir" -Wait   # (_?=: it does not go on in a copy of itself)
           if (Test-Path "$dir\YRemote.exe") { throw 'YRemote.exe is still there' }
+
+  android:   # (signed only: phone.yml builds it unsigned at each change)
+    if: inputs.sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
+    env:
+      NDK_VERSION: 28.2.13676358   # (apps/android/engine/build.gradle.kts's)
+      # the key's certificate (docs/releasing.md): an APK of another one could not replace the app on anybody's phone
+      CERT: a0dc683b5f75a2e39aea25660f95cb1de997790bc54017c45eee5832c2653496
+    steps:
+      - id: key
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          [ -n "$KS" ] || { echo "::warning::ANDROID_KEYSTORE is not set: no Android app in this release"; echo "signed=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          umask 077
+          printf '%s' "$KS" | base64 --decode > "$RUNNER_TEMP/key.jks"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        if: steps.key.outputs.signed == 'true'
+        with: { submodules: true }
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb   # v6.5.0
+        if: steps.key.outputs.signed == 'true'
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880   # v6.3.0
+        if: steps.key.outputs.signed == 'true'
+        with: { distribution: temurin, java-version: '21' }
+      - name: Android SDK parts, the engine
+        if: steps.key.outputs.signed == 'true'
+        run: |
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "cmake;3.22.1" "platforms;android-37.1" "build-tools;36.0.0" > /dev/null
+          ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION tools/build-phone.sh android
+      - name: The app
+        if: steps.key.outputs.signed == 'true'
+        working-directory: apps/android
+        env:
+          YREMOTE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          YREMOTE_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          YREMOTE_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: YREMOTE_ANDROID_KEYSTORE=$RUNNER_TEMP/key.jks ./gradlew --no-daemon --console=plain :app:assembleRelease
+      - name: Its signature and version
+        if: steps.key.outputs.signed == 'true'
+        run: |
+          rm -f "$RUNNER_TEMP/key.jks"
+          T=$ANDROID_HOME/build-tools/36.0.0 A=apps/android/app/build/outputs/apk/release/app-release.apk
+          "$T/apksigner" verify --print-certs "$A" | tee certs.txt
+          grep -qi "certificate SHA-256 digest: $CERT" certs.txt || { echo "::error::signed with another key"; exit 1; }
+          "$T/aapt2" dump badging "$A" | grep "^package: name='best.yai.yremote' versionCode='[0-9]*' versionName='$(tools/version.sh)'"
+          mkdir -p dist
+          cp "$A" "dist/YRemote-${LABEL_IN:-$(tools/version.sh)-dev.${GITHUB_SHA::7}}-android.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        if: steps.key.outputs.signed == 'true'
+        with:
+          name: android
+          path: dist/YRemote-*-android.apk
+          if-no-files-found: error
+          retention-days: 7

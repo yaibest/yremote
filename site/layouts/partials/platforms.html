@@ -3,16 +3,16 @@
 {{- $plats := slice
   (dict "os" "mac" "name" "macOS" "pat" (slice "\\.dmg$" "macos.*\\.zip$"))
   (dict "os" "win" "name" "Windows" "pat" (slice "setup\\.exe$" "windows.*\\.zip$"))
-  (dict "os" "phone" "name" "iPhone / Android" "pat" slice) -}}
+  (dict "os" "phone" "name" "Android / iPhone" "pat" (slice "android.*\\.apk$")) -}}
 <div class="plats">
   {{- range $plats }}
-  <div class="plat" data-os="{{ .os }}"><div class="h"><h4>{{ .name }}</h4><span class="stt cap {{ if $assets }}stable{{ else }}beta{{ end }}">{{ if eq .os "phone" }}{{ T "in_test" }}{{ else if $assets }}{{ hugo.Data.releases.version }}{{ else }}{{ T "soon" }}{{ end }}</span></div><p>{{ T (printf "plat_%s" .os) }}</p>
+  {{- $has := false -}}{{- range $p := .pat -}}{{- range $assets -}}{{- if findRE $p .name -}}{{- $has = true -}}{{- end -}}{{- end -}}{{- end }}
+  <div class="plat" data-os="{{ .os }}"><div class="h"><h4>{{ .name }}</h4><span class="stt cap {{ if $has }}stable{{ else }}beta{{ end }}">{{ if $has }}{{ hugo.Data.releases.version }}{{ else if eq .os "phone" }}{{ T "in_test" }}{{ else }}{{ T "soon" }}{{ end }}</span></div><p>{{ T (printf "plat_%s" .os) }}</p>
     <ul>
-      {{- $any := false -}}
-      {{- range $p := .pat -}}{{- range $assets -}}{{- if findRE $p .name -}}{{- $any = true -}}
+            {{- range $p := .pat -}}{{- range $assets -}}{{- if findRE $p .name -}}
         <li><a href="{{ .url }}">{{ .name }} <small>{{ div .size 1000000.0 | lang.FormatNumber 1 }} MB</small></a></li>
       {{- end -}}{{- end -}}{{- end -}}
-      {{- if not $any }}<li><a href="{{ site.Params.repo }}">{{ T "from_source" }} <small>GitHub ↗</small></a></li>{{ end -}}
+      {{- if not $has }}<li><a href="{{ site.Params.repo }}">{{ T "from_source" }} <small>GitHub ↗</small></a></li>{{ end -}}
     </ul>
   </div>
   {{- end }}

@@ -5,7 +5,7 @@ GitHub Actions，都在 `.github/workflows/`；构建和打包用仓库自己的
 | 工作流 | 什么时候跑 | 做什么 |
 |---|---|---|
 | `ci.yml` | 每次推 `master`、`yremote/**`，每个 PR | 分层、密钥、版本、生成文件的检查；fuzz 种子；macOS（ASan / UBSan）的单元测试；再调 `packages.yml` 打没签名的包（留 7 天） |
-| `packages.yml` | 被 `ci.yml`、`release.yml` 调用 | macOS 的 dmg、zip（发布时签名、公证）；Windows 用 VS 2022 编、跑单元测试，在 Ubuntu 上打 zip 和 NSIS 安装程序，再到干净的 Windows 上静默安装、启动、卸载 |
+| `packages.yml` | 被 `ci.yml`、`release.yml` 调用 | macOS 的 dmg、zip（发布时签名、公证）；Windows 用 VS 2022 编、跑单元测试，在 Ubuntu 上打 zip 和 NSIS 安装程序，再到干净的 Windows 上静默安装、启动、卸载。发布时再打签了名的 Android APK（没配密钥就不带，只警告），并核对签名证书和版本 |
 | `phone.yml` | `apps/`、`third_party/` 等变了 | 手机引擎，iOS（模拟器）和 Android（debug、release）的应用；debug APK 留 7 天。只编不测 |
 | `fuzz.yml` | 每天一次 | 每个 fuzz 目标 90 秒，语料接着上次的跑；崩了就失败，输入在 artifact 里 |
 | `release.yml` | 推 `v*` 的 tag | 上面的测试和包，`SHA256SUMS`、来源证明，建 GitHub release，再更新官网 |
@@ -38,8 +38,11 @@ Actions 都钉在提交的 SHA 上，Dependabot 每月提一次更新。
 | `MACOS_CERT_P12` | “Developer ID Application” 证书连私钥导出的 .p12 的 base64：`base64 -i cert.p12 \| gh secret set MACOS_CERT_P12` |
 | `MACOS_CERT_PASSWORD` | 导出时设的密码 |
 | `APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD` | 公证用：Apple ID、团队编号、在 appleid.apple.com 生成的 App 专用密码 |
+| `ANDROID_KEYSTORE`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` | Android 的签名密钥（`.jks` 的 base64）、口令、别名，见下 |
 | `CLOUDFLARE_API_TOKEN` | 权限只要 Account → Cloudflare Pages → Edit |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 的账户编号 |
+
+**Android 的签名密钥**（2026-12-29 生成，只给 YRemote 用）：RSA 4096，别名 `yremote`，有效期 30 年，证书 SHA-256 是 `a0dc683b5f75a2e39aea25660f95cb1de997790bc54017c45eee5832c2653496`（`packages.yml` 会核对）。`.jks` 在发版机的 `~/.config/yremote-release/android-upload.jks`，口令在登录钥匙串的 “yremote android key”，还要另存一份离线备份：丢了它，装过的人只能卸载重装。用调试密钥装过的测试机，也要先卸载才能装正式版。
 
 官网 2026-12-29 第一次上线（https://yremote.pages.dev ，用本机的 wrangler 手工部署的 CI 产物），Pages 项目 `yremote` 已经建好，以后由 `site.yml` 部署。用 agent 跑 `wrangler pages project create` 时，4.177 会改成建一个 Worker，加 `--force` 才是真的 Pages 项目；只在建的时候要，部署不用。
 

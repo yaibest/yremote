@@ -1,8 +1,13 @@
 ---
 title: "Download YRemote"
-description: "The first public version is being prepared. Until then, YRemote can be built from its source."
+description: "Packages for macOS, Windows and Android, or build it from its source."
 type: download
 ---
+
+## The first time you open it
+
+- **Windows**: the packages are not signed, so SmartScreen asks. Choose “More info”, then “Run anyway”.
+- **Android**: the app does not come from a store, so the system asks whether your browser or file manager may install apps. Allow it, then open the file again.
 
 ## Build it yourself
 

@@ -48,7 +48,7 @@ targets:
       path: YRemote/Info.plist
       properties:
         CFBundleDisplayName: YRemote
-        CFBundleShortVersionString: "0.1.0"
+        CFBundleShortVersionString: "0.1.1"
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
