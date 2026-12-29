@@ -41,8 +41,10 @@ Actions 都钉在提交的 SHA 上，Dependabot 每月提一次更新。
 | `CLOUDFLARE_API_TOKEN` | 权限只要 Account → Cloudflare Pages → Edit |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 的账户编号 |
 
-官网的域名：第一次部署后，在 Cloudflare 的 Workers & Pages → `yremote` → Custom domains 里加 `remote.yai.best`（域名在同一个账户里时，它会顺手建好 DNS）。Pages 项目换名字时设变量 `PAGES_PROJECT`。
+官网 2026-12-29 第一次上线（https://yremote.pages.dev ，用本机的 wrangler 手工部署的 CI 产物），Pages 项目 `yremote` 已经建好，以后由 `site.yml` 部署。用 agent 跑 `wrangler pages project create` 时，4.177 会改成建一个 Worker，加 `--force` 才是真的 Pages 项目；只在建的时候要，部署不用。
+
+官网的域名：在 Cloudflare 的 Workers & Pages → `yremote` → Custom domains 里加 `remote.yai.best`（域名在同一个账户里时，它会顺手建好 DNS）。Pages 项目换名字时设变量 `PAGES_PROJECT`。
 
 ## 官网的图和片子
 
-不进 git（约 72 MB）。`site/tools/media-archive.py publish` 打成一个包，传到本仓库名为 `media` 的 release，并写好 `site/media.lock`（按内容的哈希命名）；提交这个文件，官网构建时就取它、核对哈希。重录之后跑一次。
+不进 git（约 76 MB）。`site/tools/media-archive.py publish` 打成一个包，传到本仓库名为 `media` 的 release，并写好 `site/media.lock`（按内容的哈希命名）；提交这个文件，官网构建时就取它、核对哈希。重录之后跑一次。
