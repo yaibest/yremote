@@ -1,0 +1,9 @@
+{
+  "configurations": [
+    { "name": "app", "command": "make run" },
+    { "name": "check", "command": "tools/check.sh" },
+    { "name": "test", "command": "tests/run.sh" }
+  ],
+  // A new worktree: the submodules from this computer's own copies, then a first build (about 30 s).
+  "worktree": { "setup": "tools/worktree-setup.sh" }
+}

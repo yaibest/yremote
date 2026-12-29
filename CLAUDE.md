@@ -58,6 +58,7 @@
 ## 构建与测试
 
 - 开发构建：`cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON && cmake --build build -j8`；量延迟用 Release（`build-rel`），ASan 会拖慢。
+- 快速检查：`tools/check.sh`（构建、单元测试、分层、密钥、版本、生成的文件、fuzz 种子，约一分钟；新工作树先跑 `tools/worktree-setup.sh`，ycode 开工作树时自己会跑）。
 - 全部自动测试：`tests/run.sh`（库的分层检查、单元测试、fuzz 种子，界面文字表的检查，然后实验台的端到端检查：服务、重连、文件、声音、多显示器）。改到解析外部输入的代码后跑 `third_party/libyremote/tools/fuzz.sh 60 <目标>`。
 - 手机：`tools/build-phone.sh ios`（或 `android`），再 `cd apps/ios && xcodegen generate` 后用 Xcode 构建；界面测试 `tools/lab/phone-ui.sh`、`phone-app.sh`、`phone-away.sh`，量延迟 `tools/lab/phone-run.sh`；Android 用 JDK 21 在 `apps/android` 里 `./gradlew :app:assembleDebug`，界面测试 `tools/lab/android-ui.sh`、`android-app.sh`、`android-away.sh`（`docs/lab.md` 的“手机”）。
 - Windows：102windev 上构建和跑单元测试，交互会话里的事（截屏、注入、服务）用计划任务 `/it` 起（`docs/lab.md`）。
