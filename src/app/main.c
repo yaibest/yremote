@@ -1524,7 +1524,7 @@ int main(int argc, char **argv) {
                                                    .min_height = 520, .renderer = CUI_RENDERER_GPU,
                                                    /* (YREMOTE_LIGHT, YREMOTE_DARK: that theme, not the system's: screenshots) */
                                                    .follow_system_theme = !getenv("YREMOTE_LIGHT") && !getenv("YREMOTE_DARK"),
-                                                   .accent = CUI_ACCENT_NEUTRAL, .fixed_dt = take_dt(),
+                                                   .accent = CUI_ACCENT_NEUTRAL, .fixed_dt = take_dt(), .hidden = take_unseen(),
 #ifdef __APPLE__
                                                    /* (the window's buttons over the sidebar's card, as ycode's: window.c) */
                                                    .custom_titlebar = true, .titlebar_height = 2 * KIT_MARGIN + KIT_TOP_BAR,

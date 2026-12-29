@@ -1,16 +1,16 @@
 #!/bin/bash
-# The film: site/film/render.sh [en] [zh]      -> tmp/site-film/<lang>.mp4 (51 s, 1920 x 1080, 60 fps, sound)
+# The film: site/film/render.sh [en] [zh]      -> tmp/site-film/<lang>.mp4 (65 s, 1920 x 1080, 60 fps, sound)
 # From the takes (site/tools/takes.sh). JOBS (3) parts at once, each whole groups of pictures, joined without encoding again.
 #   render.sh --look <lang>    -> tmp/site-film/look-<lang>.jpg, a frame every second and a half
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-O=$ROOT/tmp/site-film; JOBS=${JOBS:-3}; ALL=$((51 * 60))
+O=$ROOT/tmp/site-film; JOBS=${JOBS:-3}; ALL=$((65 * 60))
 mkdir -p "$O"; cd "$ROOT/site/film"
 FW="-framework CoreFoundation -framework CoreText -framework ImageIO -framework CoreGraphics"
 clang -std=c99 -O3 -Wall -Wextra $FW film.c -o "$O/film"
 raw="-s 1920x1080 -f rawvideo -pix_fmt bgra"
 if [ "${1:-}" = --look ]; then
-    "$O/film" "$2" "$ROOT/tmp/site-takes/$2" "${3:-45}" "${4:-$ALL}" "${5:-90}" | ffmpeg -y -v error $raw -r 1 -i - -vf 'scale=640:-1:flags=lanczos,tile=5x7:padding=6' -frames:v 1 -q:v 3 "$O/look-$2.jpg"
+    "$O/film" "$2" "$ROOT/tmp/site-takes/$2" "${3:-45}" "${4:-$ALL}" "${5:-90}" | ffmpeg -y -v error $raw -r 1 -i - -vf 'scale=640:-1:flags=lanczos,tile=5x9:padding=6' -frames:v 1 -q:v 3 "$O/look-$2.jpg"
     exit
 fi
 [ $# -gt 0 ] || set -- en zh

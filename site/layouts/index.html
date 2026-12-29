@@ -8,7 +8,7 @@
     <h1 id="hero-title">{{ T "hero_title" }}<span>{{ T "hero_accent" }}</span></h1>
     <p>{{ T "hero_lede" }}</p>
     <div class="actions">
-      {{ with $url }}<a href="{{ . }}" class="go watch-tour" aria-controls="film">{{ partial "play.html" }}{{ T "watch_film" }} <span>{{ printf "0:%02d" (int $film.seconds) }}</span></a>{{ end }}
+      {{ with $url }}<a href="{{ . }}" class="go watch-tour" aria-controls="film">{{ partial "play.html" }}{{ T "watch_film" }} <span>{{ printf "%d:%02d" (div (int $film.seconds) 60) (mod (int $film.seconds) 60) }}</span></a>{{ end }}
       <a class="more" href="{{ "/download/" | relLangURL }}">{{ T "nav_download" }}</a>
     </div>
     <small class="platform-note">{{ T "hero_meta" }}</small>
@@ -18,7 +18,7 @@
       {{ partial "shot.html" (dict "name" "session" "alt" (T "hero_cover") "eager" true "sizes" "(max-width: 1280px) 94vw, 1200px") }}
       {{ with $url }}
         {{ with partial "media-url.html" (dict "name" "switch" "file" "mp4") }}<video class="teaser" muted playsinline preload="none" data-src="{{ . }}" aria-hidden="true"></video>{{ end }}
-        <a href="{{ . }}" class="cover-play" aria-controls="film" aria-label="{{ T "watch_full" }}"><span class="play-symbol">{{ partial "play.html" }}</span><span class="play-title">{{ T "watch_full" }} <span>{{ printf "0:%02d" (int $film.seconds) }}</span></span></a>
+        <a href="{{ . }}" class="cover-play" aria-controls="film" aria-label="{{ T "watch_full" }}"><span class="play-symbol">{{ partial "play.html" }}</span><span class="play-title">{{ T "watch_full" }} <span>{{ printf "%d:%02d" (div (int $film.seconds) 60) (mod (int $film.seconds) 60) }}</span></span></a>
         <button class="stop-teaser" type="button" aria-label="{{ T "stop_teaser" }}" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2h3v12H3zm7 0h3v12h-3z"/></svg></button>
         {{ partial "film.html" (dict "name" "film" "label" (T "watch_full") "url" .) }}
         <button class="close-tour" type="button" aria-label="{{ T "film_close" }}" hidden>×</button>
@@ -60,9 +60,9 @@
         <ul class="ticks">{{ range slice "a" "b" "c" "d" }}<li>{{ T (printf "phone_%s" .) }}</li>{{ end }}</ul>
         <p class="tagv">{{ T "phone_note" }}</p>
       </div>
-      <div class="phones reveal">{{ range slice "phone-home" "phone-term" }}<div class="handset">{{ partial "shot.html" (dict "name" . "alt" (T (replace . "-" "_")) "sizes" "300px") }}</div>{{ end }}</div>
+      <div class="phones reveal">{{ range slice "phone-pad" "phone-keys" }}<div class="handset">{{ partial "clip.html" (dict "name" . "label" (T (replace . "-" "_"))) }}</div>{{ end }}</div>
     </div>
-    <div class="handset wide reveal">{{ partial "shot.html" (dict "name" "phone-desk" "alt" (T "phone_desk")) }}</div>
+    <div class="handset wide reveal">{{ partial "clip.html" (dict "name" "phone-wide" "label" (T "phone_wide")) }}</div>
   </div>
 </section>
 

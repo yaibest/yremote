@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <math.h>
 #define RATE 48000
-#define N (RATE*51)
+#define N (RATE*65)
 #define tau 6.283185307179586
 static float stereo[N][2],fx[N][2];
 static unsigned seed=3487;
@@ -96,12 +96,18 @@ static void spaces(void){
         }
     }
 }
+// The phone's seven bars go in after the sixteenth: what was written for later is played as much later.
+#define PHONE 14
+static double late(double t){return t>=32?t+PHONE:t;}
 int main(void){
     int chords[][6]={{38,50,57,61,64,66},{33,52,57,59,61,64},{40,52,56,59,64,66},{30,54,57,61,64,68}};
     int prog[]={0,1,2,3,0,1,2,3,0,2,1,3,0,1,2,3,0,1,2,2,0,2,3,0,1};
-    for(int bar=0;bar<25;bar++){
-        double t=2*bar;
-        int *h=chords[prog[bar]];
+    int phone[]={0,2,1,3,0,1,2};
+    for(int at=0;at<25+PHONE/2;at++){
+        double t=2*at;
+        int in=at>=16&&at<16+PHONE/2,bar=in?at-16+9:at<16?at:at-PHONE/2;     // (the phone's: the groove of the ninth on, an octave up)
+        int *h=chords[in?phone[at-16]:prog[bar]];
+        if(in&&at==16)bar=8;     // (it comes in quietly)
         double bed=bar<2?.017:bar>=20?.023:.028;
         for(int j=1;j<6;j++)voice(PAD,t-.05+.012*j,h[j],3.16,bed,(j%2?1:-1)*(.45+j*.08));
         if(bar<2||bar>=20)continue;
@@ -122,7 +128,7 @@ int main(void){
         for(int j=0;j<8;j++){
             if((bar==16&&j<6)||(bar==19&&j>=4))continue;
             if((bar<5||bar==8||bar==12)&&j%2)continue;
-            int note=h[pat[(j+bar%2*2)%8]]+(bar>=17?12:0);
+            int note=h[pat[(j+bar%2*2)%8]]+(bar>=17||in?12:0);
             voice(PLUCK,t+j*.25,note,.74,(j%3==0?.078:.043)*v,.54*sin(j*3.5));
         }
     }
@@ -130,26 +136,32 @@ int main(void){
     double hook[]={4.25,4.625,5, 8,8.375,8.75,9.5, 12,12.5,13, 15.5,15.75,16, 20,20.375,21, 22,22.75,23.5, 26,26.375,27, 28.5,28.75,29.25,30, 34,35,36,37,38.5, 40,42,44, 47.25,47.625,48};
     int melody[]={69,71,76, 73,76,78,76, 71,73,76, 73,69,66, 69,71,76, 73,71,69, 69,71,76, 71,73,76,73, 69,73,71,68,76, 66,68,73, 69,71,76};
     for(unsigned j=0;j<sizeof(hook)/sizeof(*hook);j++)
-        voice(CHIME,hook[j],melody[j],hook[j]>=40?2.86:1.51,hook[j]>=40?.105:.073,.29*cos(j));
+        voice(CHIME,late(hook[j]),melody[j],hook[j]>=40?2.86:1.51,hook[j]>=40?.105:.073,.29*cos(j));
+    double own[]={32.5,32.875,33.5, 35.5,36,36.5, 39.5,40,40.5, 42.5,42.75,43, 44.5,45,45.5};
+    int tune[]={69,73,78, 76,73,71, 73,76,80, 78,76,73, 76,80,81};
+    for(unsigned j=0;j<sizeof(own)/sizeof(*own);j++)voice(CHIME,own[j],tune[j],1.6,.078,.3*sin(j));
     voice(DIVE,0,33,1.9,.15,0);voice(DIVE,2.03,30,1.2,.24,0);
     for(int i=0;i<6;i++){hit(KEY,.06+i*.294,.19,noise()*.5);whoosh(.05+i*.29,.3,.083,i%2?-1:1);}
     keys(24.03,.7,.1);
     double clicks[]={10.25,17.15,18.47,19.74,20.65,21.4,24.77,30.05,31.85,34.5,35.5,36.5};
     for(unsigned i=0;i<sizeof(clicks)/sizeof(*clicks);i++){
-        hit(KEY,clicks[i],.26,.19);hit(KEY,clicks[i]+.062,.124,.19);
+        hit(KEY,late(clicks[i]),.26,.19);hit(KEY,late(clicks[i])+.062,.124,.19);
     }
     double sw[]={2.01,3.62,4.28,5,9.5,12,14.6,16.6,20.4,24,26.5,29.5,32.5,34.5,35.5,36.5,37.5,38.65,40,42,44,46.06,47.36};
     for(unsigned i=0;i<sizeof(sw)/sizeof(*sw);i++){
         double p=sw[i];
-        whoosh(p,p==4.28||p==47.36?1.53:p>=34&&p<=37?.39:.75,p>5&&p<39?.106:.152,i%2?-1:1);
+        whoosh(late(p),p==4.28||p==47.36?1.53:p>=34&&p<=37?.39:.75,p>5&&p<39?.106:.152,i%2?-1:1);
     }
+    double turns[]={32.5,35.5,39.2,42.3,44.5};
+    for(int i=0;i<5;i++)whoosh(turns[i],i==0||i==2?1.1:.7,i==0||i==2?.15:.11,i%2?-1:1);
+    hit(KEY,33.7,.26,.3);hit(KEY,33.762,.124,.3);voice(DIVE,32.5,33,1.4,.2,0);
     for(int j=0;j<3;j++){
-        double at=40+j*2;
+        double at=40+PHONE+j*2;
         voice(DIVE,at,chords[prog[20+j]][0]-((j==0||j==1)?12:0),1.8,.27,0);
         kick(at,.24);hit(KEY,at+.1,.1,.09);
     }
-    voice(DIVE,4.21,30,1.2,.22,0);voice(DIVE,47.29,38,2.2,.23,0);
-    voice(PAD,47.86,45,3.2,.075,0);
+    voice(DIVE,4.21,30,1.2,.22,0);voice(DIVE,47.29+PHONE,38,2.2,.23,0);
+    voice(PAD,47.86+PHONE,45,3.2,.075,0);
     spaces();
     double lp[]={0,0};
     for(int n=0;n<N;n++)for(int c=0;c<2;c++){

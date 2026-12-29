@@ -7,6 +7,9 @@ import YRemoteEngine
     @StateObject private var router: Router
 
     init() {
+        #if DEBUG
+        Fingers.start()
+        #endif
         try? FileManager.default.removeItem(at: RemoteFiles.uploads)     // (copies a run before this one did not get to send)
         // (tests: -fresh 1: a data folder of its own, empty)
         let a = ProcessInfo.processInfo.arguments

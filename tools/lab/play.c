@@ -1,7 +1,8 @@
 /* A film as the host's screen (host --src FILE.mp4 --size WxH, the film's own size): the website's takes show a desktop
  * made for them, never a person's (site/README.md). It starts when the first viewer comes, runs in real time and stands
  * still on its last picture; YREMOTE_LAB_CLOCK names a file with a take's clock (src/app/take.h) to run by instead, so a
- * window recorded slower than it runs shows it at its own speed. Decoded by ffmpeg (a program of this computer's), read through a pipe. */
+ * window recorded slower than it runs shows it at its own speed. YREMOTE_LAB_AGAIN: from its beginning each time the host
+ * wants a picture again (a take with several connections, longer than the film). Decoded by ffmpeg (a program of this computer's), read through a pipe. */
 #include "lab.h"
 #include "yremote/base/yrutil.h"
 #include "yremote/os/capture.h"
@@ -57,7 +58,7 @@ static void play_run(void *arg) {
     uint8_t *px = yb_calloc(1, n);
     void *img[4];
     for (int i = 0; i < 4; i++) img[i] = yr_image_from_bgra(px, p->w, p->h, p->w * 4);
-    if (!p->born) p->born = film_now();
+    if (!p->born || getenv("YREMOTE_LAB_AGAIN")) p->born = film_now();
     const char *later = getenv("YREMOTE_LAB_FROM");   /* (seconds into the film to start at) */
     double from = (double)(film_now() - p->born) / 1e6 + (later ? atof(later) : 0);
     char cmd[1400];
