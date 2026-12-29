@@ -55,6 +55,10 @@ static void tell_clock(void) {
     fflush(f);
 }
 
+bool take_unseen(void) {
+    const char *t = getenv("YREMOTE_TAKE"), *s = getenv("YREMOTE_TAKE_STILLS");
+    return (t && *t) || (s && *s);
+}
 float take_dt(void) { return taking() ? 1.0f / (float)K.fps : 0; }
 void take_set(bool on) {
     if (K.on && !on && K.out)
