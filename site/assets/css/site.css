@@ -394,11 +394,11 @@ table.files th{font:500 11px var(--mono);letter-spacing:.14em;text-transform:upp
 .phones{display:flex;gap:24px;justify-content:center}
 .phones .handset{flex:0 1 262px}.phones .handset:nth-child(2){margin-top:56px}
 .handset{border:1px solid #434a57;background:#000;padding:9px;border-radius:44px;box-shadow:0 0 0 1px #000,0 40px 90px #000a}
-.handset img{display:block;width:100%;height:auto;border-radius:35px}
+.handset video{display:block;width:100%;height:auto;border-radius:35px}
 .handset.wide{max-width:960px;margin:72px auto 0;padding:10px;border-radius:48px}
-.handset.wide img{border-radius:38px}
+.handset.wide video{border-radius:38px}
 @media (max-width:960px){.phonegrid{grid-template-columns:1fr;gap:44px}}
-@media (max-width:560px){.phones{gap:12px}.phones .handset{padding:5px;border-radius:28px}.phones .handset img{border-radius:23px}.handset.wide{margin-top:36px;padding:5px;border-radius:24px}.handset.wide img{border-radius:19px}}
+@media (max-width:560px){.phones{gap:12px}.phones .handset{padding:5px;border-radius:28px}.phones .handset video{border-radius:23px}.handset.wide{margin-top:36px;padding:5px;border-radius:24px}.handset.wide video{border-radius:19px}}
 
 /* what goes where: straight across, or through a relay that cannot read it */
 .route{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,1.4fr) minmax(0,1fr);align-items:center;margin-bottom:56px}

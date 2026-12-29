@@ -466,4 +466,32 @@ class AppTest {
         any("enter")
         shot("two")
     }
+
+    /** The website's and the film's picture of it (site/tools/phone.sh): a computer's screen with the pad below. */
+    @Test fun site() {
+        launch()
+        tap("settings")
+        type("platform-address", arg("platform"))
+        tap("platform-use")
+        type("login-name", "lab")
+        type("login-password", arg("login"))
+        tap("login")
+        any("account")
+        tap("back")
+        repeat(4) {                              // (the pad's hints go after the first ones)
+            tap(if (it == 0) "new" else "computer-${arg("number")}", 40)
+            if (it == 0) {
+                type("target", arg("number"))
+                type("secret", arg("code"))
+                type("password", arg("password"))
+                tapWord("remember")
+                tap("connect")
+            }
+            any("menu", 30)
+            sleep(3)
+            if (it < 3) tool("disconnect")
+        }
+        sleep(4)
+        shot("android-pad")
+    }
 }

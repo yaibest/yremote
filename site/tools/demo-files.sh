@@ -28,7 +28,7 @@ done
 print "\n\e[1m12 shots rendered\e[0m, 0 errors"
 R
 chmod +x "$D/Projects/Harbor/Scripts/render.sh"
-cat > "$D/home/.zshrc" <<'R'
-PROMPT=$'%F{75}studio%f %F{245}%1~%f %F{114}>%f '
-unsetopt PROMPT_SP; HISTFILE=; cd /Volumes/Studio/Projects/Harbor; clear
+cat > "$D/home/.zshrc" <<R
+PROMPT=\$'%F{75}studio%f %F{245}%1~%f %F{114}>%f '
+unsetopt PROMPT_SP; HISTFILE=; cd $D/Projects/Harbor; clear
 R

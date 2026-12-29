@@ -109,9 +109,9 @@ static void img(CGImageRef im, CGRect dest) {
 // A film read frame by frame through ffmpeg, forwards; several at once (each its own reader).
 typedef struct { char path[300]; FILE *f; int frame, w, h; unsigned char *data; double fps; CGImageRef now; } reel;
 static UNUSED CGImageRef movie(const char *path, double seconds) {
-    static reel reels[8];
+    static reel reels[16];
     reel *r = reels;
-    while (r->path[0] && strcmp(r->path, path)) if (++r == reels + 8) { fprintf(stderr, "too many films\n"); exit(1); }
+    while (r->path[0] && strcmp(r->path, path)) if (++r == reels + 16) { fprintf(stderr, "too many films\n"); exit(1); }
     char cmd[700];
     if (!r->path[0]) {
         snprintf(cmd, sizeof cmd, "ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate -of csv=p=0 '%s'", path);

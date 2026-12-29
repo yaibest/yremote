@@ -1,4 +1,4 @@
-// Any computer. Right here.   |   YRemote's launch film: 51 seconds, 1920 x 1080, 60 fps.
+// Any computer. Right here.   |   YRemote's launch film: 65 seconds, 1920 x 1080, 60 fps.
 //   film <en|zh> <takes> [first frame] [last] [step]     -> raw bgra frames on stdout
 // Made as ycode's was: takes of the real window (site/tools/takes.sh), composited here; every enlargement is checked.
 #define W 1920
@@ -11,14 +11,14 @@ static const char *takes;
 static const int tones[] = { blue, amber, mint, red };
 
 static CGImageRef pic(const char *name) {   // a still
-    static struct { char name[32]; CGImageRef im; } db[16];
+    static struct { char name[32]; CGImageRef im; } db[24];
     int i = 0;
     for (; db[i].im; i++) if (!strcmp(name, db[i].name)) return db[i].im;
     char path[400];
     snprintf(path, sizeof path, "%s/%s.png", takes, name);
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
     CGImageSourceRef src = CGImageSourceCreateWithURL(url, NULL);
-    if (!src || i == 15) { fprintf(stderr, "no picture %s\n", path); exit(1); }
+    if (!src || i == 23) { fprintf(stderr, "no picture %s\n", path); exit(1); }
     snprintf(db[i].name, sizeof db[i].name, "%s", name);
     db[i].im = CGImageSourceCreateImageAtIndex(src, 0, NULL);
     CFRelease(src); CFRelease(url);
@@ -53,6 +53,30 @@ static void window(CGImageRef im, double x, double y, double w, double angle) {
     restore();
 }
 
+// A phone or a tablet, drawn around its screen's picture: x,y the screen's middle, w its width as it is held in the picture.
+enum { IPHONE, IPAD, ANDROID };
+static void handset(CGImageRef im, int kind, double x, double y, double w, double angle, double a) {
+    if (a <= 0) return;
+    double pw = CGImageGetWidth(im), h = w * CGImageGetHeight(im) / pw, k = fmin(w, h);
+    if (w > pw + .5) { fprintf(stderr, "bad handset at %.3f: %.0f pixels for %.0f\n", T, pw, w); exit(2); }
+    double r = k * (kind == IPHONE ? .137 : kind == IPAD ? .024 : .105), b = k * (kind == IPHONE ? .024 : kind == IPAD ? .034 : .03), rim = fmax(2.5, k * .009);
+    CGRect s = R(-w / 2, -h / 2, w, h);
+    save(); shift(x, y); CGContextRotateCTM(g, angle); alpha(a);
+    CGContextBeginTransparencyLayer(g, NULL);
+    save();
+    CGContextSetShadowWithColor(g, CGSizeMake(0, -k * .06), k * .16, CGColorCreateGenericRGB(0, .01, .05, .75));
+    rounded(CGRectInset(s, -b - rim, -b - rim), r + b + rim, 0x59647a, 1);
+    restore();
+    rounded(CGRectInset(s, -b - rim * .55, -b - rim * .55), r + b + rim * .55, 0x2a3040, 1);
+    rounded(CGRectInset(s, -b, -b), r + b, 0x020306, 1);
+    save(); rounded(s, r, -1, 1); img(im, s); restore();
+    if (kind == IPHONE) {        // the island, which a recording does not have
+        double l = k * .311, t = k * .091, d = k * .035;
+        if (h > w) rounded(R(-l / 2, -h / 2 + d, l, t), t / 2, 0, 1); else rounded(R(-w / 2 + d, -l / 2, t, l), t / 2, 0, 1);
+    } else if (kind == ANDROID) dot(0, -h / 2 + k * .06, k * .028, 0, 1);
+    CGContextEndTransparencyLayer(g); restore();
+}
+
 static double fit(const char *s, double z, double most) {   // the size at which it is at most so wide
     double w = title(s, 0, 0, z, white, 0, 0);
     return w > most ? z * most / w : z;
@@ -68,13 +92,15 @@ static void eyebrow(const char *s, double when, double x, double y, int c, doubl
     label(s, x, y + 12 * (1 - u), zh ? 27 : 24, zh ? MED : MONO, zh ? 4 : 3.1, c, u, align);
 }
 
+static double later;     // (what the phone's scenes take: after them T is the clock without them, but the dust drifts on)
 static void bg(double level) {
+    double t = T + later;
     rect(0, 0, W, H, ink, 1);
-    glow(1030 + 380 * cos(.5 * T), 600 + 300 * sin(.65 * T), 1350, 840, 0x1d3974, .34 * level);
+    glow(1030 + 380 * cos(.5 * t), 600 + 300 * sin(.65 * t), 1350, 840, 0x1d3974, .34 * level);
     glow(400, 1100, 900, 600, 0x32537d, .18 * level);
     for (int i = 0; i < 530; i++) {
-        double n = rnd(i + 432), x = fmod(2000 * rnd(i + 31) + T * (1 + 9 * n), 2000) - 40, y = 1100 * rnd(i + 1300) + sin(T * .4 + 30 * n) * 24;
-        rect(x, y, n * 2 + .8, n * 2 + .8, 0xb2caff, (.11 + .08 * sin(T + 7 * n)) * level);
+        double n = rnd(i + 432), x = fmod(2000 * rnd(i + 31) + t * (1 + 9 * n), 2000) - 40, y = 1100 * rnd(i + 1300) + sin(t * .4 + 30 * n) * 24;
+        rect(x, y, n * 2 + .8, n * 2 + .8, 0xb2caff, (.11 + .08 * sin(t + 7 * n)) * level);
     }
 }
 
@@ -138,7 +164,7 @@ int main(int argc, char **argv) {
     takes = argv[2];
     stage(zh);
     seed_mark();
-    int first = argc > 3 ? atoi(argv[3]) : 0, last = argc > 4 ? atoi(argv[4]) : FPS * 51, step = argc > 5 ? atoi(argv[5]) : 1;
+    int first = argc > 3 ? atoi(argv[3]) : 0, last = argc > 4 ? atoi(argv[4]) : FPS * 65, step = argc > 5 ? atoi(argv[5]) : 1;
     for (int i = first; i < last; i += step) {
         T = i / (double)FPS;
         save(); direct(); restore(); CGContextFlush(g);

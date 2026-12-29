@@ -76,12 +76,12 @@ static void brand(void) {
         enter("Right here.", 5.31, 960 + 84, 258, 111, blue, 0);
     }
     label(S("See it. Use it. From anywhere.", "看得见，用得上，像坐在它面前。"), 960, 334, 41, MED, -.2, grey, en(5.52, 6.05), .5);
-    const char *w[] = { S("Screen", "画面"), S("Files", "文件"), S("Terminal", "终端"), S("Ports", "端口") };
-    static const double pos[] = { 570, 830, 1090, 1350 };
-    for (int j = 0; j < 4; j++) {
-        double a = out(T, 5.91 + j * .16, 6.4 + j * .16);
+    const char *w[] = { S("Screen", "画面"), S("Files", "文件"), S("Terminal", "终端"), S("Ports", "端口"), S("Phone", "手机") };
+    static const double pos[] = { 480, 720, 960, 1200, 1440 };
+    for (int j = 0; j < 5; j++) {
+        double a = out(T, 5.91 + j * .14, 6.4 + j * .14);
         label(w[j], pos[j], 424 + (1 - a) * 18, 34, MED, 0, white, a, .5);
-        if (j < 3) dot((pos[j] + pos[j + 1]) * .5, 413, 5, blue, a);
+        if (j < 4) dot((pos[j] + pos[j + 1]) * .5, 413, 5, blue, a);
     }
     restore();
     double width = 1510 + 130 * u + 43 * (T - 5) + end * 725, y = mix(1090, 491, u) - 51 * en(6.76, 9.73) - end * 1190;
@@ -105,7 +105,7 @@ static void connect(void) {
     double w = mix(mix(1520 + 60 * u, 1560, whole) + 60 * up, 1160 + 14 * (T - 15), push);
     double cx = mix(960, 1240, push), top = mix(mix(410 + 110 * (1 - u), 540 - w * sh / sw / 2, up), 540 - w * sh / sw / 2, push);
     double at = .75 + t;
-    if (at > 1.69) at += .52;   // (the wait for the first picture, longer in a take than it is: site/README.md)
+    if (at > 1.69) at += .6;   // (the wait for the first picture, longer in a take than it is: site/README.md)
     shot(take("connect", at), sx, sy, sw, sh, cx - w * .5, top, w, 28);
     if (T > 14.7) {
         eyebrow(S("THEIR SCREEN", "对方的屏幕"), 14.8, 112, 396, blue, 0);
@@ -168,6 +168,71 @@ static void control(void) {
     eyebrow(S("CONTROL CENTER", "控制中心"), 29.5, 112, 396, mint, 0);
     enter(S("Every switch,", "所有开关，"), 29.54, 106, 520, zh ? 106 : 88, white, 0);
     enter(S("one place.", "都在一处。"), 29.67, 106, zh ? 650 : 626, zh ? 106 : 88, white, 0);
+}
+
+// The phone, 32.5 to 46.5: PHONE seconds the rest of the film's clock does not count (direct, below).
+#define PHONE 14.
+static double after(double u, const double (*k)[2], int n) {   // a take's own time at u: straight between these (film, take)
+    for (int i = 1; i < n; i++) if (u < k[i][0] || i == n - 1) return k[i - 1][1] + (u - k[i - 1][0]) * (k[i][1] - k[i - 1][1]) / (k[i][0] - k[i - 1][0]);
+    return 0;
+}
+#define AT(u, ...) after(u, (const double[][2]){ __VA_ARGS__ }, sizeof (double[][2]){ __VA_ARGS__ } / sizeof(double[2]))
+// The takes' own seconds, by the scene's (site/tools/phone.sh says what is in each).
+#define OPEN  AT(t, { 0, .2 }, { 1.55, 1.75 }, { 1.57, 3.2 }, { 3, 4.7 })       // the wait for the picture is cut
+#define PAD   AT(u, { 0, .6 }, { 3.6, 5.4 })
+#define WIDE  AT(u, { 0, .5 }, { 3.2, 5.5 })
+#define FILES AT(u, { 0, 0 }, { 2.2, 2.6 })
+#define KEYS  AT(u, { 0, .4 }, { 2.2, 3.8 })
+#define TERM  AT(u, { 0, .5 }, { 2.2, 5.5 })
+static void phone(void) {
+    double t = T - 32.5;
+    bg(1.4);
+    if (t < 3) {               // taken out of a pocket: the list, a tap, its screen
+        double u = out(t, 0, .7), go = ease(t, 2.6, 3.1);
+        wave(T * .6, 700, 280, 1.15, mint, -260);
+        glow(1370, 560, 760, 620, 0x2f7f74, .26 * u);
+        eyebrow("IPHONE  ·  IPAD  ·  ANDROID", 32.5, 112, 396, mint, 0);
+        enter(S("In your pocket,", "掏出手机，"), 32.52, 106, 520, zh ? 106 : 92, white, 0);
+        enter(S("too.", "也在眼前。"), 32.68, 106, zh ? 650 : 634, zh ? 106 : 92, mint, 0);
+        handset(take("phone-open", OPEN), IPHONE, 1370 + 30 * go, 620 + 900 * (1 - u) - 14 * t, 520 + 90 * go, .10 * (1 - u) - .035 + .035 * go, 1);
+    } else if (t < 6.6) {      // the picture above, the pad below
+        double u = t - 3;
+        wave(T * .6, 700, 280, 1.15, blue, 210);
+        glow(1400, 560, 800, 640, 0x2b57a8, .3);
+        eyebrow(S("ONE HAND", "单手就行"), 35.5, 112, 396, blue, 0);
+        enter(S("See it above.", "上面看，"), 35.5, 106, 520, zh ? 110 : 96, white, 0);
+        enter(S("Steer below.", "下面划。"), 35.64, 106, zh ? 654 : 638, zh ? 110 : 96, blue, 0);
+        handset(take("phone-pad", PAD), IPHONE, 1400, 540, 454 + 6 * u, 0, 1);
+    } else if (t < 9.8) {      // turned: all of the screen
+        double u = t - 6.6, v = ease(u, .1, 1.0);
+        wave(T * .55, 640, 260, 1.1, amber, -200);
+        glow(960, 640, 1150, 560, 0x7a4a2c, .3 * v);
+        double w = mix(1330, 1500, v) + 14 * u;
+        handset(take("phone-wide", WIDE), IPHONE, 960, mix(560, 640, v), w, -1.5708 * (1 - v), out(u, 0, .22));
+        eyebrow(S("TURN IT", "横过来"), 39.75, 960, 100, amber, .5);
+        const char *s = S("The whole desktop.", "就是整个桌面。");
+        enter(s, 39.75, 960, 218, 104, white, .5);
+    } else if (t < 12) {       // what else it has
+        double u = t - 9.8;
+        wave(-T * .55, 640, 260, 1.1, mint, 190);
+        const char *s = S("Files, keys, a shell. All of it.", "文件、键盘、终端，一样不少。");
+        enter(s, 42.3, 960, 190, fit(s, 112, 1720), white, .5);
+        const char *n[] = { "phone-load", "phone-keys", "phone-term" };
+        double at[] = { FILES, KEYS, TERM };
+        for (int j = 0; j < 3; j++) {
+            double a = out(u, .06 + .1 * j, .7 + .1 * j);
+            handset(take(n[j], at[j]), IPHONE, 960 + (j - 1) * (505 + 10 * u), (j == 1 ? 760 : 800) + 700 * (1 - a) - 12 * u, 410, (j - 1) * .045 * (2 - a), a);
+        }
+    } else {                   // each of them
+        double u = t - 12, a = out(u, 0, .6), b = out(u, .1, .7), c = out(u, .2, .8);
+        wave(T * .6, 700, 280, 1.2, blue, -300);
+        glow(960, 600, 1200, 560, 0x335fb4, .3);
+        enter(S("iPhone. iPad. Android.", "iPhone、iPad、Android。"), 44.5, 960, 180, 112, white, .5);
+        handset(pic("tablet-desk"), IPAD, 960, 610 + 500 * (1 - a), 920 + 22 * u, 0, a);
+        handset(pic("phone-pad"), IPHONE, 360 - 14 * u, 640 + 600 * (1 - b), 310, -.05, b);
+        handset(pic("android-pad"), ANDROID, 1560 + 14 * u, 640 + 600 * (1 - c), 318, .05, c);
+        label(S("Phone and tablet apps are in testing", "手机和平板应用正在测试"), 960, 1040, 26, MED, .4, grey, en(44.9, 45.3), .5);
+    }
 }
 
 // What the relay sees: words go in at one end and come out at the other; in between, only noise.
@@ -258,13 +323,16 @@ static void endcard(void) {
     label("YREMOTE", 960, 469, 51, MONO, 13 + 20 * (1 - a), white, a, .5);
     enter(S("Any computer. Right here.", "任何一台电脑，就在眼前。"), 47.21, 960, 659, zh ? 122 : 117, white, .5);
     double b = out(T, 47.68, 48.29);
-    label(S("Free and open source   ·   macOS and Windows", "免费开源   ·   macOS、Windows"), 960, 753 + 22 * (1 - b), 39, REG, .15, grey, b, .5);
+    label(S("Free and open source   ·   macOS and Windows   ·   phone apps in testing", "免费开源   ·   macOS、Windows   ·   手机应用测试中"), 960, 753 + 22 * (1 - b), 39, REG, .15, grey, b, .5);
     a = out(T, 48, 48.62);
     double width = mono("github.com/yaibest/yremote", 960, 901, 42, blue, a, .5);
     rect(960 + width * .5 + 9, 865, 19, 41, blue, a * (.6 + .4 * cos(8 * T)));
     rect(0, 0, W, H, ink, en(50.47, 51.05));
 }
 static void direct(void) {
+    double now = T;
+    if (T >= 32.5 && T < 32.5 + PHONE) { phone(); return; }
+    if (T >= 32.5) { later = PHONE; T -= PHONE; }
     if (T < 5) opening();
     else if (T < 9.5) brand();
     else if (T < 16.6) connect();
@@ -277,4 +345,6 @@ static void direct(void) {
     else if (T < 40) toolkit();
     else if (T < 46) metrics();
     else endcard();
+    later = 0;
+    T = now;
 }
