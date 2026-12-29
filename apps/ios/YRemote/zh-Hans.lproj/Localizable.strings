@@ -67,8 +67,8 @@
 "platform-unknown" = "这台电脑在另一个平台上，码里没有写地址。请先在设置里填它的平台。";
 "fetching" = "正在取平台的配置…";
 "pf-address" = "不是平台的地址";
-"pf-other" = "不是 YRemote 能用的平台";
-"pf-model" = "这个平台还不支持 YRemote";
+"pf-other" = "不是 YRemote 能用的平台（平台要 0.1.6 或更新）";
+"pf-model" = "平台太旧，不支持 YRemote：请管理员升级到 0.1.6 或更新";
 "pf-id" = "这个地址上的平台和码里写的不是同一个，没有使用。";
 "pf-net" = "连不上：%1$@";
 "account" = "账号";

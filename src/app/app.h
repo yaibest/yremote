@@ -89,6 +89,7 @@ typedef struct {
     /* the platform (plans/08 Y1): its config in A.platform; its name and id for the page */
     char plat_name[128], plat_id[17], plat_addr[129];   /* (addr: host[:port], for the QR code) */
     bool plat_has_cred;             /* the config carries a model credential (this computer can get a number) */
+    bool plat_other, plat_was_other;   /* app_plat_other: the config is another model's; the window's identity enrolled with one */
     /* the worker (main.c work_run): everything that waits (HTTP, libnpf's thread, the service's pipe). Under
      * A.prompt_lock: what it was asked and what it found */
     struct {
@@ -177,6 +178,9 @@ void app_ask_answer(unsigned perms);          /* the prompt answered: perms (0 r
 void app_platform_fetch(const char *addr);     /* the worker fetches the config at this address (A.W.fetch_err) */
 void app_platform_take(void);                  /* the UI thread: a fetched config saved and used (hosting again) */
 void app_platform_clear(void);
+/* this computer enrolled as another model's (YRemote 0.1.0 and 0.1.1 took ycode's config from a platform before 0.1.6):
+ * true, and dir the folder its identity is in. Only a new identity changes it (another number): said, never done by itself */
+bool app_plat_other(char *dir, size_t cap);
 void app_code_renew(void);                     /* a new temporary code (the worker sets it) */
 void app_trust_forget(int i);
 enum { ADMIN_INSTALL = 1, ADMIN_UNINSTALL = 2, ADMIN_PASSWORD = 4, ADMIN_PLATFORM = 8,

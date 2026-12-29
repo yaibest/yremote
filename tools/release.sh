@@ -10,6 +10,7 @@ die() { echo "release: $*" >&2; exit 1; }
 V=${1:-}
 [[ "$V" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.]+)?$ ]] || { sed -n '2,7p' "$0"; exit 2; }
 N=${BASH_REMATCH[1]}
+tools/check-lib-tags.sh || die "the libraries above are not at a release of theirs"   # (a preview too)
 [ "$(git branch --show-current)" = master ] || die "releases are made from master"
 [ -z "$(git status --porcelain)" ] || die "the working tree has changes"
 git fetch -q --tags origin

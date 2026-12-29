@@ -91,7 +91,7 @@ static void service_account(void *u, const char *body);
 /* the platform's name and id for the page, from A.platform */
 static void plat_meta(void) {
     A.plat_name[0] = A.plat_id[0] = A.plat_addr[0] = 0;
-    A.plat_has_cred = false;
+    A.plat_has_cred = A.plat_other = A.plat_was_other = false;
     yr_account_platform(A.account, A.platform, A.platform_len);
     if (!A.platform || !A.platform_len) return;
     yr_platform p;
@@ -100,6 +100,17 @@ static void plat_meta(void) {
     yb_snprintf(A.plat_name, sizeof A.plat_name, "%s", p.name);
     yb_snprintf(A.plat_id, sizeof A.plat_id, "%s", p.id);
     A.plat_has_cred = p.model_cred[0] != 0;
+    A.plat_other = p.model_cred[0] && strcmp(p.model, "yremote");
+    {   /* a mark in the identity's own folder: the config may be yremote's later, the identity stays what it enrolled as */
+        char d[1100], m[1120];
+        yb_snprintf(d, sizeof d, "%s/host-%s", A.dir, p.id);
+        yb_snprintf(m, sizeof m, "%s/enrolled-as-other", d);
+        if (A.plat_other && yr_exists(d) && !yr_exists(m)) {
+            FILE *f = yr_fopen(m, "wb");
+            if (f) { fprintf(f, "%s\n", p.model); fclose(f); }
+        }
+        A.plat_was_other = yr_exists(m) != 0;
+    }
     char web[300];
     if (yr_platform_web(&p, web, sizeof web) && !strncmp(web, "https://", 8)) yb_snprintf(A.plat_addr, sizeof A.plat_addr, "%s", web + 8);
     yr_platform_free(&p);
@@ -1012,6 +1023,17 @@ void app_platform_clear(void) {
     plat_meta();
     if (A.by_service) app_admin(ADMIN_PLATFORM);
     hosting_restart();
+}
+
+bool app_plat_other(char *dir, size_t cap) {
+    if (A.by_service) {
+        char d[1100];
+        yr_conf_service_dir(d, sizeof d);
+        yb_snprintf(dir, cap, "%s/host-npf", d);
+        return A.plat_other;   /* (its folder is the system's alone: a mark in it could not be seen from here) */
+    }
+    yb_snprintf(dir, cap, "%s/host-%s", A.dir, A.plat_id);
+    return A.plat_other || A.plat_was_other;
 }
 
 void app_code_renew(void) {

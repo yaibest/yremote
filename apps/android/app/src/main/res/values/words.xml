@@ -69,8 +69,8 @@
     <string name="platform_unknown">This computer is on another platform and the code does not say which. Set it in Settings first.</string>
     <string name="fetching">Getting the platform\'s settings…</string>
     <string name="pf_address">Not a platform\'s address</string>
-    <string name="pf_other">Not a platform YRemote can use</string>
-    <string name="pf_model">That platform does not support YRemote yet</string>
+    <string name="pf_other">Not a platform YRemote can use (it must be 0.1.6 or later)</string>
+    <string name="pf_model">That platform is too old for YRemote: ask its administrator to update it to 0.1.6 or later</string>
     <string name="pf_id">The platform at that address is not the one the code names. It was not used.</string>
     <string name="pf_net">Cannot reach it: %1$s</string>
     <string name="account">Account</string>

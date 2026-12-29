@@ -20,7 +20,7 @@ Actions 都钉在提交的 SHA 上，Dependabot 每月提一次更新。
 ## 发一个版本
 
 1. 写 `changelog/X.Y.Z.md`（英文在前、中文在后，就是 release 的说明），提交。
-2. `tools/release.sh X.Y.Z`（预览版 `X.Y.Z-beta.N`，用同一份 changelog，程序里显示 `X.Y.Z`）。它检查工作区和 submodule 都推过了，跑全部测试，改版本号、提交、打 tag，**推之前会问**。
+2. `tools/release.sh X.Y.Z`（预览版 `X.Y.Z-beta.N`，用同一份 changelog，程序里显示 `X.Y.Z`）。它检查共享库都钉在 tag 上（见下）、工作区和 submodule 都推过了，跑全部测试，改版本号、提交、打 tag，**推之前会问**。
 3. `gh run watch`。签了名的自动公开；没有签名用的 secrets 时只建**草稿**（没签名的程序别的 Mac 不让开），由人决定要不要公开。
 
 版本号的正本在 `Info.plist.in`；`tools/version.sh --set` 一起改手机应用的两处，`--check` 查一致，`YRemote --version` 是程序自己说的。
@@ -28,6 +28,8 @@ Actions 都钉在提交的 SHA 上，Dependabot 每月提一次更新。
 撤回：`gh release edit vX.Y.Z --draft=true`，再 `gh workflow run site.yml`，下载页回到上一版。
 
 最低系统是 macOS 13.0（`CMakeLists.txt` 的 `CMAKE_OSX_DEPLOYMENT_TARGET` 和 `Info.plist.in`；`libghostty-vt` 按 13.0 编的）。2026-12-28 前没有设，编出来的程序只能在和构建机一样新的系统上打开；`tools/package.sh` 现在会核对两边一致。
+
+**共享库要钉在它自己的版本上**（正式版和预览版一样，ycode 用同一条规矩）：`third_party/` 下有的 ybase、ykit、yagent、libyremote，钉的提交要带 annotated tag `vX.Y.Z`，`X.Y.Z` 等于那个提交里头文件的版本（libyremote 的是 `yremote/version.h` 的 `YREMOTE_LIB_VERSION_*`），而且库的 origin 上有这个 tag。`tools/release.sh` 一开始就跑 `tools/check-lib-tags.sh`，不满足就在测试之前停下，一次列出所有不满足的库和打 tag 的命令；也可以单独跑，它什么都不改。CUI 和 libnpf 是 fork，只要求提交已经推到远端分支。
 
 ## 要配置一次的
 

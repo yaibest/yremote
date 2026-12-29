@@ -234,6 +234,8 @@ static void me_card(cui_ctx *ui) {
                 yb_snprintf(raw, sizeof raw, "%llu", (unsigned long long)num);
                 kit_copy_button(ui, "copy-num", raw);
             }
+            char odir[1100];
+            if (app_plat_other(odir, sizeof odir)) kit_text(ui, S(STR_plat_other), .tone = KIT_TONE_WARNING, .small = true, .fill = true);
             cui_gap(ui, 4);
             kit_text(ui, S(STR_code_label), .tone = KIT_TONE_DIM, .small = true);
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER) {
@@ -1082,6 +1084,12 @@ static void me_page(cui_ctx *ui) {
                         kit_setting_begin_ex(ui, "plat", A.plat_name, &(kit_setting_opts){ .description = desc });
                         if (kit_button(ui, "plat-remove", S(STR_remove), KIT_BUTTON_GHOST, !admin_busy())) app_platform_clear();
                         kit_setting_end(ui);
+                        char odir[1100], other[1500];
+                        if (app_plat_other(odir, sizeof odir)) {
+                            SF(other, sizeof other, STR_plat_other_d, KIT_TS("dir", odir));
+                            cui_row(ui, .width = CUI_FILL, .pad_x = KIT_SETTING_INSET, .pad_bottom = 10)
+                                kit_text(ui, other, .small = true, .tone = KIT_TONE_WARNING, .fill = true);
+                        }
                     } else {
                         static char addr[256];
                         kit_setting_begin_ex(ui, "plat", S(STR_plat_label), &(kit_setting_opts){ .description = fetching ? S(STR_fetching) : ferr[0] ? ferr : S(STR_plat_desc) });

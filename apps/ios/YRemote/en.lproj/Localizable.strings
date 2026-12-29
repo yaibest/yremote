@@ -67,8 +67,8 @@
 "platform-unknown" = "This computer is on another platform and the code does not say which. Set it in Settings first.";
 "fetching" = "Getting the platform's settings…";
 "pf-address" = "Not a platform's address";
-"pf-other" = "Not a platform YRemote can use";
-"pf-model" = "That platform does not support YRemote yet";
+"pf-other" = "Not a platform YRemote can use (it must be 0.1.6 or later)";
+"pf-model" = "That platform is too old for YRemote: ask its administrator to update it to 0.1.6 or later";
 "pf-id" = "The platform at that address is not the one the code names. It was not used.";
 "pf-net" = "Cannot reach it: %1$@";
 "account" = "Account";

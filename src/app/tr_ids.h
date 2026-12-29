@@ -187,6 +187,8 @@ enum {
     STR_plat_no_model,
     STR_plat_not_yremote,
     STR_plat_offline,
+    STR_plat_other,
+    STR_plat_other_d,
     STR_pw_common,
     STR_pw_desc,
     STR_pw_field,
