@@ -39,6 +39,8 @@ other=$(sed -n 's/.*computer \([0-9]*\) online.*/\1/p' "$S/other.log" | head -1)
 [ -n "$number" ] && [ -n "$code" ] && [ -n "$other" ] || fail "the computers are not on the platform"
 echo "hello from the phone" > "$S/from-phone.txt"
 adb_ push "$S/from-phone.txt" /sdcard/Download/from-phone.txt > /dev/null
+# (the picker lists what the system has looked at: a file pushed is not among it until then)
+adb_ shell content call --uri content://media --method scan_file --arg /sdcard/Download/from-phone.txt > /dev/null
 adb_ shell rm -f /sdcard/Download/YRemote/hello.txt          # (a run before this one's)
 RC=0
 for t in ${ONLY:-fromTheFirstPage link}; do

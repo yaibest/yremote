@@ -85,6 +85,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import best.yai.yremote.files.FilesPage
 import best.yai.yremote.screen.BoardAt
 import best.yai.yremote.screen.BoardPage
 import best.yai.yremote.screen.BoardWords

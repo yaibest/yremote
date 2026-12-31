@@ -47,7 +47,7 @@ func numberText(_ n: UInt64) -> String {
     private var room = [yr_home_entry](repeating: yr_home_entry(), count: Int(YR_CARDS_MAX) + 16 + Int(YR_ACCOUNT_DEVICES))
 
     init(dir: URL? = nil) {
-        yremote_phone_start()
+        RemoteEngine.start()
         let dir = dir ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("yremote", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var kept = dir     // (the identities in it are this device's own: never in a backup)

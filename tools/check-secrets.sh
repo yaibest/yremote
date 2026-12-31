@@ -6,7 +6,8 @@
 set -u
 cd "$(dirname "$0")/.."
 bad=0
-list() { git ls-files -- . ':!third_party'; git -C third_party/libyremote ls-files -- . ':!third_party' ':!tests/fuzz/seeds' | sed 's|^|third_party/libyremote/|'; }
+list() { git ls-files -- . ':!third_party'; git -C third_party/libyremote ls-files -- . ':!third_party' ':!tests/fuzz/seeds' | sed 's|^|third_party/libyremote/|'
+         git -C third_party/yremote-kit ls-files | sed 's|^|third_party/yremote-kit/|'; }
 hit() {   # name, regex: the file and line only, not what it found
     local out
     out=$(list | tr '\n' '\0' | xargs -0 perl -ne 'BEGIN { $re = shift @ARGV } next if /not-a-secret/; print "$ARGV:$.\n" if /$re/; } continue { close ARGV if eof' "$2" 2>/dev/null)

@@ -1,6 +1,10 @@
 # The iOS app (docs/design/mobile.md). The Xcode project is made from this file and not kept in git:
 #   tools/build-phone.sh ios && (cd apps/ios && xcodegen generate)
+# The picture and the files page are yremote-kit's (third_party/yremote-kit, which other apps use too): RemoteScreen, RemoteFiles.
 name: YRemote
+include:
+  - path: ../../third_party/yremote-kit/ios/kit.yml
+    relativePaths: true
 options:
   bundleIdPrefix: best.yai
   deploymentTarget:
@@ -18,25 +22,11 @@ packages:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.99.6
 targets:
-  # the picture, the fingers and the keyboard: a module that knows nothing of this app (ycode's phone app is to have it too)
+  # the kit's (its kit.yml), with this app's engine
   RemoteScreen:
-    type: framework.static
-    platform: iOS
-    sources: [RemoteScreen]
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: best.yai.yremote.screen
-        GENERATE_INFOPLIST_FILE: "YES"
     dependencies:
       - framework: ../../build-phone/out/YRemoteEngine.xcframework
         embed: false
-      - sdk: VideoToolbox.framework
-      - sdk: CoreMedia.framework
-      - sdk: CoreVideo.framework
-      - sdk: Accelerate.framework
-      - sdk: AudioToolbox.framework
-      - sdk: Security.framework
-      - sdk: SystemConfiguration.framework
   YRemote:
     type: application
     platform: iOS
@@ -73,6 +63,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - target: RemoteScreen
+      - target: RemoteFiles
       - package: SwiftTerm
       - sdk: Accelerate.framework
       - sdk: CoreMedia.framework

@@ -6,8 +6,6 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- (Android 16 QPR2: the search key and Alt+Tab of a real keyboard go to the computer looked at) -->
     <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
-    <!-- (the Download folder; from Android 11 on an app puts its files there without asking) -->
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" tools:ignore="ScopedStorage" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
@@ -44,13 +42,5 @@
                 <data android:scheme="yremote" android:host="connect" />
             </intent-filter>
         </activity>
-        <!-- what was downloaded, lent to the app it is opened with -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.files"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
-        </provider>
     </application>
 </manifest>

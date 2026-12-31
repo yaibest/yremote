@@ -890,6 +890,16 @@ tools/lab/phone-away.sh                               # 1 GB 传到一半切后�
 
 没测的：真机上的手感、中文输入、声音、锁屏再回来、Wi-Fi 换蜂窝；用摄像头扫码；iPad 的直接点；真的鼠标、触控板和键盘（模拟器里是测试程序发的），按住一个键（XCUITest 按不住，规则有单元测试，Android 上端到端测过）。
 
+### 共用的组件（2026-12-31，`tools/lab/kit-check.sh`）
+
+```
+tools/lab/kit-check.sh [ios] [android]                # 直连；不写就两个系统同时
+tools/lab/kit-check.sh number                         # 经平台按编号：本机起一个平台，被控端没有自己的端口
+SHOTS=目录 tools/lab/kit-check.sh                     # 留下截图和日志
+```
+
+yremote-kit 的两个最小的应用（`third_party/yremote-kit/examples`）用一次性凭据连一个合成的屏（`yremote-lab desk`，凭据由例子的 `grant-server.py` 给）：看得到画面、点一下对方收到一次按下、只看的凭据点了没反应也没有文件、下载和上传各一个文件、用过的凭据说得出原因再换一张、不开画面只用文件。
+
 ### Android（2026-12-26）
 
 ```

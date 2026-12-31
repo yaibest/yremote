@@ -128,5 +128,7 @@ live trash "c 900 300;k 5 0" YREMOTE_TEST_TAB=2
 live term "" YREMOTE_TEST_TAB=4
 FROM=7 live paste "" YREMOTE_TEST_TAB=4 YREMOTE_TEST_PASTE=$'cd ~/Harbor\nls -la\nrm -rf Renders\n'
 live ports "" YREMOTE_TEST_TAB=64
+live ports-list "c 524 167;c 1057 273" YREMOTE_TEST_TAB=64            # (SSH filled in, added)
+live ports-edit "c 524 167;c 1057 273;c 1038 175" YREMOTE_TEST_TAB=64  # (and its pencil)
 wait
 echo "$(ls "$OUT"/*.png | wc -l | tr -d ' ') pictures in $OUT"

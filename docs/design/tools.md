@@ -160,4 +160,4 @@ libnpf 的上限：一个会话里每一边最多开 30 条流（画面、光标
 
 ## 接进 ycode
 
-用户进程由程序给出命令行（`ycode --desk-user-host`），和 `--desk-agent` 同一个办法。ycode 自己的环境已经有终端和文件，所以桌面标签里这几项由 `yr_desk_host.features` 决定显不显示，默认不显示；凭据里的权限上限默认也不含它们。
+用户进程由程序给出命令行（`ycode --desk-user-host`），和 `--desk-agent` 同一个办法。ycode 自己的环境已经有终端和文件，所以桌面标签里这几项由 `yr_desk_host.features` 决定显不显示，默认不显示；凭据里的权限上限默认也不含它们。2026-12-31 起，凭据能明确带上文件和端口映射（[`security.md`](security.md) 的“一次性凭据”），终端、防窥、重启不行。

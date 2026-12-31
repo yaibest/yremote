@@ -12,14 +12,15 @@
 |---|---|
 | `libyremote`（纯 C） | 连接、解码、声音；手指变成鼠标、放大和平移、画面和指针该在哪（`viewer/touch.h`）；给应用调的一层平的接口（`viewer/phone.h`，Swift 和 JNI 用同一份）；换网络、回到前台；账号和设备列表（`viewer/account.h`）、保存的电脑（`proto/cards.h`）、最近连接（`proto/recent.h`）、首页的合并和排序（`proto/home.h`）、二维码（`proto/qr.h`），桌面也用同一份；手机没有桌面的 `main.c`，平台配置、三张表和“用哪个身份去连”在 `viewer/book.h` |
 | `apps/locales/` | 手机的词（`<语言>/phone.ftl`），两个系统一份；`tools/gen-i18n.sh` 生成 `Words.swift`、`Localizable.strings` 和 Android 的 `words.xml`，不手改 |
-| `apps/engine/` | 把引擎合成一个包：iOS 是 `YRemoteEngine.xcframework`，Android 是每种 CPU 一个 `.a`；程序的身份（`src/app/ident.c`）在这里带上 |
-| `apps/ios/RemoteScreen/` | 画面组件：画图、指针、收手指和鼠标、软键盘、按键条、触摸板和它的三个按钮。不认识登录和设备列表，只要一个 `RemoteSession` |
-| `apps/ios/YRemote/` | 应用本身：首页、连接、设置、扫码、文件、终端、钥匙串 |
-| `apps/android/engine/` | JNI、画图的线程（C，`painter.c`），和 Kotlin 能调的一个对象 `Engine` |
-| `apps/android/screen/` | 画面组件，和 `RemoteScreen/` 对应：同样不认识登录和设备列表 |
-| `apps/android/app/` | 应用本身，和 `apps/ios/YRemote/` 对应 |
+| `third_party/yremote-kit`（`yaibest/yremote-kit`，公开） | 别的应用也用的那部分，不认识登录和设备列表，没有自己的词。**画面**（`RemoteScreen`、`:yremote-screen`）：画图、指针、收手指和鼠标、软键盘、按键条、触摸板和它的三个按钮，只要一个 `RemoteSession`。**文件页**（`RemoteFiles`、`:yremote-files`）。**桥**（`:yremote-engine`）：JNI、画图的线程（C，`painter.c`）和 Kotlin 能调的对象 `Engine`。**引擎的构建**：合成一个包，iOS 是 `YRemoteEngine.xcframework`，Android 是每种 CPU 一个 `.a`；程序的身份由应用给（这里是 `src/app/ident.c`） |
+| `apps/ios/YRemote/` | 应用本身：首页、连接、设置、扫码、终端、钥匙串，画面页的面板，文件页的词 |
+| `apps/android/app/` | 应用本身，和 `apps/ios/YRemote/` 对应；它自己的那段 JNI（`book_jni.c`：保存的电脑、账号、扫码）和共用的桥编进同一个 `.so` |
 
-**画面组件不在库里**（用户定）：库是纯 C 的引擎，YRemote 桌面、ycode 都在用，不该带上 Swift 和 Kotlin。它先是 `apps/` 里一个独立的模块；ycode 的手机应用要用时，再拆成自己的仓库，和 YKit 当时一样。
+**画面组件不在库里**（用户定）：库是纯 C 的引擎，YRemote 桌面、ycode 都在用，不该带上 Swift 和 Kotlin。它先是 `apps/` 里一个独立的模块；ycode 的手机应用要用了，2026-12-31 连同文件页拆成 `yaibest/yremote-kit`，和 YKit 当时一样。终端页没有拆：ycode 自己有。
+
+**别的应用怎么进来**：只用一次性凭据（库的 `docs/grants.md`），参数、状态、每种拒绝写在 yremote-kit 的 `docs/interface.md`。YRemote 自己走 `viewer/book.h`。
+
+**库只有一份**：iOS 和 Android 都不许一个应用里有两份 libnpf、mbedtls（链接时撞符号，或者悄悄各用各的全局状态）。所以不发布预先编好的引擎：应用自己也用 libnpf 时，把两边放进一个 CMake 工程，合成一个静态库；`tools/one-copy.sh` 查里面有没有重复的符号，有就构建失败（yremote-kit 的 `docs/building.md`）。
 
 手势的规则在库里而不在组件里，因为 iOS 和 Android 要一样的手感，而且纯函数才测得了（`tests/unit/test_touch.c`）。
 

@@ -29,7 +29,7 @@ Actions 都钉在提交的 SHA 上，Dependabot 每月提一次更新。
 
 最低系统是 macOS 13.0（`CMakeLists.txt` 的 `CMAKE_OSX_DEPLOYMENT_TARGET` 和 `Info.plist.in`；`libghostty-vt` 按 13.0 编的）。2026-12-28 前没有设，编出来的程序只能在和构建机一样新的系统上打开；`tools/package.sh` 现在会核对两边一致。
 
-**共享库要钉在它自己的版本上**（正式版和预览版一样，ycode 用同一条规矩）：`third_party/` 下有的 ybase、ykit、yagent、libyremote，钉的提交要带 annotated tag `vX.Y.Z`，`X.Y.Z` 等于那个提交里头文件的版本（libyremote 的是 `yremote/version.h` 的 `YREMOTE_LIB_VERSION_*`），而且库的 origin 上有这个 tag。`tools/release.sh` 一开始就跑 `tools/check-lib-tags.sh`，不满足就在测试之前停下，一次列出所有不满足的库和打 tag 的命令；也可以单独跑，它什么都不改。CUI 和 libnpf 是 fork，只要求提交已经推到远端分支。
+**共享库要钉在它自己的版本上**（正式版和预览版一样，ycode 用同一条规矩）：`third_party/` 下有的 ybase、ykit、yagent、libyremote、yremote-kit，钉的提交要带 annotated tag `vX.Y.Z`，`X.Y.Z` 等于那个提交里头文件的版本（libyremote 的是 `yremote/version.h` 的 `YREMOTE_LIB_VERSION_*`，yremote-kit 的是 `engine/kit.h` 的 `YREMOTE_KIT_VERSION_*`），而且库的 origin 上有这个 tag。`tools/release.sh` 一开始就跑 `tools/check-lib-tags.sh`，不满足就在测试之前停下，一次列出所有不满足的库和打 tag 的命令；也可以单独跑，它什么都不改。CUI 和 libnpf 是 fork，只要求提交已经推到远端分支。
 
 ## 要配置一次的
 

@@ -14,10 +14,11 @@ iPad app is in [`apps/ios`](apps/ios), not released yet. A platform of one's own
 Build: `make` (debug) or `make release`; tests: `make test`; packages: `make package`, signed with this Mac's certificate
 `make package-signed`, Windows `make package-win` ([`docs/packaging.md`](docs/packaging.md); `make help` lists all).
 Releases and CI: [`docs/releasing.md`](docs/releasing.md).
-After cloning: `git submodule update --init` (libyremote, CUI, YKit, ybase and libnpf are submodules, shared with ycode; the
+After cloning: `git submodule update --init` (libyremote, yremote-kit, CUI, YKit, ybase and libnpf are submodules, shared with ycode; the
 other C libraries are vendored).
 
-The phone apps are in [`apps/`](apps) (`tools/build-phone.sh`, then Xcode or Gradle), the website and its film in [`site/`](site/README.md).
+The phone apps are in [`apps/`](apps) (`tools/build-phone.sh`, then Xcode or Gradle); their screen and files pages are
+[yremote-kit](https://github.com/yaibest/yremote-kit), for other apps too. The website and its film are in [`site/`](site/README.md).
 
 ## License
 
@@ -27,7 +28,7 @@ Apache-2.0, see [`LICENSE`](LICENSE).
 
 - Opus 1.5.2 (BSD 3-clause), vendored in libyremote's `third_party/opus` (see its `README.yremote.md` and `COPYING`).
 - zstd 1.5.6 (BSD; dual BSD or GPLv2, taken under BSD), the library only, vendored in libyremote's `third_party/zstd` (see its `README.yremote.md` and `LICENSE`).
-- Submodules: CUI and libnpf (MIT, yaibest's forks), YKit and ybase (Apache-2.0).
+- Submodules: CUI and libnpf (MIT, yaibest's forks), YKit, ybase and yremote-kit (Apache-2.0).
 - Vendored in `third_party/`, the same copies as ycode's: libuv (MIT, patched), yyjson (MIT), Monocypher (BSD-2-Clause / CC0), libghostty-vt (MIT), Wuffs (MIT) and XZ Embedded for the terminal.
 - All of them, the phone apps' too, with their licenses: [`THIRD-PARTY-LICENSES.txt`](THIRD-PARTY-LICENSES.txt).
 

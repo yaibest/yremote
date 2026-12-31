@@ -6,6 +6,9 @@
  *   yremote-lab view  [--connect 127.0.0.1:7200 --key K | --platform cfg.json --number N [--code C]] [--seconds N]
  *                     [--dir D] [--same-clock] [--relays-only] [--display-at T:N (another display T s after live)] [--area WxH]
  *                     [--mode-at T:WxH[:D] (that resolution there T s after live, on display D or the one shown; 0x0 its own)]
+ *   yremote-lab desk  --port 7270 --key K [--platform cfg.json] [--ttl S] [--dir D]: service/granted.h on the synthetic
+ *                     screen, its messages a line each on standard input and output (grants.c; yremote-kit's grant-server.py)
+ *   yremote-lab grants --port 7270 [--platform cfg.json [--login NAME:PASSWORD]] --dir D: the grants checked (grants.c)
  *   yremote-lab netem --listen 7201 --to 7200 [--to-ip 192.168.1.2] [--lan] [--loss 2] [--delay 40] [--jitter 10] [--rate 20]
  *
  * A line every 2 s and a summary at the end; --same-clock (host and viewer on one machine): capture -> decoded too. */
@@ -838,6 +841,7 @@ int main(int argc, char **argv) {
         else if (ARG("--code")) o.code = v;
         else if (ARG("--password")) o.password = v;
         else if (ARG("--grant")) o.grant = v;
+        else if (ARG("--ttl")) o.ttl = atoi(v);
         else if (ARG("--psk")) o.psk = v;
         else if (!strcmp(a, "--mark")) o.mark = true;
         else if (!strcmp(a, "--grant-only")) o.grant_only = true;
@@ -895,6 +899,16 @@ int main(int argc, char **argv) {
         node_common(&o, &nc, psk, &platform, &plen);
         return lab_account(&o, &nc);
     }
+    if (!strcmp(o.mode, "desk")) {
+        yr_node_cfg nc;
+        uint8_t psk[32];
+        char *platform;
+        size_t plen;
+        node_common(&o, &nc, psk, &platform, &plen);
+        nc.psk = psk;
+        return lab_desk(&o, &nc);
+    }
+    if (!strcmp(o.mode, "grants")) return lab_grants(&o);
     if (!strcmp(o.mode, "wake")) {   /* (this computer's networks; --wake MAC: the packet, for real) */
         yr_lan l[YR_LANS_MAX];
         uint8_t m[6];

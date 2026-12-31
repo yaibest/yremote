@@ -94,7 +94,7 @@ if(APPLE)
     target_link_libraries(yremote_app_unit PRIVATE "-framework Security" "-framework CoreFoundation")
 endif()
 
-add_executable(yremote-lab tools/lab/lab.c tools/lab/account.c tools/lab/tasks.c tools/lab/terms.c tools/lab/privacy.c tools/lab/keep.c tools/lab/synth.c tools/lab/play.c tools/lab/pages.c tools/lab/netem.c tools/lab/bench.c tools/lab/measure.c tools/lab/capcheck.c tools/lab/keycheck.c)
+add_executable(yremote-lab tools/lab/lab.c tools/lab/account.c tools/lab/grants.c tools/lab/tasks.c tools/lab/terms.c tools/lab/privacy.c tools/lab/keep.c tools/lab/synth.c tools/lab/play.c tools/lab/pages.c tools/lab/netem.c tools/lab/bench.c tools/lab/measure.c tools/lab/capcheck.c tools/lab/keycheck.c)
 if(APPLE)
     target_sources(yremote-lab PRIVATE tools/lab/keycheck.m)
     set_source_files_properties(tools/lab/keycheck.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")

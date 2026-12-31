@@ -11,7 +11,7 @@ enum class Tool { PICTURE, FILES, TERMINAL }
 
 /** The session of one try, and its tools. */
 class Live(val session: RemoteSession) {
-    val files = RemoteFiles(session)
+    val files = remoteFiles(session)
     val terminals = RemoteTerminals(session).also { files.onTerminal = it::event }
     fun close() { session.close(); files.close(); terminals.close() }
 }
@@ -79,7 +79,7 @@ class Router {
     private var offlineLook = false
 
     fun open(c: Computer, tool: Tool = Tool.PICTURE, look: Boolean = false, anyway: Boolean = false) {
-        if (c.online == Yr.ON_NO && !anyway) {
+        if (c.online == BookEngine.ON_NO && !anyway) {
             book.refresh()
             offlineTool = tool
             offlineLook = look
@@ -126,9 +126,9 @@ class Router {
 
 fun platformWhy(p: Platform): String = when (p.why) {
     0 -> ""
-    Yr.PFE_ADDRESS -> w(R.string.pf_address)
-    Yr.PFE_NO_MODEL -> w(R.string.pf_model)
-    Yr.BPE_ID -> w(R.string.pf_id)
-    Yr.PFE_NET, Yr.PFE_HTTP -> w(R.string.pf_net, p.text)
+    BookEngine.PFE_ADDRESS -> w(R.string.pf_address)
+    BookEngine.PFE_NO_MODEL -> w(R.string.pf_model)
+    BookEngine.BPE_ID -> w(R.string.pf_id)
+    BookEngine.PFE_NET, BookEngine.PFE_HTTP -> w(R.string.pf_net, p.text)
     else -> w(R.string.pf_other)
 }

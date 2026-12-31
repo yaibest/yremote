@@ -150,15 +150,15 @@ private fun since(ms: Long): String {
 
 @Composable
 fun Online(c: Computer, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) = Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-    Box(Modifier.size(7.dp).background(if (c.online == Yr.ON_YES) Color(0xFF34A853) else MaterialTheme.colorScheme.outline, CircleShape))
-    Text(w(if (c.online == Yr.ON_YES) R.string.st_online else R.string.st_offline), color = color, style = MaterialTheme.typography.bodySmall)
+    Box(Modifier.size(7.dp).background(if (c.online == BookEngine.ON_YES) Color(0xFF34A853) else MaterialTheme.colorScheme.outline, CircleShape))
+    Text(w(if (c.online == BookEngine.ON_YES) R.string.st_online else R.string.st_offline), color = color, style = MaterialTheme.typography.bodySmall)
 }
 
 /** A tap goes there and "more" is its page; beside its page (wide): a tap shows that. Held: the short ways. */
 @Composable
 private fun Row(c: Computer, wide: Boolean, on: Boolean, rename: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    val off = c.online == Yr.ON_NO
+    val off = c.online == BookEngine.ON_NO
     val scheme = MaterialTheme.colorScheme
     val quiet = if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().then(if (on) Modifier.padding(horizontal = 8.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)

@@ -79,6 +79,7 @@ typedef struct {
     const char *record;              /* view: --record DIR (keep.c) */
     const char *put, *get, *into, *fs_list;   /* view: tasks.c */
     int answer;                      /* view: YR_TA_* for what is there already (0: the task stays asking) */
+    int ttl;                         /* desk: a grant's life in seconds (0: as it is) */
     double send_again;              /* view: --send once more this many seconds in */
 } lab_opts;
 
@@ -113,6 +114,8 @@ int lab_view(const lab_opts *o);
 int lab_netem(const lab_opts *o);
 int lab_bench(const lab_opts *o);
 int lab_account(const lab_opts *o, const yr_node_cfg *nc);   /* account.c */
+int lab_desk(const lab_opts *o, const yr_node_cfg *nc);      /* grants.c: a host as a program that makes grants runs it */
+int lab_grants(const lab_opts *o);                           /* grants.c: the grants, checked through the phones' calls */
 int lab_capcheck(const lab_opts *o);   /* capcheck.c */
 
 /* new pages: the source's motion 5 and what the viewer sees of it (pages.c) */

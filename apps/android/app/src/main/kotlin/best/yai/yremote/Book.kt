@@ -26,11 +26,11 @@ data class Account(val number: Long = 0, val login: String = "", val busy: Boole
 /** A computer's QR code or link (proto/invite.h). */
 data class Invite(val number: Long, val code: String, val platform: String, val address: String)
 fun invite(text: String): Invite? =
-    Engine.invite(text.toByteArray())?.let { o(it) }?.let { Invite(it.getLong("number"), it.getString("code"), it.getString("platform"), it.getString("address")) }
+    BookEngine.invite(text.toByteArray())?.let { o(it) }?.let { Invite(it.getLong("number"), it.getString("code"), it.getString("platform"), it.getString("address")) }
 
 fun o(b: ByteArray?) = JSONObject(if (b == null) "{}" else String(b))
 inline fun <T> JSONArray.map(f: (JSONObject) -> T) = List(length()) { f(getJSONObject(it)) }
-fun numberText(n: Long) = String(Engine.numberText(n))
+fun numberText(n: Long) = String(BookEngine.numberText(n))
 
 class Book(dir: File) : Engine.Ear {
     var computers by mutableStateOf(listOf<Computer>()); private set
@@ -46,23 +46,24 @@ class Book(dir: File) : Engine.Ear {
     init {
         dir.mkdirs()
         Engine.ears[0] = this
-        Engine.start(app, dir.path, name)
+        Engine.start()
+        BookEngine.open(dir.path.toByteArray(), name.toByteArray())
         look()
     }
 
     override fun news() { if (due.compareAndSet(false, true)) main.post { due.set(false); look() } }
 
     private fun look() {
-        val l = o(Engine.bookList())
+        val l = o(BookEngine.list())
         more = l.optBoolean("more")
         computers = l.getJSONArray("list").map {
             Computer(it.getString("target"), it.getString("name"), it.getString("sub"), it.getInt("group"), it.getInt("online"), it.getInt("os"), it.getBoolean("saved"),
                 it.getBoolean("paired"), it.getLong("last"), it.getBoolean("number"))
         }
-        val p = o(Engine.bookPlatform())
+        val p = o(BookEngine.platform())
         val was = platform
         platform = Platform(p.getString("id"), p.getString("name"), p.getString("address"), p.getBoolean("busy"), p.getInt("why"), p.getString("text"))
-        val a = o(Engine.bookAccount())
+        val a = o(BookEngine.account())
         account = Account(a.getLong("account"), a.getString("login"), a.getBoolean("busy"), a.getBoolean("linking"), a.getString("url"), a.getString("code"),
             a.getInt("why"), a.getString("text"))
         if (platform != was) main.post { router.platformNews(platform) }
@@ -70,32 +71,32 @@ class Book(dir: File) : Engine.Ear {
 
     // MARK: the platform and the account
 
-    fun usePlatform(address: String, id: String = "") { Engine.bookPlatformUse(address.toByteArray(), id.toByteArray()); look() }
-    fun removePlatform() { Engine.bookPlatformClear(); look() }
-    fun login(name: String, password: String) { Engine.bookLogin(name.toByteArray(), password.toByteArray()); look() }
-    fun link() { Engine.bookAccountDo(Engine.LINK); look() }
-    fun linkStop() { Engine.bookAccountDo(Engine.LINK_STOP); look() }
-    fun logout() { Engine.bookAccountDo(Engine.LOGOUT); look() }
-    fun refresh() { Engine.bookAccountDo(Engine.REFRESH); look() }
+    fun usePlatform(address: String, id: String = "") { BookEngine.platformUse(address.toByteArray(), id.toByteArray()); look() }
+    fun removePlatform() { BookEngine.platformClear(); look() }
+    fun login(name: String, password: String) { BookEngine.login(name.toByteArray(), password.toByteArray()); look() }
+    fun link() { BookEngine.accountDo(BookEngine.LINK); look() }
+    fun linkStop() { BookEngine.accountDo(BookEngine.LINK_STOP); look() }
+    fun logout() { BookEngine.accountDo(BookEngine.LOGOUT); look() }
+    fun refresh() { BookEngine.accountDo(BookEngine.REFRESH); look() }
 
     // MARK: the computers
 
     fun computer(target: String) = computers.firstOrNull { it.target == target }
-    fun save(c: Computer, on: Boolean): Boolean { val ok = Engine.bookSave(c.target.toByteArray(), c.name.toByteArray(), on); look(); return ok }
-    fun rename(target: String, note: String) { Engine.bookRename(target.toByteArray(), note.toByteArray()); look() }
-    fun forget(target: String) { Engine.bookForget(target.toByteArray()); secrets.forget(target); look() }
-    fun clear() { Engine.bookClear(); secrets.clear(); look() }
+    fun save(c: Computer, on: Boolean): Boolean { val ok = BookEngine.save(c.target.toByteArray(), c.name.toByteArray(), on); look(); return ok }
+    fun rename(target: String, note: String) { BookEngine.rename(target.toByteArray(), note.toByteArray()); look() }
+    fun forget(target: String) { BookEngine.forget(target.toByteArray()); secrets.forget(target); look() }
+    fun clear() { BookEngine.clear(); secrets.clear(); look() }
 
     /** The engine started for it: the session's own to close. */
     fun connect(target: String, secret: String, password: String, toolsOnly: Boolean, sound: Boolean) =
         RemoteSession(app, sound, toolsOnly) { key, touch, snd, tools, why ->
-            Engine.open(key, target.toByteArray(), secret.toByteArray(), password.toByteArray(), name.toByteArray(), touch, snd, tools, why)
+            BookEngine.connect(key, target.toByteArray(), secret.toByteArray(), password.toByteArray(), name.toByteArray(), touch, snd, tools, why)
         }
-    fun reached(target: String, name: String, os: Int, path: Int) { Engine.bookReached(target.toByteArray(), name.toByteArray(), os, path); look() }
+    fun reached(target: String, name: String, os: Int, path: Int) { BookEngine.reached(target.toByteArray(), name.toByteArray(), os, path); look() }
 
     companion object {
         /** What was typed, as a target; null: not one. */
         fun target(typed: String): Pair<String, Boolean>? =
-            Engine.target(typed.toByteArray()).let { if (it[0].toInt() == Yr.TARGET_BAD) null else String(it, 1, it.size - 1) to (it[0].toInt() == Yr.TARGET_NUMBER) }
+            BookEngine.target(typed.toByteArray()).let { if (it[0].toInt() == BookEngine.TARGET_BAD) null else String(it, 1, it.size - 1) to (it[0].toInt() == BookEngine.TARGET_NUMBER) }
     }
 }

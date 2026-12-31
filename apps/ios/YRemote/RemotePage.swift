@@ -1,6 +1,7 @@
 // One computer: its picture, what works it around it (a phone held upright: a pad and a bar below; else over it), its files or
 // its terminals in front, and what is said while there is no picture.
 import Network
+import RemoteFiles
 import RemoteScreen
 import SwiftUI
 import YRemoteEngine
@@ -28,7 +29,7 @@ struct RemotePage: View {
 /// Not observed by the page over the picture: a transfer's progress would make it, and its open menu, anew many times a second.
 @MainActor private final class Tools: ObservableObject {
     let files: RemoteFiles, terminals: RemoteTerminals
-    init(_ s: RemoteSession) { files = RemoteFiles(s); terminals = RemoteTerminals(s) }
+    init(_ s: RemoteSession) { files = remoteFiles(s); terminals = RemoteTerminals(s) }
 }
 
 private struct SessionPage: View {

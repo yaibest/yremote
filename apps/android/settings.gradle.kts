@@ -1,5 +1,5 @@
-// The Android app (docs/design/mobile.md): engine (the C library and its bridge), screen (the picture, a module that knows
-// nothing of this app: ycode's phone app is to have it too), app; uitest drives the app from outside it. Versions in
+// The Android app (docs/design/mobile.md): app; the engine's bridge, the picture and the files page are yremote-kit's modules
+// (third_party/yremote-kit, which other apps use too); uitest drives the app from outside it. Versions in
 // gradle/libs.versions.toml, their checksums in gradle/verification-metadata.xml.
 //   tools/build-phone.sh android && (cd apps/android && ./gradlew :app:assembleDebug)
 pluginManagement {
@@ -15,6 +15,11 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
     }
+    versionCatalogs { create("kit") { from(files("../../third_party/yremote-kit/android/kit.versions.toml")) } }
 }
 rootProject.name = "yremote"
-include(":engine", ":screen", ":app", ":uitest")
+include(":app", ":uitest")
+for (m in listOf("engine", "screen", "files")) {
+    include(":yremote-$m")
+    project(":yremote-$m").projectDir = file("../../third_party/yremote-kit/android/$m")
+}

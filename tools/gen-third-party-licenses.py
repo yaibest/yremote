@@ -15,6 +15,7 @@ OUT = ROOT / "THIRD-PARTY-LICENSES.txt"
 # (name, what of it is in YRemote, [license files relative to ROOT])
 PARTS = [
     ("libyremote", "YRemote's engine (third_party/libyremote, YRemote's own, Apache-2.0: the text of LICENSE)", ["LICENSE"]),
+    ("yremote-kit", "the phone apps' screen and files pages (third_party/yremote-kit, YRemote's own, Apache-2.0: the text of LICENSE)", ["LICENSE"]),
     ("CUI", "the UI library (third_party/cui, modified)", ["third_party/cui/LICENSE"]),
     ("Inter", "font embedded by CUI (a subset)", ["third_party/cui/assets/fonts/LICENSE-Inter.txt"]),
     ("Geist and Geist Mono", "fonts embedded by CUI (subsets)", ["third_party/cui/assets/fonts/LICENSE-Geist.txt"]),

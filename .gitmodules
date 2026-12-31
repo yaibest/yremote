@@ -18,3 +18,7 @@
 	path = third_party/libyremote
 	url = https://github.com/yaibest/libyremote.git
 	branch = main
+[submodule "third_party/yremote-kit"]
+	path = third_party/yremote-kit
+	url = https://github.com/yaibest/yremote-kit.git
+	branch = main

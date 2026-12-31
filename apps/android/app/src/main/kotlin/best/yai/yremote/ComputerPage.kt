@@ -39,7 +39,7 @@ import best.yai.yremote.engine.Yr
 fun ComputerPage(c: Computer, back: (() -> Unit)?, rename: (Computer) -> Unit) = Page(c.name, back) { pad ->
     Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
-            Icon(c.icon, null, Modifier.size(72.dp), if (c.online == Yr.ON_NO) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary)
+            Icon(c.icon, null, Modifier.size(72.dp), if (c.online == BookEngine.ON_NO) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary)
             Text(c.name, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
             if (c.online != 0) Online(c)
             Button({ router.open(c) }, Modifier.padding(top = 8.dp).fillMaxWidth().testTag("enter"), contentPadding = PaddingValues(14.dp)) { Text(w(R.string.enter), style = MaterialTheme.typography.titleMedium) }

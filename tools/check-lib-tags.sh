@@ -1,6 +1,6 @@
 #!/bin/bash
-# A release pins its shared libraries at their own releases (docs/releasing.md): each of ybase, ykit, yagent, libyremote
-# that is here, at the commit HEAD pins, has an annotated tag vX.Y.Z on its origin, X.Y.Z being its header's version. Says
+# A release pins its shared libraries at their own releases (docs/releasing.md): each of ybase, ykit, yagent, libyremote,
+# yremote-kit that is here, at the commit HEAD pins, has an annotated tag vX.Y.Z on its origin, X.Y.Z being its header's version. Says
 # every one that has not, with the commands for it, and exits 1. CUI and libnpf are forks: only pushed (tools/release.sh).
 # The same rule in ycode. Asks the origins; changes nothing.   Usage: tools/check-lib-tags.sh
 set -u
@@ -9,7 +9,7 @@ bad=0
 no() { echo "lib-tags: $*" >&2; bad=1; }
 cmd() { echo "    $*" >&2; }
 for lib in ybase:src/base/ybase.h:YBASE ykit:include/ykit/version.h:YKIT yagent:src/llm/yagent.h:YAGENT \
-           libyremote:src/yremote/version.h:YREMOTE_LIB; do
+           libyremote:src/yremote/version.h:YREMOTE_LIB yremote-kit:engine/kit.h:YREMOTE_KIT; do
     IFS=: read -r n header name <<<"$lib"
     d=third_party/$n
     pin=$(git ls-tree HEAD "$d" | awk '$1 == "160000" { print $3 }')

@@ -2,7 +2,7 @@
  * libyremote's identity (yremote/base/ident.h: the service's name, folders, pipes, launchd's labels). Both are the
  * program's, never the library's; main (and the lab's) sets the identity first thing. */
 #include "base/app.h"
-#include "app/ident.h"
+#include "ident.h"     /* (beside it: the phones' build has no src/ to look in) */
 
 #include <stddef.h>
 

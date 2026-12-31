@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.edit
+import best.yai.yremote.files.RemoteFiles
 import java.io.File
 import java.util.UUID
 
@@ -55,7 +56,7 @@ class MainActivity : ComponentActivity() {
         if (begun) return
         begun = true
         val a = i.takeIf { BuildConfig.LAB }
-        RemoteFiles.uploads.deleteRecursively()          // (copies a run before this one did not get to send)
+        RemoteFiles.uploads(this).deleteRecursively()          // (copies a run before this one did not get to send)
         val fresh = File(cacheDir, "fresh")
         fresh.deleteRecursively()
         book = Book(if (a?.hasExtra("fresh") == true) File(fresh, UUID.randomUUID().toString()) else File(noBackupFilesDir, "yremote"))

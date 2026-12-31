@@ -23,6 +23,7 @@
 - **我们自己写的代码全部用纯 C（C99）**。平台层只在系统要求时用 Objective-C（`.m`）；Windows 的 COM 接口用 C（`COBJMACROS`）。不使用 Rust、Go、C++。例外只有 `apps/`（手机应用，2026-12-25 用户同意）：那里用 Swift、Kotlin，只写界面和系统接口，规则、协议、手势都在库里用 C 写。如果某部分看起来非用别的语言不可，先停下来问用户。
 - **ybase 是 submodule**（`third_party/ybase`，`yaibest/ybase` 的 `main`，和 ycode 共用，2026-12-20 ycode 第 18 批）：字符串、UTF-8 截断（`yb_snprintf`、`yb_utf8_cut`）、分配（`yb_malloc` 等）、SHA-256、写盘（`os/fs.h`，库的 `os/files.c` 用它）、唤醒 UI 线程（`yb_wake_ui`）都用它的，不再自己写一份；它要的程序名在 `src/app/ident.c` 的 `YB_APP`（库里不定义）。改它照 ycode 的流程（在 submodule 里提交、推送，两个应用钉同一个提交）。
 - **libyremote 是 submodule**（`third_party/libyremote`，`yaibest/libyremote` 的 `main`，公开仓库）：YRemote 的引擎。Opus、zstd 跟着它（它的 `third_party/`）。
+- **yremote-kit 是 submodule**（`third_party/yremote-kit`，`yaibest/yremote-kit` 的 `main`，公开仓库，2026-12-31 从 `apps/` 拆出）：手机上的画面、文件页、桥和引擎的合并构建，ycode 的手机应用也用。它不认识账号和设备列表，没有自己的词；改它先读它的 `CLAUDE.md`。
 - **CUI、YKit、libnpf 是 submodule**（2026-12-19 用户定，和 ycode 共用）：`third_party/cui`、`third_party/libnpf` 指向 yaibest 的 fork（`yaibest/CUI`、`yaibest/libnpf` 的 `yaibest` 分支，2026-12-20 前叫 `ycode`），`third_party/ykit` 指向 `yaibest/ykit` 的 `main`（ycode 的 kit、layout 的 split / stack、look 抽出来的组件）。改它们：在 submodule 里改、照它的规矩记录（CUI 先读它的 `CLAUDE.md`，改动记进 `README.ycode.md`；libnpf 每项一个提交，记进 `README.ycode.md`）、推到 fork，再在这里提交新的 submodule 指针；ycode 也要更新到同一个提交。libuv、yyjson、Monocypher 以源码目录 vendored，和 ycode 的 `third_party/` 逐字节相同（2026-12-20 起，原来是上游的 submodule；ycode 的第 18 批 LB0）：libuv v1.53.0 带 ycode 的两处 Windows 改动（`uv_win_spawn_job`、`CREATE_NO_WINDOW` 时不加 `DETACHED_PROCESS`，标着 “ycode's change”），yyjson 0.13.0，Monocypher 4.0.3（只有那五个文件）。升级在 ycode 做，再原样拷过来。克隆后 `git submodule update --init`。
 - 其他第三方依赖只用宽松许可证的 C 库，以源码形式 vendored 在 `third_party/`，用 CMake 构建；厂商 SDK 只 vendor 头文件（接入前打开它的 LICENSE 核实），运行库在用户机器上检测到才用，不捆绑。加或换依赖后更新 `THIRD-PARTY-LICENSES.txt`。
 - 纯 C 的内存安全靠这几样兜住：按生命周期分配的 arena；“指针 + 长度”的切片；开 ASan/UBSan 的调试构建；**所有解析外部输入的代码（网络消息、码流头、剪贴板、文件名）都有 fuzz target**。
@@ -46,10 +47,9 @@
 | 目录 | 内容 | 可以依赖 |
 |---|---|---|
 | `src/app/` | 程序的 main、窗口、托盘、设置、登录；`ident.c`（ybase 的 `YB_APP` 和库的 `yr_ident`，main 第一件事 `yr_ident_set`）；界面文字 `strings.h`（`S()`、`SF()`），词在 `src/app/locales/<语言>/yremote.ftl`（YKit 的多语言，G7），`tools/gen-i18n.sh` 生成 `tr_ids.h`、`tr_table.c`（不手改） | 库的对外头文件（`yremote/…`）、CUI、YKit |
-| `apps/ios/` | iPhone、iPad 应用：`RemoteScreen/` 是画面组件（不认识登录和设备列表，不进 libyremote），`YRemote/` 是应用；Xcode 工程由 `project.yml` 生成，不进仓库 | `apps/engine/` 打出来的引擎 |
-| `apps/android/` | Android 应用：`engine/` 是 JNI 和画图，`screen/` 是画面组件（规矩同 `RemoteScreen/`），`app/` 是应用，`uitest/` 是界面测试 | `apps/engine/` 打出来的引擎 |
+| `apps/ios/` | iPhone、iPad 应用；Xcode 工程由 `project.yml` 生成，不进仓库 | yremote-kit 的两个 framework 和 `tools/build-phone.sh` 打出来的引擎 |
+| `apps/android/` | Android 应用：`app/` 是应用（`app/src/main/c` 是它自己的 JNI），`uitest/` 是界面测试 | yremote-kit 的三个模块和 `tools/build-phone.sh` 打出来的引擎 |
 | `apps/locales/` | 手机应用的词（`<语言>/phone.ftl`），`tools/gen-i18n.sh` 生成 `Words.swift`、`words.xml` 等（不手改） | |
-| `apps/engine/` | 把库的控制端合成给手机用的包（`tools/build-phone.sh`） | 库、`src/app/ident.c` |
 | `site/` | 官网（Hugo，中英文）和宣传片：实录、合成、配乐、编码的脚本；画面里的桌面和文件都是编的，不录用户的东西（`site/README.md`） | 实验台、`src/app/take.h` |
 | `tools/lab/` | 实验台 `yremote-lab` 和端到端检查 | 库、`src/app/ident.c` |
 
@@ -60,7 +60,7 @@
 - 开发构建：`cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DYREMOTE_ASAN=ON && cmake --build build -j8`；量延迟用 Release（`build-rel`），ASan 会拖慢。
 - 快速检查：`tools/check.sh`（构建、单元测试、分层、密钥、版本、生成的文件、fuzz 种子，约一分钟；新工作树先跑 `tools/worktree-setup.sh`，ycode 开工作树时自己会跑）。
 - 全部自动测试：`tests/run.sh`（库的分层检查、单元测试、fuzz 种子，界面文字表的检查，然后实验台的端到端检查：服务、重连、文件、声音、多显示器）。改到解析外部输入的代码后跑 `third_party/libyremote/tools/fuzz.sh 60 <目标>`。
-- 手机：`tools/build-phone.sh ios`（或 `android`），再 `cd apps/ios && xcodegen generate` 后用 Xcode 构建；界面测试 `tools/lab/phone-ui.sh`、`phone-app.sh`、`phone-away.sh`，量延迟 `tools/lab/phone-run.sh`；Android 用 JDK 21 在 `apps/android` 里 `./gradlew :app:assembleDebug`，界面测试 `tools/lab/android-ui.sh`、`android-app.sh`、`android-away.sh`（`docs/lab.md` 的“手机”）。
+- 手机：`tools/build-phone.sh ios`（或 `android`），再 `cd apps/ios && xcodegen generate` 后用 Xcode 构建；界面测试 `tools/lab/phone-ui.sh`、`phone-app.sh`、`phone-away.sh`，量延迟 `tools/lab/phone-run.sh`；Android 用 JDK 21 在 `apps/android` 里 `./gradlew :app:assembleDebug`，界面测试 `tools/lab/android-ui.sh`、`android-app.sh`、`android-away.sh`；改了 yremote-kit 再跑 `tools/lab/kit-check.sh`，直连和 `number` 各一次（`docs/lab.md` 的“手机”）。
 - Windows：102windev 上构建和跑单元测试，交互会话里的事（截屏、注入、服务）用计划任务 `/it` 起（`docs/lab.md`）。
 
 测试不碰用户的东西：数据目录一律指向临时目录（`YREMOTE_DATA_DIR`）；真实网络测试用测试平台 ycc.yai.best，部署和改平台要用户先同意。

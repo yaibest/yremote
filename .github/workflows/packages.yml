@@ -146,7 +146,7 @@ jobs:
     outputs:
       signed: ${{ steps.key.outputs.signed }}
     env:
-      NDK_VERSION: 28.2.13676358   # (apps/android/engine/build.gradle.kts's)
+      NDK_VERSION: 28.2.13676358   # (apps/android/app/build.gradle.kts's)
       # the key's certificate (docs/releasing.md): an APK of another one could not replace the app on anybody's phone
       CERT: a0dc683b5f75a2e39aea25660f95cb1de997790bc54017c45eee5832c2653496
     steps:
