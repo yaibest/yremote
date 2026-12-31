@@ -1677,7 +1677,7 @@ int main(int argc, char **argv) {
             uv_mutex_lock(&A.prompt_lock);
             bool open = A.prompt_open && !A.prompt_done;
             uv_mutex_unlock(&A.prompt_lock);
-            if (open && !asked) { cui_app_activate(app); yr_attention(); }
+            if (open && !asked && !A.demo) { cui_app_activate(app); yr_attention(); }
             asked = open;
         }
         app_window(ui, sz.x, sz.y);

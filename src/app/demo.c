@@ -79,6 +79,16 @@ void app_demo_open(const char *target, const char *name) {
 
 /* each frame: a demo session's connecting ends */
 void app_demo_frame(void) {
+    static bool asked;   /* (tests: YREMOTE_TEST_ASK: a made-up computer asking to connect here, for the prompt's screenshot) */
+    if (getenv("YREMOTE_TEST_ASK") && !asked) {
+        asked = true;
+        uv_mutex_lock(&A.prompt_lock);
+        A.prompt_open = true;
+        A.prompt_done = false;
+        yb_snprintf(A.prompt_who, sizeof A.prompt_who, "%s · 821 670 453", A.recent.e[A.recent.n - 1].name);
+        yb_snprintf(A.prompt_peer, sizeof A.prompt_peer, "demo");
+        uv_mutex_unlock(&A.prompt_lock);
+    }
     double now = (double)yr_now_us() / 1e6;
     for (int i = 0; i < CONNS_MAX; i++) {
         conn_ui *c = &A.desk.conns[i];

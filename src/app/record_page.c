@@ -115,7 +115,7 @@ void app_record_section(cui_ctx *ui, bool can_clear) {
     }
     if (confirm) {
         bool open = true;
-        kit_dialog(ui, S(STR_rec_clear), &open, .width = 380, .description = S(STR_rec_clear_d)) {
+        kit_dialog(ui, S(STR_rec_clear), &open, .description = S(STR_rec_clear_d)) {
             kit_dialog_footer(ui) {
                 cui_box(ui, .width = CUI_FILL) {}
                 if (kit_button(ui, "rec-no", S(STR_cancel), KIT_BUTTON_GHOST, true)) open = false;

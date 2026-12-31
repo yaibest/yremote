@@ -29,7 +29,6 @@
 #include "yremote/ui/desk_words.h"
 
 #include <ykit/kit.h>
-#include <ykit/askcard.h>
 #include <ykit/look.h>
 #include <ykit/metrics.h>
 #include <ykit/split.h>
@@ -55,7 +54,6 @@
 #define TILE_H 66.0f
 #define HINT_S 3.0            /* the keyboard hint shows this long after the picture takes the keys */
 #define FILE_CARD_S 4.0       /* a file's card stays this long after it ended */
-#define STAGE_BG 0x101216ffu  /* behind a picture: dark in both themes (a screen is shown on it) */
 
 /* ---- small painted parts ---- */
 
@@ -139,7 +137,7 @@ static void paint_qr(cui_ctx *ui, cui_rect r, void *u) {   /* (black on white in
     const yr_qr *q = ((const qr_paint *)u)->q;
     float s = cui_dpi_scale(ui), m = floorf(r.w * s / (float)(q->size + 8)) / s;   /* (whole pixels a module) */
     float x0 = r.x + floorf((r.w - m * (float)q->size) / 2 * s) / s, y0 = r.y + floorf((r.h - m * (float)q->size) / 2 * s) / s;
-    cui_draw_rect(ui, r, CUI_CORNERS(10), CUI_RGBA(0xffffffff));
+    cui_draw_rect(ui, r, CUI_CORNERS(KIT_RADIUS_POPUP), CUI_RGBA(0xffffffff));
     for (int y = 0; y < q->size; y++)
         for (int x = 0; x < q->size; x++) {
             int n = 0;
@@ -168,11 +166,11 @@ static void qr_dialog(cui_ctx *ui, uint64_t number, const char *code, bool onlin
         yb_snprintf(made, sizeof made, "%s", n ? link : "");
         if (!n || !yr_qr_make(link, n, &q)) memset(&q, 0, sizeof q);
     }
-    kit_dialog(ui, S(STR_qr_title), &qr_open, .width = 340, .description = S(STR_qr_d)) {
+    kit_dialog(ui, S(STR_qr_title), &qr_open, .width = 340 /* (a picture: as wide as it needs) */, .description = S(STR_qr_d)) {
         cui_column(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 10) {
             qr_paint qp = { &q };
             if (q.size) cui_canvas(ui, "qr", CUI_PX(232), CUI_PX(232), paint_qr, &qp, sizeof qp);
-            kit_text(ui, S(STR_qr_note), .tone = KIT_TONE_DIM, .small = true, .fill = true);
+            kit_text(ui, S(STR_qr_note), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
         }
     }
 }
@@ -181,7 +179,7 @@ static void qr_dialog(cui_ctx *ui, uint64_t number, const char *code, bool onlin
 
 static void me_card(cui_ctx *ui) {
     const kit_palette *p = kit_pal();
-    cui_column(ui, .width = CUI_FILL, .pad = 10, .gap = 2, .radius = 9, .bg = kit_c(p->group_bg), .border = 1, .border_color = kit_c(p->border)) {
+    cui_column(ui, .width = CUI_FILL, .pad = 10, .gap = 2, .radius = KIT_RADIUS_POPUP, .bg = kit_c(p->group_bg), .border = 1, .border_color = kit_c(p->border)) {
         char title[200];
         SF(title, sizeof title, STR_me_title, KIT_TS("name", A.name));
         cui_row(ui, .width = CUI_FILL, .gap = 6, .align = CUI_ALIGN_CENTER) {
@@ -210,6 +208,12 @@ static void me_card(cui_ctx *ui) {
             refused = !strcmp(getenv("YREMOTE_TEST_REFUSED"), "wait") ? YR_REFUSED_ENROLL : YR_REFUSED_KEY;
             if (refused == YR_REFUSED_ENROLL) yb_snprintf(rwhy, sizeof rwhy, "wait");
             if (getenv("YREMOTE_TEST_REENROLL_ASK") && test_ref++ == 1) reenroll_ask = true;
+        }
+        if (A.demo && getenv("YREMOTE_TEST_QR")) {   /* (tests: the card with a made-up number and code, and the QR code of them) */
+            on_platform = online = true;
+            refused = 0;
+            num = 415092736;
+            yb_snprintf(code, sizeof code, "K7MP4R");
         }
         if (on_platform && !online && refused == YR_REFUSED_KEY) {   /* (the platform gave the number to another key) */
             cui_gap(ui, 6);
@@ -281,7 +285,7 @@ static void me_card(cui_ctx *ui) {
         if (kit_nav_item(ui, "me-page", line, n ? CUI_ICON_EYE : CUI_ICON_SETTINGS, A.page == PAGE_ME)) A.page = PAGE_ME;
         if (reenroll_ask) {
             bool open = true, go = false;
-            kit_dialog(ui, S(STR_reenroll), &open, .width = 400, .description = S(STR_reenroll_d)) {
+            kit_dialog(ui, S(STR_reenroll), &open, .description = S(STR_reenroll_d)) {
                 kit_dialog_footer(ui) {
                     cui_box(ui, .width = CUI_FILL) {}
                     if (kit_button(ui, "reenroll-no", S(STR_cancel), KIT_BUTTON_GHOST, true)) open = false;
@@ -461,8 +465,9 @@ typedef struct {
 static void paint_card(cui_ctx *ui, cui_rect r, void *u) {
     const card_paint *c = u;
     const kit_palette *p = kit_pal();
-    cui_draw_rect_border(ui, r, CUI_CORNERS(10), kit_c(p->popup_bg), kit_c(c->hovered ? p->popup_border : p->border), 1);
-    if (c->hovered) cui_draw_rect(ui, (cui_rect){ r.x + 1, r.y + 1, r.w - 2, r.h - 2 }, CUI_CORNERS(9), kit_c(p->hover));
+    /* (a card set in the page, kit_card_box's look: it does not float, so not a popup's color) */
+    cui_draw_rect_border(ui, r, CUI_CORNERS(KIT_RADIUS_POPUP), kit_c(p->group_bg), kit_c(p->border), 1);
+    if (c->hovered) cui_draw_rect(ui, (cui_rect){ r.x + 1, r.y + 1, r.w - 2, r.h - 2 }, CUI_CORNERS(KIT_RADIUS_POPUP - 1), kit_c(p->hover));
     float x = r.x + 16, y = r.y + 16;
     paint_monitor(ui, (cui_rect){ x, y, 56, 44 }, c->look);
     /* the state: a dot and its words right of the monitor */
@@ -498,7 +503,7 @@ typedef struct { bool on, hovered; } star_paint;
 static void paint_star(cui_ctx *ui, cui_rect r, void *u) {
     const star_paint *s = u;
     const kit_palette *p = kit_pal();
-    if (s->hovered) cui_draw_rect(ui, r, CUI_CORNERS(6), kit_c(p->hover));
+    if (s->hovered) cui_draw_rect(ui, r, CUI_CORNERS(KIT_RADIUS_ROW), kit_c(p->hover));
     cui_color c = s->on ? kit_c(p->warning) : kit_c(s->hovered ? p->text : p->text_muted);
     if (s->on) {   /* (filled: a five-pointed star as five triangles and the middle) */
         cui_vec2 o = { r.x + r.w / 2, r.y + r.h / 2 + 0.5f }, pt[10];
@@ -566,8 +571,8 @@ static void rename_dialog(cui_ctx *ui) {
     bool open = true;
     char d[240];
     SF(d, sizeof d, STR_rename_d, KIT_TS("name", rename_own));
-    kit_dialog(ui, S(STR_rename_title), &open, .width = 380, .description = d) {
-        int r = kit_input(ui, "rename", rename_buf, sizeof rename_buf, .placeholder = rename_own, .framed = true, .height = 32, .autofocus = true);
+    kit_dialog(ui, S(STR_rename_title), &open, .description = d) {
+        int r = kit_input(ui, "rename", rename_buf, sizeof rename_buf, .placeholder = rename_own, .framed = true, .height = KIT_FIELD_H, .autofocus = true);
         kit_dialog_footer(ui) {
             cui_box(ui, .width = CUI_FILL) {}
             if (kit_button(ui, "rename-cancel", S(STR_cancel), KIT_BUTTON_GHOST, true)) open = false;
@@ -622,10 +627,10 @@ static void device_card(cui_ctx *ui, const dev_entry *e, int idx) {
             if (sr.clicked) star_toggle(ui, e);
             if (sp.hovered) kit_tooltip(ui, S(e->pinned ? STR_star_remove : STR_star_add), 0);
             yb_snprintf(sid, sizeof sid, "more-%s", e->target);
-            kit_dropdown(ui, sid, .icon = CUI_ICON_ELLIPSIS, .width = 200) {
+            kit_dropdown(ui, sid, .icon = CUI_ICON_ELLIPSIS, .width = 230) {
                 static const str_id acts2[] = { STR_act_return, STR_act_connect, STR_act_check, STR_act_try, STR_act_key, STR_act_pair };
                 if (kit_menu_item(ui, S(acts2[e->act]), .icon = CUI_ICON_ARROW_RIGHT)) dev_open(ui, e, false);
-                if (e->online == YR_ON_NO && e->session < 0 && kit_menu_item(ui, S(STR_card_try_anyway))) dev_open(ui, e, true);
+                if (e->online == YR_ON_NO && e->session < 0 && kit_menu_item(ui, S(STR_card_try_anyway), .icon = CUI_ICON_LINK)) dev_open(ui, e, true);
                 if (!A.demo && e->online != YR_ON_YES && e->session < 0 && app_wake_can(e->recent) && kit_menu_item(ui, S(STR_card_wake), .icon = CUI_ICON_ZAP)) app_wake(e->recent);
                 if (!A.demo && kit_menu_item(ui, S(STR_card_files), .icon = CUI_ICON_FOLDER)) dev_open_tab(ui, e, false, YR_DTAB_FILES);
                 if (!A.demo && yr_desk_has_term() && kit_menu_item(ui, S(STR_card_term), .icon = CUI_ICON_TERMINAL)) dev_open_tab(ui, e, false, YR_DTAB_TERM);
@@ -803,11 +808,11 @@ static void new_page(cui_ctx *ui) {
                 cui_gap(ui, 8);
                 int go = 0;
                 go |= kit_input(ui, "target", A.target, sizeof A.target, .placeholder = S(A.platform ? STR_host_field2 : STR_host_field),
-                                .framed = true, .height = 34);
+                                .framed = true, .height = KIT_FIELD_H);
                 go |= kit_input(ui, "secret", A.secret, sizeof A.secret, .placeholder = S(A.platform ? STR_key_field2 : STR_key_field),
-                                .framed = true, .height = 34);
+                                .framed = true, .height = KIT_FIELD_H);
                 if (A.want_access) {
-                    go |= kit_input(ui, "access", A.access, sizeof A.access, .placeholder = S(STR_pw_field), .framed = true, .height = 34,
+                    go |= kit_input(ui, "access", A.access, sizeof A.access, .placeholder = S(STR_pw_field), .framed = true, .height = KIT_FIELD_H,
                                     .password = true);
                     kit_checkbox(ui, "remember-pw", S(STR_remember_pw), &A.remember);
                 } else if (kit_link(ui, "want-access", S(STR_has_pw))) {
@@ -818,7 +823,7 @@ static void new_page(cui_ctx *ui) {
                 if (A.target[0] && (fc < 0 || !A.cards.e[fc].pinned)) kit_checkbox(ui, "save-card", S(STR_save_card_box), &A.save_card_now);
                 if (strchr(A.target, ':') && app_secrets_available()) {   /* (direct: its key kept only when asked, by the system) */
                     kit_checkbox(ui, "remember-key", S(STR_remember_key_box), &A.remember_key);
-                    if (A.remember_key) kit_text(ui, S(STR_remember_key_note), .tone = KIT_TONE_DIM, .small = true, .fill = true);
+                    if (A.remember_key) kit_text(ui, S(STR_remember_key_note), .tone = KIT_TONE_MUTED, .small = true, .fill = true);
                 }
                 cui_gap(ui, 4);
                 cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_END) {
@@ -1013,7 +1018,7 @@ static void login_card(cui_ctx *ui, bool busy, bool linking, const char *lerr, c
             int go = 0;
             cui_row(ui, .width = CUI_FILL, .max_width = 460, .gap = 8, .align = CUI_ALIGN_CENTER) {
                 cui_box(ui, .width = CUI_FILL)
-                    go = kit_input(ui, "claim", claim, sizeof claim, .placeholder = "XXXX-XXXX-XXXX", .framed = true, .height = 34);
+                    go = kit_input(ui, "claim", claim, sizeof claim, .placeholder = "XXXX-XXXX-XXXX", .framed = true, .height = KIT_FIELD_H);
                 if (kit_button(ui, "claim-go", S(STR_login_code_go), KIT_BUTTON_PRIMARY, valid && !busy)) go |= CUI_SUBMITTED;
             }
             if ((go & CUI_SUBMITTED) && valid && !busy) {   /* (account_login as "#claim": the code is its password, once) */
@@ -1024,8 +1029,8 @@ static void login_card(cui_ctx *ui, bool busy, bool linking, const char *lerr, c
         } else {
             int go = 0;
             cui_column(ui, .width = CUI_FILL, .max_width = 460, .gap = 8) {
-                go |= kit_input(ui, "login-user", user, user_cap, .placeholder = S(STR_login_field), .framed = true, .height = 34);
-                go |= kit_input(ui, "login-pass", pass, pass_cap, .placeholder = S(STR_password_field), .framed = true, .height = 34, .password = true);
+                go |= kit_input(ui, "login-user", user, user_cap, .placeholder = S(STR_login_field), .framed = true, .height = KIT_FIELD_H);
+                go |= kit_input(ui, "login-pass", pass, pass_cap, .placeholder = S(STR_password_field), .framed = true, .height = KIT_FIELD_H, .password = true);
                 cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_END)
                     if (kit_button(ui, "login-go", S(STR_login), KIT_BUTTON_PRIMARY, user[0] && pass[0] && !busy)) go |= CUI_SUBMITTED;
             }
@@ -1094,7 +1099,7 @@ static void me_page(cui_ctx *ui) {
                         static char addr[256];
                         kit_setting_begin_ex(ui, "plat", S(STR_plat_label), &(kit_setting_opts){ .description = fetching ? S(STR_fetching) : ferr[0] ? ferr : S(STR_plat_desc) });
                         cui_box(ui, .width = CUI_PX(220)) {
-                            int r = kit_input(ui, "plat-addr", addr, sizeof addr, .placeholder = S(STR_plat_addr_field), .framed = true);
+                            int r = kit_input(ui, "plat-addr", addr, sizeof addr, .placeholder = S(STR_plat_addr_field), .framed = true, .height = KIT_FIELD_H);
                             if ((r & CUI_SUBMITTED) && addr[0] && !fetching) app_platform_fetch(addr);
                         }
                         if (kit_button(ui, "plat-use", S(STR_use), KIT_BUTTON_PRIMARY, addr[0] && !fetching)) app_platform_fetch(addr);
@@ -1147,7 +1152,7 @@ static void me_page(cui_ctx *ui) {
                     kit_setting_begin_ex(ui, "pw", S(STR_access_pw), &(kit_setting_opts){ .description = A.pw_bad == YR_PW_SHORT ? S(STR_pw_short) : A.pw_bad ? S(STR_pw_common) : A.acc.has_password && A.pw_old ? S(STR_pw_old) : S(STR_pw_desc) });
                     if (A.pw_editing) {
                         cui_box(ui, .width = CUI_PX(180)) {
-                            int r = kit_input(ui, "new-pw", A.new_pw, sizeof A.new_pw, .placeholder = S(STR_pw_short), .framed = true, .password = true,
+                            int r = kit_input(ui, "new-pw", A.new_pw, sizeof A.new_pw, .placeholder = S(STR_pw_short), .framed = true, .height = KIT_FIELD_H, .password = true,
                                               .autofocus = true);
                             if (r & CUI_SUBMITTED) {
                                 app_password_set(A.new_pw);
@@ -1245,8 +1250,9 @@ static void me_page(cui_ctx *ui) {
                         yb_snprintf(row, sizeof row, "%s  →  %s", a, b);
                         yb_snprintf(id, sizeof id, "km-%d", i);
                         kit_setting_begin_ex(ui, id, row, &(kit_setting_opts){ 0 });
-                        yb_snprintf(id, sizeof id, "km-x-%d", i);
-                        if (kit_button(ui, id, S(STR_remove), KIT_BUTTON_GHOST, true)) del = i;
+                        cui_push_id_int(ui, i);
+                        if (kit_icon_button(ui, CUI_ICON_TRASH_2, S(STR_remove))) del = i;
+                        cui_pop_id(ui);
                         kit_setting_end(ui);
                     }
                     if (del >= 0) { yr_keymap_remove(&A.keymap, del); app_keymap_save(); }
@@ -1279,7 +1285,7 @@ static void me_page(cui_ctx *ui) {
                     kit_setting_end(ui);
                     if (confirm) {
                         bool open = true, go = false;
-                        kit_dialog(ui, S(confirm == 1 ? STR_local_clear : STR_creds_clear), &open, .width = 380,
+                        kit_dialog(ui, S(confirm == 1 ? STR_local_clear : STR_creds_clear), &open,
                                    .description = S(confirm == 1 ? STR_local_clear_d : STR_creds_clear_d)) {
                             kit_dialog_footer(ui) {
                                 cui_box(ui, .width = CUI_FILL) {}
@@ -1372,11 +1378,11 @@ static void prompt(cui_ctx *ui) {
         { YR_PERM_CONTROL, STR_perm_control }, { YR_PERM_CLIP, STR_perm_clip }, { YR_PERM_FILE, STR_perm_file }, { YR_PERM_AUDIO, STR_perm_audio },
     };
     int answered = 0;   /* 1 allowed, 2 refused */
-    kit_dialog(ui, S(STR_ask_title), &show, .width = 420, .description = who) {
+    kit_dialog(ui, S(STR_ask_title), &show, .description = who) {
         cui_row(ui, .width = CUI_FILL, .gap = 8, .align = CUI_ALIGN_CENTER) {
             icon(ui, "ask-eye", CUI_ICON_EYE);
             kit_text(ui, S(STR_perm_view), .medium = true);
-            kit_text(ui, S(STR_perm_view_note), .tone = KIT_TONE_DIM, .small = true);
+            kit_text(ui, S(STR_perm_view_note), .tone = KIT_TONE_MUTED, .small = true);
         }
         kit_text(ui, S(STR_ask_warn), .tone = KIT_TONE_WARNING, .small = true);
         for (size_t i = 0; i < sizeof boxes / sizeof boxes[0]; i++) {
@@ -1393,10 +1399,12 @@ static void prompt(cui_ctx *ui) {
             char cd[64];
             SF(cd, sizeof cd, STR_ask_countdown, KIT_TN("seconds", left));
             cui_box(ui, .width = CUI_FILL) kit_text(ui, cd, .tone = KIT_TONE_DIM, .small = true);
-            /* YKit's buttons that show the key answering the same (ycode's request card's): Esc refuses (the dialog's own
-             * close), Return allows */
-            if (kit_key_button(ui, "ask-refuse", S(STR_refuse), "Esc", false)) answered = 2;
-            if (kit_key_button(ui, "ask-allow", S(STR_allow_sel), "\xe2\x86\xb5", true)) answered = 1;
+            /* (a dialog's buttons, the key that answers the same in them: Esc refuses, the dialog's own close; Return allows) */
+            char no[64], yes[64];
+            yb_snprintf(no, sizeof no, "%s  Esc", S(STR_refuse));
+            yb_snprintf(yes, sizeof yes, "%s  \xe2\x86\xb5", S(STR_allow_sel));
+            if (kit_button(ui, "ask-refuse", no, KIT_BUTTON_NEUTRAL, true)) answered = 2;
+            if (kit_button(ui, "ask-allow", yes, KIT_BUTTON_PRIMARY, true)) answered = 1;
         }
     }
     if (show && !answered && !cui_wants_keyboard(ui) && cui_key_pressed(ui, CUI_KEY_ENTER)) answered = 1;
